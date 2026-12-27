@@ -5,6 +5,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - .gitattributes
       - .github/workflows/windows.yml
       - apps/android/**
       - apps/desktop/**
@@ -13,6 +14,7 @@ on:
       - scripts/**
       - mise.toml
       - one.manifest.toml
+      - patches/**
       - pnpm*.yaml
 
 permissions:

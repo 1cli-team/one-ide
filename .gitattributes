@@ -1,0 +1,2 @@
+# Keep pnpm patches and formatter inputs byte-identical on Windows.
+* text=auto eol=lf

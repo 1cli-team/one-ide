@@ -40,10 +40,11 @@ jobs:
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'One CLI checksum mismatch' }
           Expand-Archive -LiteralPath $archive -DestinationPath $bin
           Add-Content $env:GITHUB_PATH $bin
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+        with:
+          version: 2026.9.7
       - name: Prepare workspace
-        run: |
-          one mise trust
-          one run setup --ui stream
+        run: one run setup --ui stream
       - name: Check workspace
         run: one run check --ui stream
       - name: Build Android debug APK

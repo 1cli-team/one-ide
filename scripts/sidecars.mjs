@@ -14,6 +14,9 @@ export function stageSidecars(dir, target = "") {
   if (windows && (process.arch !== "x64" || (target && target !== windowsTarget))) {
     throw Error("One IDE requires Windows x64 with the MSVC toolchain");
   }
+  const memory = [join(import.meta.dirname, "memoryh.mjs")];
+  if (!target) memory.push("--core");
+  execFileSync(process.execPath, memory, { stdio: "inherit" });
   mkdirSync(dir, { recursive: true });
   const binary = name => join(dir, name + (target ? "-" + target : "") + ext);
   const service = binary("one-ide-server");
@@ -47,6 +50,5 @@ export function stageSidecars(dir, target = "") {
 if (import.meta.main) {
   const target = process.argv[2];
   if (!target) throw Error("Missing Tauri target");
-  execFileSync(process.execPath, [join(import.meta.dirname, "memoryh.mjs")], { stdio: "inherit" });
   stageSidecars(join(root, "apps/desktop/src-tauri/binaries"), target);
 }

@@ -33,7 +33,7 @@ function passed(name) {
 }
 
 const windows = process.platform === "win32";
-const { values: { installed } } = parseArgs({ options: { installed: { type: "string" } } });
+const { installed } = parseArgs({ options: { installed: { type: "string" } } }).values;
 const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
 const profile = join(work, "User 测试");
 const home = join(profile, ".one-ide-test");

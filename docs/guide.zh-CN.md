@@ -2,7 +2,7 @@
 
 [返回中文首页](../README.zh-CN.md) · [English](../README.md) · [下载预览版](https://github.com/1cli-team/one-ide/releases)
 
-本地项目工作台。浏览项目目录、启动 One CLI 命令，或写下目标交给 Codex、Claude 或 Antigravity。每个目标绑定一个 ACP 会话。每次发出提示词会自动记录一轮，评论可以附在目标或具体轮次上。
+One IDE 按项目和长期目标组织工作。你可以给项目设定一个可验证的目标，让 Codex、Claude 或 Antigravity 分多轮推进。隔几天再回来，先看当前进展、已确认的取舍和下一步，再决定要不要查看某轮的执行过程。
 
 Antigravity 直接使用 [Google 官方 CLI 的原生 ACP 服务](https://antigravity.google/docs/cli/acp/)。One IDE 根据 [ACP Registry 的 Google 条目](https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json) 下载 Google 分发的安装包，校验 SHA-256，运行包内的 `./antigravity acp --process-per-session`。这是 `agy acp` 在注册表中的启动方式，无需额外适配器。Codex 和 Claude 使用 `@agentclientprotocol` 发布的适配器。
 
@@ -12,15 +12,17 @@ Antigravity 直接使用 [Google 官方 CLI 的原生 ACP 服务](https://antigr
 
 - [Windows x64](../apps/desktop/README.md#windows-x64) 需要 Git、MSVC、Windows SDK、WebView2 和用于 CGO 的 MinGW-w64 GCC。
 - Apple Silicon Mac 需要 uv 和 Xcode 命令行工具。打包 macOS 应用和编译 iPhone 客户端还需完整的 Xcode。
-- [Android](../apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。只构建手机端时，运行 `one run setup` 和 `one run android-build` 即可。
+- [Android](../apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。在 Android Studio 中指定 SDK 路径，或通过 One 为 `android` 项目配置 `ANDROID_HOME`。
 
-在仓库根目录检查 `mise.toml` 中的工具版本和任务。首次克隆后，确认配置可信再执行第一行，之后只需按需安装依赖和启动开发版。
+首次克隆后，在仓库根目录检查 `mise.toml` 中的工具版本和任务。确认配置可信后，依次安装工具链和项目依赖。`one run setup` 会调用 pnpm 和 Go，因此新环境需要先运行 `one run toolchain`。
 
 ```sh
 one mise trust ./mise.toml
+one run toolchain
 one run setup
-one run dev
 ```
+
+完成准备后，运行 `one run dev` 启动桌面开发版。只构建手机端时，直接运行 `one run android-build` 生成安卓调试 APK，或在 Mac 上运行 `one run ios-build` 构建 iOS 模拟器版。
 
 首次桌面构建会编译 MemoryH，macOS 还会编译 llama.cpp。开发版和正式版使用不同的数据目录。项目结构和平台说明见 [macOS 和 Windows 桌面端](../apps/desktop/README.md)、[本地服务](../services/server/README.md)、[Android 客户端](../apps/android/README.md) 和 [iPhone 客户端](../apps/ios/README.md)。
 
@@ -85,6 +87,12 @@ API 地址填写服务的基础路径，如 `https://example.com/v1`。各项可
 4. 项目名旁显示活跃目标数和未归档目标总数。目标分为「活跃」「已暂停」和「已归档」。点进目标后可按时间倒序查看各轮执行，打开「含评论」可查看评论触发的轮次。点进一轮查看输入和关键记录，切到「执行过程」查看本轮的工具调用、输入输出及失败原因。
 5. 在 macOS 关闭窗口后应用仍在运行，点击 Dock 图标可返回。完全退出时停止服务和 Agent。重新打开后再次发送提示词须由适配器支持恢复会话，失败时显示错误并停止提醒。
 6. 「设置 → 统计分析」显示本机全部项目的累计用量。点击目标数、轮次、运行时长或 Token 切换条形图，展开项目查看每个目标的明细。一次 ACP 提示词请求计一轮，包括执行、继续、实际发送的提醒和转交的评论。时长从发起请求算到返回或停止，包含等待授权，多个目标并行时分别累加。Token 采用每轮返回的总数。缺少数据时显示「—」，只有部分记录时显示「≥」。
+
+### 跟进长期目标
+
+在 `main` 分支的版本中，草稿会展开「目标信息」，方便你核对提示词和附件。首轮开始或有了进展摘要、关键结果后，页面会自动收起这部分内容。你也可以手动展开，停留在当前页面时，后续刷新会保留你的选择。
+
+例如，你想让地图首屏加载更快，同时保证 48 条路线都能离线打开。可以把「离线可用路线数」设为关键结果，在实测值旁评论，要求断网复测。即使评论还在排队时实测值从 48 变成 46，讨论也保留你引用的 48。Agent 处理评论时会同时看到原引用和最新进展。点击轮号可回到得出该结果的记录。
 
 ### 右侧栏的文件与命令
 

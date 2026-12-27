@@ -85,18 +85,27 @@ The local database is unencrypted. Keep credentials out of prompts, comments, an
 
 ## Build from source
 
-Install [One CLI](https://github.com/1cli-team/one-cli) and review `mise.toml` before trusting the checkout.
+Install [One CLI](https://github.com/1cli-team/one-cli) and prepare the tools for your platform.
 
-- **Windows x64** requires Git, Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite. Run `one run package` on Windows for an NSIS installer in `apps/desktop/src-tauri/target/release/bundle/nsis/`.
-- **Android 10+** requires SDK Platform 35 and Build-Tools 34.0.0. After setup run `one run android-build` for [the debug APK](apps/android/README.md). The phone uses the shared React interface and a native pinned HTTPS connection.
+- [Windows x64](apps/desktop/README.md#windows-x64) requires Git, Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite.
+- [Android 10+](apps/android/README.md) requires SDK Platform 35 and Build-Tools 34.0.0. Set the SDK path in Android Studio or configure `ANDROID_HOME` for the `android` project in One.
 - **Apple Silicon Mac** requires Rust stable, rustfmt, uv and Xcode command line tools. Install Xcode 26 or newer for macOS packaging.
+- [iPhone and iOS Simulator](apps/ios/README.md) require Xcode on a Mac.
+
+From the repository root, review `mise.toml` before trusting it. On a fresh checkout, install the pinned tools before downloading dependencies.
 
 ```sh
 one mise trust ./mise.toml
 one run toolchain
 one run setup
-one run dev
 ```
+
+| What you want to run | Command |
+| --- | --- |
+| Desktop development app on Mac or Windows | `one run dev` |
+| Windows installer in `apps/desktop/src-tauri/target/release/bundle/nsis/` | `one run package` on Windows |
+| Android debug APK in `apps/android/build/outputs/apk/debug/` | `one run android-build` |
+| iOS Simulator build | `one run ios-build` on a Mac |
 
 The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development data lives in `~/.one-ide-test/`. To run on a physical iPhone, open `apps/ios/OneIDE.xcodeproj` in Xcode, select your development team, set a unique bundle identifier if needed, and run the OneIDE scheme on your device.
 
@@ -112,11 +121,10 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | `one run windows-cli` | Prepare the checksum-verified Windows x64 One CLI and mise license on Windows or macOS |
 | `one run android-check` | Android Lint |
 | `one run android-package` | Unsigned release APK |
-| `one run ios-build` | Debug app for iOS Simulator |
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |
 
-On Apple Silicon and Windows x64, the smoke task downloads and verifies [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) on first use. The temporary desktop service uses this copy for workspace commands. Your installed CLI still launches the task.
+On Apple Silicon and Windows x64, the default smoke task downloads and verifies [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) on first use. The [Windows and Android workflow](.github/workflows/windows.yml) installs the Windows app and runs the same ten workflows with its bundled service, CLI and MemoryH.
 
 Both release commands produce local files. The preview DMG includes the same pinned CLI for Apple Silicon. Keep the development IPA private because it contains a provisioning profile.
 

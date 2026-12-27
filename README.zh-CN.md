@@ -85,18 +85,27 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 从源码构建
 
-安装 [One CLI](https://github.com/1cli-team/one-cli) 并检查仓库根目录的 `mise.toml`。按平台准备以下工具，确认配置可信后运行下方命令。
+安装 [One CLI](https://github.com/1cli-team/one-cli)，按目标平台准备工具。
 
-- [Windows x64](apps/desktop/README.md#windows-x64) 需要 Git、Rust stable MSVC、Visual Studio C++ 桌面开发工具、Windows SDK、WebView2 和 MinGW-w64 GCC。运行 `one run package` 生成 NSIS 安装包。
-- [Android](apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。运行 `one run setup` 后使用 `one run android-build` 生成调试 APK。
+- [Windows x64](apps/desktop/README.md#windows-x64) 需要 Git、Rust stable MSVC、Visual Studio C++ 桌面开发工具、Windows SDK、WebView2 和 MinGW-w64 GCC。
+- [Android 10 及以上](apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。可在 Android Studio 中指定 SDK 路径，或通过 One 为 `android` 项目配置 `ANDROID_HOME`。
 - Apple Silicon Mac 需要 Rust stable、rustfmt、uv 和 Xcode 命令行工具。打包 macOS 应用需要 Xcode 26 或更新版本。
+- [iPhone 和 iOS 模拟器](apps/ios/README.md) 需要 Mac 和 Xcode。
+
+首次克隆后，在仓库根目录检查 `mise.toml`。确认配置可信后，先安装指定版本的工具，再下载项目依赖。
 
 ```sh
 one mise trust ./mise.toml
 one run toolchain
 one run setup
-one run dev
 ```
+
+| 目标 | 命令 |
+| --- | --- |
+| 启动 Mac 或 Windows 桌面开发版 | `one run dev` |
+| 生成 Windows 安装包，输出到 `apps/desktop/src-tauri/target/release/bundle/nsis/` | 在 Windows 上运行 `one run package` |
+| 生成安卓调试 APK，输出到 `apps/android/build/outputs/apk/debug/` | `one run android-build` |
+| 构建 iOS 模拟器版 | 在 Mac 上运行 `one run ios-build` |
 
 首次桌面构建会编译 MemoryH，macOS 还会编译 llama.cpp。开发版使用 `~/.one-ide-test/`。要在真机上运行，用 Xcode 打开 `apps/ios/OneIDE.xcodeproj`，选择你的开发团队，按需修改 Bundle Identifier，选择已连接的 iPhone 并运行 OneIDE 方案。
 
@@ -112,11 +121,10 @@ one run dev
 | `one run windows-cli` | 在 Windows 或 macOS 上校验并提取 Windows x64 版 One CLI 和 mise 许可 |
 | `one run android-check` | Android Lint |
 | `one run android-package` | 安卓未签名发布包 |
-| `one run ios-build` | iOS 模拟器调试版 |
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 DMG、未签名 IPA、模拟器 ZIP 和校验值 |
 | `one run release` | 本地试用 DMG 和适用于已注册设备的开发签名 IPA，需要 Apple Development 身份 |
 
-在 Apple Silicon Mac 和 Windows x64 上，冒烟任务首次运行时会下载并校验 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。临时桌面服务用这个版本执行工作区命令，本机安装的 One CLI 仍负责启动任务。
+在 Apple Silicon Mac 和 Windows x64 上，默认冒烟任务首次运行时会下载并校验 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。[Windows 和安卓工作流](.github/workflows/windows.yml) 会安装 Windows 应用，再用安装目录中的服务、One CLI 和 MemoryH 运行同样的 10 条冒烟。
 
 两个发布命令都只在本地打包。预览版 DMG 自带同一版本的 One CLI。开发签名 IPA 内含设备描述文件，请私下保管。
 

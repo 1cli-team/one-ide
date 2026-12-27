@@ -78,6 +78,7 @@ export function turnPreview(t: ExecutionTurn) {
 
 export type CommentTarget = {
 	okrTarget?: OkrTarget;
+	detachedDraft?: string;
 	turnId: string;
 	thread?: string;
 	quote?: string;

@@ -1,4 +1,4 @@
-import type { Entry, ExecutionTurn, Goal, OkrTarget } from "../api";
+import type { Entry, ExecutionTurn, Goal, KeyResult, OkrTarget } from "../api";
 import { language, tr } from "../i18n";
 import { Action } from "../ui";
 import type { CommentTarget } from "./Turn";
@@ -8,6 +8,28 @@ const statuses = { in_progress: "推进中", at_risk: "有风险", achieved: "�
 
 export function anchorId(target: OkrTarget) {
 	return "okr-" + target.kind + "-" + target.key;
+}
+function measurement(result: KeyResult) {
+	return result.target ? result.progress + " / " + result.target : result.progress;
+}
+function resultTarget(result: KeyResult): OkrTarget {
+	return {
+		kind: "keyResult",
+		key: result.key,
+		version: result.version,
+		status: result.status,
+		text: result.description + " — " + measurement(result),
+	};
+}
+export function currentOkrTarget(board: Goal["okr"], target: OkrTarget) {
+	if (target.kind === "keyResult") {
+		const result = board?.keyResults.find((r) => r.key === target.key);
+		return result && resultTarget(result);
+	}
+	const summary = board?.summary;
+	if (summary?.[target.key]) {
+		return { ...target, text: summary[target.key], version: summary.version };
+	}
 }
 export function okrLabel(target: OkrTarget) {
 	const label =
@@ -111,21 +133,14 @@ export function OkrBoard({
 						<span>{tr("%@ 项已达标", met)}</span>
 					</div>
 					{results.map((r) => {
-						const value = r.target ? r.progress + " / " + r.target : r.progress;
-						const target: OkrTarget = {
-							kind: "keyResult",
-							key: r.key,
-							version: r.version,
-							status: r.status,
-							text: r.description + " — " + value,
-						};
+						const target = resultTarget(r);
 						return (
 							<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
 								<span className="okrStatus" data-result={r.status}>
 									{tr(statuses[r.status])}
 								</span>
 								<span className="okrDescription">{r.description}</span>
-								<span className="okrMeasure">{value}</span>
+								<span className="okrMeasure">{measurement(r)}</span>
 								{source(r.turn, "result-" + r.key)}
 								{discuss(target)}
 							</div>

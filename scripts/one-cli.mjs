@@ -6,6 +6,7 @@ import {
 import { dirname, join } from "node:path";
 
 const root = join(import.meta.dirname, "..");
+export const windowsTarget = "x86_64-pc-windows-msvc";
 const tag = "v0.1.28";
 // From the release's checksums.txt. Pin the archive, including its mise license.
 const archives = {
@@ -53,8 +54,8 @@ export function installOneCLI(platform, binary, license) {
 }
 
 if (import.meta.main) {
-  const target = process.argv[2] ?? "x86_64-pc-windows-msvc";
-  if (target !== "x86_64-pc-windows-msvc") throw Error("Unsupported Windows target " + target);
+  const target = process.argv[2] ?? windowsTarget;
+  if (target !== windowsTarget) throw Error("Unsupported Windows target " + target);
   const bin = join(root, "apps/desktop/src-tauri/binaries");
   installOneCLI("windows-x64", join(bin, `one-${target}.exe`), join(bin, "mise.txt"));
 }

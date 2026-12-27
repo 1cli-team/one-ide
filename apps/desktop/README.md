@@ -22,6 +22,8 @@ Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React
 
 ## Windows x64
 
+桌面构建与冒烟共用 `scripts/sidecars.mjs` 组装 Go 服务、One CLI 和 MemoryH 组件。冒烟在含中文和空格的临时目录中按安装后的文件名启动服务，使用开发模式的启动参数和独立用户目录，退出时关闭标准输入。安装程序、WebView2 和真机连接仍需在对应设备上验收。
+
 在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Git、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。
 
 Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的官方 x64 归档，校验 SHA-256 后提取 `one.exe` 和 `licenses/mise.txt`。归档缓存在 `.one/one-cli/`，再次使用前会重新校验。可在 Windows 或 Mac 上运行 `one run windows-cli` 单独准备这两个文件。开发机安装的 One CLI 仍用于启动仓库任务。

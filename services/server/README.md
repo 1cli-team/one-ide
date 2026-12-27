@@ -2,7 +2,9 @@
 
 单个 Go 进程管理 SQLite、One CLI、ACP 会话和周期提醒。默认仅监听随机回环端口，桌面端从启动管道读取连接信息。禁止记录启动管道内容。桌面进程退出后，服务通过 stdin 关闭信号结束。
 
-正式版传入 `--desktop`，使用 `~/.one-ide/one-ide.db`。开发版另传 `--dev`，使用 `~/.one-ide-test/one-ide.db`。独立服务默认使用开发库，冒烟通过 `ONE_IDE_HOME` 指定临时目录。
+正式版传入 `--desktop`，使用 `~/.one-ide/one-ide.db`。开发版另传 `--dev`，使用 `~/.one-ide-test/one-ide.db`。独立服务默认使用开发库，可通过 `ONE_IDE_HOME` 指定数据目录。桌面模式会忽略该变量。
+
+`one run smoke` 在临时用户目录中以 `--desktop --dev` 启动服务，确认数据库位于该目录下的 `.one-ide-test/`。退出时关闭标准输入，等待服务正常结束后再清理临时文件。
 
 目标分为 `active`（活跃）、`resting`（已暂停）和 `archived`（已归档）。只保存的新目标处于暂停状态。手动执行或发送评论会激活目标。已配置提醒的活跃目标在每轮结束后重新计时。暂停与归档会停止执行和提醒，取消归档后回到暂停状态。
 

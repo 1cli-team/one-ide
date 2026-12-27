@@ -101,7 +101,7 @@ one run dev
 | 命令 | 结果 |
 | --- | --- |
 | `one run check` | TypeScript、前端 lint、格式和 Go vet 检查 |
-| `one run smoke` | 运行 10 条关键冒烟，含可控 ACP 对端与安卓网络层。mise 准备 JDK 17 和 Gradle 8.9，无需 Android SDK |
+| `one run smoke` | 在隔离的桌面服务上运行 10 条关键冒烟，含可控 ACP 对端与安卓网络层。mise 准备 JDK 17 和 Gradle 8.9，无需 Android SDK |
 | `one run build` | 桌面静态资源和独立 Go 服务 |
 | `one run windows-server` | 生成带 SQLite 的 Windows x64 服务，macOS 上使用 Zig 交叉编译 |
 | `one run windows-cli` | 在 Windows 或 macOS 上校验并提取 Windows x64 版 One CLI 和 mise 许可 |
@@ -111,7 +111,9 @@ one run dev
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 DMG、未签名 IPA、模拟器 ZIP 和校验值 |
 | `one run release` | 本地试用 DMG 和适用于已注册设备的开发签名 IPA，需要 Apple Development 身份 |
 
-两个命令都只在本地打包。预览版 DMG 自带经过 SHA-256 校验的 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。开发签名 IPA 内含设备描述文件，请私下保管。
+在 Apple Silicon Mac 和 Windows x64 上，冒烟任务首次运行时会下载并校验 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。临时桌面服务用这个版本执行工作区命令，本机安装的 One CLI 仍负责启动任务。
+
+两个发布命令都只在本地打包。预览版 DMG 自带同一版本的 One CLI。开发签名 IPA 内含设备描述文件，请私下保管。
 
 </details>
 

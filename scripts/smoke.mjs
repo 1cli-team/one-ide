@@ -11,6 +11,7 @@ import {
   copyFileSync,
   mkdtempSync,
   mkdirSync,
+  realpathSync,
   writeFileSync,
   existsSync,
   rmSync,
@@ -21,6 +22,7 @@ import { join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
+import { stageSidecars } from "./sidecars.mjs";
 
 let count = 0;
 function passed(name) {
@@ -28,13 +30,15 @@ function passed(name) {
 }
 
 const windows = process.platform === "win32";
-const home = mkdtempSync(join(tmpdir(), "one-ide-smoke-"));
-let server, url, token, db, android;
+const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
+const profile = join(work, "User 测试");
+const home = join(profile, ".one-ide-test");
+let service, server, url, token, db, android;
 
 // Use the app's real QR decoder and HTTP client, without an emulator or Android SDK.
 // Only the PNG and workspace requests pass through stdin. The token stays in the JVM.
 function prepareAndroid() {
-  const dir = join(home, "phone");
+  const dir = join(work, "phone");
   const src = join(dir, "src/main/java/dev/onecli/ide");
   mkdirSync(src, { recursive: true });
   copyFileSync("apps/android/src/main/java/dev/onecli/ide/Desktop.java", join(src, "Desktop.java"));
@@ -135,15 +139,46 @@ function prepareAndroid() {
   };
 }
 async function boot() {
-  server = spawn(join("services", "server", "bin", windows ? "server.exe" : "server"), {
-    env: { ...process.env, ONE_IDE_HOME: home, ONE_HOME: home + "/one" },
+  // Match the Tauri launch contract, including the private startup pipe. Desktop
+  // mode derives its data directory from the OS profile and ignores ONE_IDE_HOME.
+  const child = spawn(service, ["--desktop", "--dev"], {
+    cwd: work,
+    env: { ...process.env, HOME: profile, USERPROFILE: profile, ONE_HOME: join(profile, ".one") },
   });
-  server.stderr.pipe(process.stderr);
-  ({ url, token } = JSON.parse((await once(server.stdout, "data"))[0]));
+  server = child;
+  child.stderr.pipe(process.stderr, { end: false });
+  child.on("error", (error) => child.stdout.destroy(error));
+  const timer = setTimeout(() => child.kill("SIGKILL"), 15_000);
+  try {
+    const lines = createInterface({ input: child.stdout });
+    const first = await lines[Symbol.asyncIterator]().next();
+    lines.close();
+    child.stdout.resume();
+    if (first.done) throw Error("Desktop service exited before startup");
+    try {
+      ({ url, token } = JSON.parse(first.value));
+    } catch {
+      throw Error("Invalid desktop startup message");
+    }
+    if (!existsSync(join(home, "one-ide.db"))) throw Error("Expected an isolated development database");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function stopServer() {
-  // The service closes SQLite and its child processes after receiving SIGTERM.
-  if (server?.kill()) await once(server, "exit");
+  const child = server;
+  server = undefined;
+  if (!child) return;
+  if (child.exitCode !== null || child.signalCode) throw Error("Desktop service exited unexpectedly");
+  const exited = once(child, "exit");
+  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  try {
+    child.stdin.end();
+    const [code] = await exited;
+    assert.equal(code, 0, "Desktop service failed to shut down on stdin EOF");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function request(path, input) {
   const response = await fetch(url + path, {
@@ -165,6 +200,7 @@ async function waitFor(predicate, path = "/state") {
 }
 
 try {
+  service = stageSidecars(join(work, "One IDE 桌面"));
   const exchange = prepareAndroid();
   await boot();
   assert.equal((await fetch(url + "/state")).status, 401);
@@ -968,6 +1004,9 @@ createInterface({input:process.stdin}).on('line',line=>{
     await exited;
   }
   db?.close();
-  await stopServer();
-  rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    await stopServer();
+  } finally {
+    rmSync(work, { recursive: true, force: true, maxRetries: 3 });
+  }
 }

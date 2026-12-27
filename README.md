@@ -101,7 +101,7 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | Command | Result |
 | --- | --- |
 | `one run check` | TypeScript, lint, formatting and Go vet |
-| `one run smoke` | Ten smoke scenarios with a controlled ACP peer and the Android transport on the JVM. Mise prepares JDK 17 and Gradle 8.9. No Android SDK required. |
+| `one run smoke` | Ten workflows with an isolated desktop service, a controlled ACP peer and the Android transport on the JVM. Mise prepares JDK 17 and Gradle 8.9. No Android SDK required. |
 | `one run build` | Desktop web assets and standalone Go service |
 | `one run windows-server` | Windows x64 Go service with SQLite, cross-compiled with Zig on macOS |
 | `one run windows-cli` | Prepare the checksum-verified Windows x64 One CLI and mise license on Windows or macOS |
@@ -111,7 +111,9 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |
 
-Both commands produce local files. The preview DMG includes the checksum-verified [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) for Apple Silicon. Keep the development IPA private because it contains a provisioning profile.
+On Apple Silicon and Windows x64, the smoke task downloads and verifies [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) on first use. The temporary desktop service uses this copy for workspace commands. Your installed CLI still launches the task.
+
+Both release commands produce local files. The preview DMG includes the same pinned CLI for Apple Silicon. Keep the development IPA private because it contains a provisioning profile.
 
 </details>
 

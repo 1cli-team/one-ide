@@ -385,6 +385,7 @@ try {
   assert.equal((await androidRequest("/projects/folders")).status, 400);
   // Reopen this paired workspace as a v10 installation with historical turns.
   await stopServer();
+  const execution = { options: { model: "large", mode: "read-only" } };
   const legacy = new DatabaseSync(join(home, "one-ide.db"));
   legacy.exec(`DROP TABLE comment_okr_targets;
     DROP TABLE goal_summaries;
@@ -392,20 +393,24 @@ try {
     PRAGMA user_version=10;`);
   legacy
     .prepare(
-      "INSERT INTO goals(id,project,title,prompt,agent,minutes,reminder) VALUES('old',?,'Old','Review','AGY',0,'')",
+      `INSERT INTO goals(id,project,title,prompt,agent,minutes,reminder,execution,status,session)
+       VALUES('old',?,'Old','Review','AGY',60,'Review offline routes',?,'active','old-session')`,
     )
-    .run(project);
+    .run(project, JSON.stringify(execution));
   legacy.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<35)
     INSERT INTO turns(id,goal,turn,source,started,status) SELECT 'old-'||i,'old',i,'reminder',i*1000,'completed' FROM n;
     INSERT INTO goal_usage(goal,turns) VALUES ('old',35);
-    INSERT INTO turn_events VALUES ('last','old',35,'summary','Before upgrade',35000);`);
+    UPDATE turns SET source='comment' WHERE turn=35;
+    INSERT INTO turn_events VALUES ('last','old',14,'summary','Before upgrade',14000);
+    INSERT INTO turn_events VALUES ('reply','old',35,'summary','Comment only',35000);`);
   legacy.close();
   await boot();
   const upgraded = await phoneAPI("/state?project=" + project);
   assert.deepEqual(upgraded.goals[0].okr, { keyResults: [], summary: null });
   assert.equal(upgraded.turns.length, 35);
   assert.equal((await phoneAPI("/usage"))[0].turns, 35);
-  assert.equal(upgraded.turns[0].events[0].text, "Before upgrade");
+  assert.equal(upgraded.turns.find((t) => t.turn === 14).events[0].text, "Before upgrade");
+  assert.ok(upgraded.goals[0].next > Date.now() / 1000);
   const backup = new DatabaseSync(
     join(
       home,
@@ -416,7 +421,6 @@ try {
   assert.equal(backup.prepare("PRAGMA user_version").get().user_version, 10);
   assert.equal(backup.prepare("SELECT COUNT(*) AS n FROM turns").get().n, 35);
   backup.close();
-  await request("/goals/delete", { id: "old" });
   passed("One CLI template, reopen, browse and control a workspace task");
 
   const agent = join(home, "agents/AGY");
@@ -482,7 +486,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   const body=params.prompt[0].text
   if(fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
   if(body==='review'&&!fs.existsSync('nested'))process.exit(1)
-  if(!count){
+  const oldSession=params.sessionId==='old-session'
+  if(!count&&!oldSession){
    const save=body.endsWith('start')&&method==='session/prompt'&&!fs.existsSync('ready')
    if(save){
     const discover=spawnSync(memory.command,memory.args,{
@@ -517,6 +522,17 @@ createInterface({input:process.stdin}).on('line',line=>{
      if(!fail)return JSON.parse(result.content[0].text)
    }
    const kr={key:'offline',description:'Offline routes',progress:'40',target:'48',status:'at_risk',expectedVersion:0}
+   if(oldSession){
+     const {goal,turns}=call('get_goal')
+     const last=goal[0].lastTurnSummary
+     if(turns.length!==20||last?.turn!==14||last.text!=='Before upgrade')process.exit(1)
+     if(!body.includes(last.text)||body.includes('Comment only')||!body.endsWith('Review offline routes'))process.exit(1)
+     call('upsert_key_result',kr)
+     call('set_goal_summary',{progress:'40 verified',decision:'',nextFocus:'Review remaining routes',expectedVersion:0})
+     const current=call('get_goal').goal[0]
+     if(current.lastTurnSummary||current.okr.summary.turn!==36)process.exit(1)
+     return respond({stopReason:'end_turn'})
+   }
    if(adapter){
      const current=call('get_goal').goal[0]
      if(current.okr.keyResults.length||current.okr.summary)process.exit(1)
@@ -626,11 +642,26 @@ createInterface({input:process.stdin}).on('line',line=>{
     options.map((f) => f.current),
     ["small", "ask"],
   );
+  // The first reminder after upgrade resumes the old session and populates the empty board.
+  db = new DatabaseSync(join(home, "one-ide.db"));
+  const due = (goal) => db.prepare("UPDATE goals SET next=unixepoch()-1 WHERE id=?").run(goal);
+  due("old");
+  const resumed = await waitFor((s) => s.turns.length === 36 && !s.goals[0].busy);
+  assert.equal(resumed.turns[0].source, "reminder");
+  assert.equal(resumed.turns[0].prompt, "Review offline routes");
+  assert.equal(resumed.turns[0].status, "completed");
+  assert.equal(resumed.goals[0].session, "old-session");
+  assert.equal(resumed.goals[0].status, "active");
+  assert.ok(resumed.goals[0].next > Date.now() / 1000);
+  const synced = await phoneAPI("/state?project=" + project + "&since=" + upgraded.mobile.revision);
+  assert.equal(synced.goals[0].okr.keyResults[0].turn, 36);
+  assert.equal(synced.goals[0].okr.summary.progress, "40 verified");
+  assert.deepEqual(synced.goals[0].okr, resumed.goals[0].okr);
+  await request("/goals/delete", { id: "old" });
   const memory = (await request("/memory")).config;
   assert.equal(memory.enabled, false);
   assert.equal((await androidRequest("/memory")).status, 403);
   await request("/memory", { ...memory, enabled: true, mode: "basic" });
-  const execution = { options: { model: "large", mode: "read-only" } };
   const { id } = await request("/goals", {
     project,
     execution,
@@ -681,11 +712,9 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(steps[3].output, "original start");
   passed("Managed CLI login, ACP turn logging and shared MemoryH write");
 
-  db = new DatabaseSync(join(home, "one-ide.db"));
-  const due = () => db.exec("UPDATE goals SET next=unixepoch()-1");
   // Fixed-delay: while a turn is busy, next stays 0 and a due tick never starts a concurrent run.
   assert.equal(active.goals[0].next, 0);
-  due();
+  due(id);
   await sleep(3200);
   assert.equal((await request("/state")).turns.length, 1);
   writeFileSync(join(path, "ready"), "");
@@ -694,7 +723,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(Math.abs(settled.goals[0].next - Date.now() / 1000 - 3600) < 10);
   await sleep(3200);
   assert.equal((await request("/state")).turns.length, 1);
-  due();
+  due(id);
   const idle = await waitFor((s) => s.turns.length === 2 && !s.goals[0].busy);
   assert.equal(idle.turns[0].body, "original tick");
   assert.equal(idle.turns[0].source, "reminder");
@@ -709,7 +738,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(usage.elapsedMs > 0);
   // Transient failure keeps the active goal scheduled and recovers on the next interval.
   writeFileSync(join(path, "fail-once"), "");
-  due();
+  due(id);
   let transient;
   for (let i = 0; i < 100; i++) {
     const state = await request("/state");
@@ -723,7 +752,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(transient.goals[0].status, "active");
   assert.ok(transient.goals[0].next > Date.now() / 1000);
   assert.equal(transient.turns[0].status, "failed");
-  due();
+  due(id);
   let recovered;
   for (let i = 0; i < 100; i++) {
     const state = await request("/state");

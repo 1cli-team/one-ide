@@ -170,6 +170,10 @@ run = "cd apps/desktop && pnpm exec tauri build --bundles app"
 depends = ["//:package", "//:ios-package"]
 run = "node scripts/release.mjs"
 
+[tasks.release-preview]
+depends = ["//:package", "//:ios-device"]
+run = "node scripts/release.mjs --preview"
+
 [tasks.smoke]
 depends = ["//:memory-core"]
 run = "cd services/server && go build -o bin/server ./cmd/server && cd ../.. && node scripts/smoke.mjs"

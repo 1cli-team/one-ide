@@ -1282,14 +1282,16 @@ header small {
 	margin: 0;
 	padding: 0;
 	display: grid;
+	grid-template-columns: max-content max-content minmax(0, 1fr);
+	column-gap: var(--space-3);
 	user-select: text;
 	-webkit-user-select: text;
 }
 .eventRow {
 	display: grid;
-	grid-template-columns: 40px 36px minmax(0, 1fr);
+	grid-column: 1 / -1;
+	grid-template-columns: subgrid;
 	align-items: baseline;
-	column-gap: var(--space-3);
 	padding: 7px 0;
 	border-bottom: var(--stroke-line) solid color-mix(in srgb, var(--line) 60%, transparent);
 }

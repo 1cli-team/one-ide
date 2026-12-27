@@ -1,8 +1,8 @@
-// Local development distribution only. Never upload or register a device.
+// Prepare artifacts locally. Never upload or register a device.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
   symlinkSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -12,27 +12,55 @@ const run = (tool, ...args) => execFileSync(tool, args, { stdio: "inherit" });
 const config = JSON.parse(readFileSync("apps/desktop/src-tauri/tauri.conf.json", "utf8"));
 const version = config.version;
 const build = config.bundle.macOS.bundleVersion;
-const dest = resolve("dist", version + "-" + build);
+const preview = process.argv.includes("--preview");
+const dest = resolve("dist", version + "-" + build, preview ? "preview" : ".");
 const work = mkdtempSync(join(tmpdir(), "one-ide-release-"));
 const stage = join(work, "mac");
 const app = join(stage, "One IDE.app");
-const ipa = "apps/ios/.build/OneIDE.ipa";
+const ipa = preview ? join(work, "unsigned.ipa") : "apps/ios/.build/OneIDE.ipa";
 const phone = join(work, "Payload/OneIDE.app");
 const macSource = "apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app";
 
-function verify(bundle, plist) {
+function verify(bundle, plist, signed = true) {
   for (const [key, expected] of Object.entries({
     CFBundleShortVersionString: version, CFBundleVersion: build,
   })) {
     const value = execFileSync("plutil", ["-extract", key, "raw", "-o", "-", plist], {encoding:"utf8"});
     if (value.trim() !== expected) throw Error(bundle + " has mismatched " + key);
   }
-  run("codesign", "--verify", "--strict", "--deep", bundle);
+  if (signed) run("codesign", "--verify", "--strict", "--deep", bundle);
+}
+
+function packagePreview(prefix) {
+  // Build a separate unsigned payload. Leave the developer's signed IPA untouched.
+  run("ditto", "apps/ios/.build/Build/Products/Release-iphoneos/OneIDE.app", phone);
+  if (existsSync(join(phone, "_CodeSignature")) || existsSync(join(phone, "embedded.mobileprovision"))) {
+    throw Error("Expected an unsigned device app without a provisioning profile");
+  }
+  run("ditto", "-c", "-k", "--keepParent", "--norsrc", join(work, "Payload"), ipa);
+
+  run("xcodebuild", "-quiet", "-project", "apps/ios/OneIDE.xcodeproj", "-scheme", "OneIDE",
+    "-configuration", "Release", "-destination", "generic/platform=iOS Simulator",
+    "-derivedDataPath", "apps/ios/.build", "build");
+  const sim = "apps/ios/.build/Build/Products/Release-iphonesimulator/OneIDE.app";
+  if (existsSync(join(sim, "embedded.mobileprovision"))) throw Error("Unexpected simulator profile");
+  const archive = prefix + "-iOS-simulator.zip";
+  run("ditto", "-c", "-k", "--keepParent", "--norsrc", sim, join(work, archive));
+  const unpacked = join(work, "simulator");
+  run("ditto", "-x", "-k", join(work, archive), unpacked);
+  const simulator = join(unpacked, "OneIDE.app");
+  verify(simulator, join(simulator, "Info.plist"));
+  return archive;
 }
 
 try {
-  run("ditto", "-x", "-k", ipa, work);
-  verify(phone, join(phone, "Info.plist"));
+  const prefix = "One-IDE-" + version + "-" + build;
+  const simulator = preview ? packagePreview(prefix) : null;
+  const extracted = join(work, "device");
+  run("ditto", "-x", "-k", ipa, extracted);
+  const device = join(extracted, "Payload/OneIDE.app");
+  verify(device, join(device, "Info.plist"), !preview);
+  run("lipo", join(device, "OneIDE"), "-verify_arch", "arm64");
 
   mkdirSync(stage);
   run("ditto", macSource, app);
@@ -44,9 +72,8 @@ try {
   verify(app, join(app,"Contents/Info.plist"));
   symlinkSync("/Applications", join(stage, "Applications"));
 
-  const prefix = "One-IDE-" + version + "-" + build;
   const dmgName = prefix + "-macOS-" + process.arch + ".dmg";
-  const ipaName = prefix + "-iOS-dev.ipa";
+  const ipaName = prefix + (preview ? "-iOS-unsigned.ipa" : "-iOS-dev.ipa");
   const dmg = join(work, dmgName);
   run("hdiutil", "create", "-quiet", "-volname", "One IDE " + version, "-srcfolder", stage, "-format", "UDZO", dmg);
   run("hdiutil", "verify", "-quiet", dmg);
@@ -54,7 +81,12 @@ try {
   mkdirSync(dest, {recursive:true});
   copyFileSync(dmg, join(dest, dmgName));
   copyFileSync(ipa, join(dest, ipaName));
-  const hashes = [dmgName, ipaName].map(name => {
+  const files = [dmgName, ipaName];
+  if (simulator) {
+    copyFileSync(join(work, simulator), join(dest, simulator));
+    files.push(simulator);
+  }
+  const hashes = files.map(name => {
     const digest = createHash("sha256").update(readFileSync(join(dest, name))).digest("hex");
     return digest + "  " + name;
   });

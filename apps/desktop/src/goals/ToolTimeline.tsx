@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { LoaderName } from "@deernova/material/loaders";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ExecutionTurn } from "../api";
-import { tr } from "../i18n";
+import { tr, useLanguage } from "../i18n";
 import { date, formatDuration, Icon, Loader, Problem, Text } from "../ui";
 import {
 	buildToolPreview,
 	classifyTool,
 	computeDiffRows,
 	extractErrorReason,
+	formatRawCopyPayload,
 	groupSteps,
 	summarizeToolGroup,
 	type ActionCategory,
@@ -25,9 +27,11 @@ export const turnSources = {
 } as const;
 
 type ToolViewMode = "preview" | "json";
+type ForcedOpen = { open: boolean; seq: number };
 const TOOL_VIEW_KEY = "one-ide.tool-view";
 const GROUP_PAGE_SIZE = 40;
 const JSON_STRING_LIMIT = 200;
+const JSON_COLLECTION_LIMIT = 50;
 
 function readSavedToolView(): ToolViewMode {
 	try {
@@ -56,32 +60,42 @@ function formatStepMeta(step: TraceStep, now: number): string {
 }
 
 function liveActionLabel(step: TraceStep | undefined): {
-	loader: "thinking" | "reading" | "searching" | "writing" | "working";
+	loader: LoaderName;
 	label: string;
 } {
 	if (!step) return { loader: "working", label: tr("正在推进") };
 	if (step.kind === "thought") return { loader: "thinking", label: tr("正在思考") };
 	if (step.kind === "message") return { loader: "working", label: tr("正在生成回复") };
 	const meta = classifyTool(step);
+	let label: string;
 	switch (meta.category) {
 		case "run":
-			return { loader: "working", label: tr("正在运行命令") };
+			label = tr("正在运行命令");
+			break;
 		case "read":
-			return { loader: "reading", label: tr("正在读取文件") };
+			label = tr("正在读取文件");
+			break;
 		case "edit":
 		case "delete":
-			return { loader: "writing", label: tr("正在修改文件") };
+			label = tr("正在修改文件");
+			break;
 		case "search":
-			return { loader: "searching", label: tr("正在搜索") };
+			label = tr("正在搜索");
+			break;
 		case "fetch":
-			return { loader: "reading", label: tr("正在获取网页") };
+			label = tr("正在获取网页");
+			break;
 		case "memory":
-			return { loader: "searching", label: tr("正在查询记忆") };
+			label = tr("正在查询记忆");
+			break;
 		case "record":
-			return { loader: "writing", label: tr("正在记录进展") };
+			label = tr("正在记录进展");
+			break;
 		default:
-			return { loader: "working", label: tr("正在调用工具") };
+			label = tr("正在调用工具");
+			break;
 	}
+	return { loader: meta.loader, label };
 }
 
 function ExpandableFieldValue({ field }: { field: PreviewField }) {
@@ -141,7 +155,11 @@ function ExpandableFieldValue({ field }: { field: PreviewField }) {
 
 function DiffBlock({ diff }: { diff: DiffEntry }) {
 	const [expanded, setExpanded] = useState(false);
-	const rows = useMemo(() => computeDiffRows(diff.oldText, diff.newText), [diff]);
+	const rows = useMemo(
+		() => computeDiffRows(diff.oldText, diff.newText),
+		[diff.oldText, diff.newText],
+	);
+	if (!rows.length) return null;
 	const overflow = rows.length > 20;
 	const shown = expanded || !overflow ? rows : rows.slice(0, 20);
 	return (
@@ -192,52 +210,110 @@ function JsonStringToken({ value }: { value: string }) {
 	);
 }
 
+function JsonArrayNode({
+	items,
+	indent,
+	keyPrefix,
+}: {
+	items: unknown[];
+	indent: number;
+	keyPrefix: string;
+}) {
+	const [limit, setLimit] = useState(JSON_COLLECTION_LIMIT);
+	const pad = "  ".repeat(indent);
+	const childPad = "  ".repeat(indent + 1);
+	const shown = items.slice(0, limit);
+	const remaining = items.length - shown.length;
+	return (
+		<>
+			<span className="dn-json-punct">[</span>
+			{"\n"}
+			{shown.map((item, i) => (
+				<span key={keyPrefix + "-" + i}>
+					{childPad}
+					{renderJsonNode(item, indent + 1, `${keyPrefix}.${i}`)}
+					{(i < shown.length - 1 || remaining > 0) && <span className="dn-json-punct">,</span>}
+					{"\n"}
+				</span>
+			))}
+			{remaining > 0 && (
+				<span>
+					{childPad}
+					<button
+						type="button"
+						className="dn-tool-more"
+						onClick={() => setLimit((n) => n + JSON_COLLECTION_LIMIT)}
+					>
+						{tr("显示更多")} ({tr("%@ 项", remaining)})
+					</button>
+					{"\n"}
+				</span>
+			)}
+			{pad}
+			<span className="dn-json-punct">]</span>
+		</>
+	);
+}
+
+function JsonObjectNode({
+	entries,
+	indent,
+	keyPrefix,
+}: {
+	entries: [string, unknown][];
+	indent: number;
+	keyPrefix: string;
+}) {
+	const [limit, setLimit] = useState(JSON_COLLECTION_LIMIT);
+	const pad = "  ".repeat(indent);
+	const childPad = "  ".repeat(indent + 1);
+	const shown = entries.slice(0, limit);
+	const remaining = entries.length - shown.length;
+	return (
+		<>
+			<span className="dn-json-punct">{"{"}</span>
+			{"\n"}
+			{shown.map(([k, v], i) => (
+				<span key={keyPrefix + "-" + k}>
+					{childPad}
+					<span className="dn-json-key">{JSON.stringify(k)}</span>
+					<span className="dn-json-punct">: </span>
+					{renderJsonNode(v, indent + 1, `${keyPrefix}.${k}`)}
+					{(i < shown.length - 1 || remaining > 0) && <span className="dn-json-punct">,</span>}
+					{"\n"}
+				</span>
+			))}
+			{remaining > 0 && (
+				<span>
+					{childPad}
+					<button
+						type="button"
+						className="dn-tool-more"
+						onClick={() => setLimit((n) => n + JSON_COLLECTION_LIMIT)}
+					>
+						{tr("显示更多")} ({tr("%@ 项", remaining)})
+					</button>
+					{"\n"}
+				</span>
+			)}
+			{pad}
+			<span className="dn-json-punct">{"}"}</span>
+		</>
+	);
+}
+
 function renderJsonNode(value: unknown, indent: number, keyPrefix: string): ReactNode {
 	if (value === null) return "null";
 	if (typeof value === "boolean" || typeof value === "number") return String(value);
 	if (typeof value === "string") return <JsonStringToken value={value} />;
-	const pad = "  ".repeat(indent);
-	const childPad = "  ".repeat(indent + 1);
 	if (Array.isArray(value)) {
 		if (value.length === 0) return <span className="dn-json-punct">[]</span>;
-		return (
-			<>
-				<span className="dn-json-punct">[</span>
-				{"\n"}
-				{value.map((item, i) => (
-					<span key={keyPrefix + "-" + i}>
-						{childPad}
-						{renderJsonNode(item, indent + 1, `${keyPrefix}.${i}`)}
-						{i < value.length - 1 && <span className="dn-json-punct">,</span>}
-						{"\n"}
-					</span>
-				))}
-				{pad}
-				<span className="dn-json-punct">]</span>
-			</>
-		);
+		return <JsonArrayNode items={value} indent={indent} keyPrefix={keyPrefix} />;
 	}
 	if (typeof value === "object") {
 		const entries = Object.entries(value as Record<string, unknown>);
 		if (entries.length === 0) return <span className="dn-json-punct">{"{}"}</span>;
-		return (
-			<>
-				<span className="dn-json-punct">{"{"}</span>
-				{"\n"}
-				{entries.map(([k, v], i) => (
-					<span key={keyPrefix + "-" + k}>
-						{childPad}
-						<span className="dn-json-key">{JSON.stringify(k)}</span>
-						<span className="dn-json-punct">: </span>
-						{renderJsonNode(v, indent + 1, `${keyPrefix}.${k}`)}
-						{i < entries.length - 1 && <span className="dn-json-punct">,</span>}
-						{"\n"}
-					</span>
-				))}
-				{pad}
-				<span className="dn-json-punct">{"}"}</span>
-			</>
-		);
+		return <JsonObjectNode entries={entries} indent={indent} keyPrefix={keyPrefix} />;
 	}
 	return String(value);
 }
@@ -255,19 +331,43 @@ function ToolDetail({
 	viewMode: ToolViewMode;
 	onViewModeChange: (mode: ToolViewMode) => void;
 }) {
+	const lang = useLanguage();
 	const [copied, setCopied] = useState(false);
-	const preview = useMemo(() => buildToolPreview(step, category), [step, category]);
-	const hasInput = preview.inputFields.length > 0 || preview.parsedInput !== undefined;
-	const hasOutput =
-		preview.outputFields.length > 0 ||
-		preview.diffs.length > 0 ||
-		preview.parsedOutput !== undefined;
+	const copyTimer = useRef<number | undefined>(undefined);
+	useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+
+	const preview = useMemo(() => {
+		void lang;
+		return buildToolPreview(step, category);
+	}, [step, category, lang]);
+	const inputJsonNode = useMemo(
+		() =>
+			viewMode === "json" && preview.parsedInput !== undefined
+				? renderJsonNode(preview.parsedInput, 0, "in")
+				: null,
+		[viewMode, preview.parsedInput],
+	);
+	const outputJsonNode = useMemo(
+		() =>
+			viewMode === "json" && preview.parsedOutput !== undefined
+				? renderJsonNode(preview.parsedOutput, 0, "out")
+				: null,
+		[viewMode, preview.parsedOutput],
+	);
+	const hasPreview =
+		preview.inputFields.length > 0 || preview.outputFields.length > 0 || preview.diffs.length > 0;
+	const hasRaw = preview.parsedInput !== undefined || preview.parsedOutput !== undefined;
 
 	function copyRaw() {
-		void navigator.clipboard?.writeText(preview.rawCopyText).then(() => {
-			setCopied(true);
-			window.setTimeout(() => setCopied(false), 1500);
-		});
+		const payload = formatRawCopyPayload(step, preview.parsedInput, preview.parsedOutput);
+		void navigator.clipboard
+			?.writeText(payload)
+			.then(() => {
+				setCopied(true);
+				window.clearTimeout(copyTimer.current);
+				copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
+			})
+			.catch(() => {});
 	}
 
 	return (
@@ -303,56 +403,60 @@ function ToolDetail({
 				</button>
 			</div>
 
-			{!hasInput && !hasOutput ? (
+			{!hasPreview && !hasRaw ? (
 				<p className="dn-tool-empty">{tr("无输入输出详情")}</p>
 			) : viewMode === "preview" ? (
-				<>
-					{preview.inputFields.length > 0 && (
-						<dl className="dn-tool-fields">
-							{preview.inputFields.map((field) => (
-								<div key={field.key} className="dn-tool-row">
-									<dt title={field.label}>{field.label}</dt>
-									<ExpandableFieldValue field={field} />
-								</div>
-							))}
-						</dl>
-					)}
-					{(preview.outputFields.length > 0 || preview.diffs.length > 0) && (
-						<dl className="dn-tool-fields">
-							{preview.outputFields.map((field) => (
-								<div key={field.key} className="dn-tool-row">
-									<dt
-										className={field.kind === "error" ? "is-error" : undefined}
-										title={field.label}
-									>
-										{field.label}
-									</dt>
-									<ExpandableFieldValue field={field} />
-								</div>
-							))}
-							{preview.diffs.map((diff, idx) => (
-								<div key={"diff-" + idx} className="dn-tool-row">
-									<dt>{tr("改动")}</dt>
-									<dd>
-										<DiffBlock diff={diff} />
-									</dd>
-								</div>
-							))}
-						</dl>
-					)}
-				</>
+				!hasPreview ? (
+					<p className="dn-tool-empty">{tr("无输入输出详情")}</p>
+				) : (
+					<>
+						{preview.inputFields.length > 0 && (
+							<dl className="dn-tool-fields">
+								{preview.inputFields.map((field) => (
+									<div key={field.key} className="dn-tool-row">
+										<dt title={field.label}>{field.label}</dt>
+										<ExpandableFieldValue field={field} />
+									</div>
+								))}
+							</dl>
+						)}
+						{(preview.outputFields.length > 0 || preview.diffs.length > 0) && (
+							<dl className="dn-tool-fields">
+								{preview.outputFields.map((field) => (
+									<div key={field.key} className="dn-tool-row">
+										<dt
+											className={field.kind === "error" ? "is-error" : undefined}
+											title={field.label}
+										>
+											{field.label}
+										</dt>
+										<ExpandableFieldValue field={field} />
+									</div>
+								))}
+								{preview.diffs.map((diff, idx) => (
+									<div key={"diff-" + idx} className="dn-tool-row">
+										<dt>{tr("改动")}</dt>
+										<dd>
+											<DiffBlock diff={diff} />
+										</dd>
+									</div>
+								))}
+							</dl>
+						)}
+					</>
+				)
 			) : (
 				<>
-					{preview.parsedInput !== undefined && (
+					{inputJsonNode != null && (
 						<>
 							<span className="dn-tool-label">{tr("输入")}</span>
-							<pre className="dn-json">{renderJsonNode(preview.parsedInput, 0, "in")}</pre>
+							<pre className="dn-json">{inputJsonNode}</pre>
 						</>
 					)}
-					{preview.parsedOutput !== undefined && (
+					{outputJsonNode != null && (
 						<>
 							<span className="dn-tool-label">{tr("输出")}</span>
-							<pre className="dn-json">{renderJsonNode(preview.parsedOutput, 0, "out")}</pre>
+							<pre className="dn-json">{outputJsonNode}</pre>
 						</>
 					)}
 				</>
@@ -372,10 +476,17 @@ function StepRow({
 	viewMode: ToolViewMode;
 	onViewModeChange: (mode: ToolViewMode) => void;
 }) {
+	const lang = useLanguage();
 	const [open, setOpen] = useState(false);
-	const meta = useMemo(() => classifyTool(step), [step]);
-	const errorReason = useMemo(() => extractErrorReason(step), [step]);
-	const hasDetail = !!(step.input || step.output);
+	const meta = useMemo(() => {
+		void lang;
+		return classifyTool(step);
+	}, [step, lang]);
+	const errorReason = useMemo(() => {
+		void lang;
+		return extractErrorReason(step);
+	}, [step, lang]);
+	const hasDetail = !!(step.input.trim() || step.output.trim());
 	const summaryText = useMemo(() => {
 		const base = step.summary || (step.title && step.title !== step.name ? step.title : "");
 		if (step.status === "failed" && errorReason) {
@@ -460,11 +571,15 @@ function ThinkingBlock({
 }: {
 	step: TraceStep;
 	now: number;
-	forcedOpen?: boolean;
+	forcedOpen?: ForcedOpen;
 }) {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(() => forcedOpen?.open ?? false);
+	const lastSeq = useRef(forcedOpen?.seq ?? 0);
 	useEffect(() => {
-		if (forcedOpen !== undefined) setOpen(forcedOpen);
+		if (forcedOpen && forcedOpen.seq !== lastSeq.current) {
+			lastSeq.current = forcedOpen.seq;
+			setOpen(forcedOpen.open);
+		}
 	}, [forcedOpen]);
 	const live = isStepLive(step);
 	const ms = stepDurationMs(step, now);
@@ -503,19 +618,33 @@ function ToolGroupBlock({
 }: {
 	steps: TraceStep[];
 	now: number;
-	forcedOpen?: boolean;
+	forcedOpen?: ForcedOpen;
 	onlyFailed: boolean;
 	viewMode: ToolViewMode;
 	onViewModeChange: (mode: ToolViewMode) => void;
 }) {
-	const [open, setOpen] = useState(onlyFailed);
+	const lang = useLanguage();
+	const [open, setOpen] = useState(() => onlyFailed || forcedOpen?.open === true);
 	const [visibleCount, setVisibleCount] = useState(GROUP_PAGE_SIZE);
+	const prevOnlyFailed = useRef(onlyFailed);
+	const lastSeq = useRef(forcedOpen?.seq ?? 0);
 	useEffect(() => {
-		if (onlyFailed) setOpen(true);
-		else if (forcedOpen !== undefined) setOpen(forcedOpen);
+		if (onlyFailed !== prevOnlyFailed.current) {
+			prevOnlyFailed.current = onlyFailed;
+			setOpen(onlyFailed ? true : forcedOpen?.open === true);
+		}
+	}, [onlyFailed, forcedOpen]);
+	useEffect(() => {
+		if (forcedOpen && forcedOpen.seq !== lastSeq.current) {
+			lastSeq.current = forcedOpen.seq;
+			if (!onlyFailed) setOpen(forcedOpen.open);
+		}
 	}, [forcedOpen, onlyFailed]);
 
-	const summary = useMemo(() => summarizeToolGroup(steps), [steps]);
+	const summary = useMemo(() => {
+		void lang;
+		return summarizeToolGroup(steps);
+	}, [steps, lang]);
 	const failed = useMemo(() => steps.filter((s) => s.status === "failed").length, [steps]);
 	const shown = onlyFailed ? steps : steps.slice(0, visibleCount);
 	const remaining = steps.length - shown.length;
@@ -558,7 +687,7 @@ function ToolGroupBlock({
 
 export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 	const [onlyFailed, setOnlyFailed] = useState(false);
-	const [expandAll, setExpandAll] = useState<boolean | undefined>(undefined);
+	const [expandAll, setExpandAll] = useState<ForcedOpen>();
 	const [viewMode, setViewMode] = useState<ToolViewMode>(readSavedToolView);
 	const [tickNow, setTickNow] = useState(() => Date.now());
 
@@ -566,6 +695,7 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 		queryKey: ["tools", entry.id],
 		queryFn: () => api<TraceResponse>("/turns/trace?turn=" + encodeURIComponent(entry.id)),
 		refetchInterval: (q) => {
+			if (q.state.status === "error") return false;
 			const turn = q.state.data?.turns[0];
 			const hasLive =
 				turn?.status === "in_progress" ||
@@ -587,7 +717,13 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 		return () => window.clearInterval(timer);
 	}, [live]);
 
-	const now = live ? Math.max(data.data?.now ?? 0, tickNow) : (data.data?.now ?? tickNow);
+	const serverNow = data.data?.now;
+	const now =
+		serverNow != null
+			? live && data.dataUpdatedAt > 0
+				? serverNow + Math.max(0, tickNow - data.dataUpdatedAt)
+				: serverNow
+			: tickNow;
 	const toolSteps = useMemo(() => steps.filter((s) => s.kind === "tool"), [steps]);
 	const failedCount = useMemo(
 		() => toolSteps.filter((s) => s.status === "failed").length,
@@ -669,9 +805,14 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 									<button
 										type="button"
 										className="processToggle"
-										onClick={() => setExpandAll((prev) => !(prev === true))}
+										onClick={() =>
+											setExpandAll((prev) => ({
+												open: !(prev?.open === true),
+												seq: (prev?.seq ?? 0) + 1,
+											}))
+										}
 									>
-										{expandAll ? tr("全部收起") : tr("全部展开")}
+										{expandAll?.open ? tr("全部收起") : tr("全部展开")}
 									</button>
 								)}
 							</div>

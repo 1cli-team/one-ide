@@ -562,8 +562,14 @@ createInterface({input:process.stdin}).on('line',line=>{
    if(body.includes('用户评论：review KR')){
      if(!body.includes('routes.txt')||!body.includes('Offline routes')||!call('list_comments').some(c=>c.okrTarget?.key==='offline'))process.exit(1)
      call('upsert_key_result',{...kr,progress:'46',expectedVersion:2})
+     call('set_goal_summary',{progress:'Two routes missing',decision:'Keep offline',nextFocus:'Recover missing routes',expectedVersion:2})
    }
-   if(body.endsWith('用户评论：review focus')&&!body.includes('Recheck offline'))process.exit(1)
+   if(body.endsWith('用户评论：review focus')){
+     const board=call('get_goal').goal[0].okr
+     if(!body.includes('Recheck offline')||!body.includes(JSON.stringify(board))){
+       return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'Queued comment needs the original quote and current OKR'}}))
+     }
+   }
    if(!body.endsWith('用户评论：follow-up')){
     if(body.endsWith('start')&&!fs.existsSync('ready')){
       const listed=spawnSync(tool.command,tool.args,{
@@ -623,12 +629,20 @@ createInterface({input:process.stdin}).on('line',line=>{
     const poll=setInterval(()=>{if(fs.existsSync('ready')){clearInterval(poll);finish()}},50)
    }else finish()
   }
-  if(body.endsWith('start')&&!fs.existsSync('ready')){
-   pending.set('perm-1',res=>{
-    if(res.result?.outcome?.optionId!=='allow')process.exit(1)
-    runTurn()
+  if(body.includes('用户评论：review KR')){
+   const poll=setInterval(()=>{if(fs.existsSync('focus-queued')){clearInterval(poll);runTurn()}},50)
+  }else if(body.endsWith('start')&&!fs.existsSync('ready')){
+   const ask=(id,toolCall,next)=>{
+    pending.set(id,res=>{
+     if(res.result?.outcome?.optionId!=='allow')process.exit(1)
+     next()
+    })
+    const options=[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]
+    console.log(JSON.stringify({jsonrpc:'2.0',id,method:'session/request_permission',params:{sessionId:params.sessionId,toolCall,options}}))
+   }
+   ask('perm-1',{toolCallId:'mcp1',name:'call_mcp_tool',title:'call_mcp_tool',rawInput:{ServerName:'one-ide',ToolName:'record_event',Arguments:{}}},()=>{
+    ask('read-workspace',{toolCallId:'read',name:'read_file',title:'Read workspace',rawInput:{path:'one.manifest.toml'}},runTurn)
    })
-   console.log(JSON.stringify({jsonrpc:'2.0',id:'perm-1',method:'session/request_permission',params:{sessionId:params.sessionId,toolCall:{toolCallId:'mcp1',name:'call_mcp_tool',title:'call_mcp_tool',rawInput:{ServerName:'one-ide',ToolName:'record_event',Arguments:{}}},options:[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}}))
   }else runTurn()
  }
 })
@@ -684,6 +698,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     reminder: "tick",
     send: true,
   });
+  // Only the workspace read needs the user's approval on the paired phone.
+  const waiting = await waitFor((s) => s.goals[0].approval);
+  const approval = waiting.goals[0].approval;
+  assert.match(approval.title, /Read workspace.*one\.manifest\.toml/s);
+  await phoneAPI("/permission", { id, request: approval.id, option: "allow" });
   const active = await waitFor(
     (s) => s.goals[0].busy && s.turns.length === 1 && s.turns[0].events?.length === 4,
   );
@@ -855,24 +874,30 @@ createInterface({input:process.stdin}).on('line',line=>{
       upload("routes.txt", "text/plain", "Two routes are missing"),
     ]),
   );
-  const changedKR = await waitFor((s) => s.turns.length === 7 && !s.goals[0].busy);
-  assert.equal(changedKR.goals[0].okr.keyResults[0].progress, "46");
+  // The user cites the old focus while the phone's KR correction is still running.
+  await waitFor((s) => s.turns.length === 7 && s.goals[0].busy);
+  const queued = await request("/comments", {
+    id,
+    body: "review focus",
+    okrTarget: { kind: "summary", key: "nextFocus", version: 2 },
+  });
+  assert.equal((await request("/state")).comments.at(-1).delivery, "queued");
+  writeFileSync(join(path, "focus-queued"), "");
+  const focus = await waitFor((s) => s.turns.length === 8 && !s.goals[0].busy);
+  assert.equal(focus.turns[0].prompt, "review focus");
+  assert.equal(focus.goals[0].okr.keyResults[0].progress, "46");
+  assert.equal(focus.goals[0].okr.summary.nextFocus, "Recover missing routes");
+  assert.equal(focus.comments.find((c) => c.id === queued.id).okrTarget.text, "Recheck offline");
+  assert.equal(focus.comments.at(-1).thread, queued.id);
   const refreshed = await phoneAPI(
     "/state?project=" + project + "&since=" + beforeKR.mobile.revision,
   );
   const pinnedComment = refreshed.comments.find((c) => c.id === pinned.id);
   assert.equal(pinnedComment.okrTarget.text, "Offline routes — 48 / 48");
   assert.equal(pinnedComment.attachments[0].name, "routes.txt");
-  await request("/comments", {
-    id,
-    body: "review focus",
-    okrTarget: { kind: "summary", key: "nextFocus", version: 2 },
-  });
-  const focus = await waitFor((s) => s.turns.length === 8 && !s.goals[0].busy);
-  assert.equal(focus.comments.at(-2).okrTarget.text, "Recheck offline");
-  assert.equal(focus.comments.at(-1).thread, focus.comments.at(-2).id);
+  assert.deepEqual(refreshed.goals[0].okr, focus.goals[0].okr);
   passed(
-    "Archive read-only guard, unarchive to resting, queue feedback and keep agent replies in thread",
+    "Archive, reopen and queue feedback with original citations and live OKRs in the same thread",
   );
 
   await request("/goals/pause", { id });

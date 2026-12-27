@@ -13,17 +13,90 @@ struct Mark: View {
   }
 }
 
+/// Precomputed Deernova curve fitted to the 24×24 grid (normalized 0...1) with cumulative arc lengths.
+private struct FittedCurve {
+  let points: [CGPoint]
+  let lengths: [CGFloat]
+  let total: CGFloat
+  let unitPath: Path
+
+  init(samples: Int = 240, extent: Double, sample: (Double) -> (Double, Double)) {
+    let raw = (0..<samples).map { i in sample(Double(i) / Double(samples)) }
+    let minX = raw.map(\.0).min() ?? -1
+    let maxX = raw.map(\.0).max() ?? 1
+    let minY = raw.map(\.1).min() ?? -1
+    let maxY = raw.map(\.1).max() ?? 1
+    let span = max(maxX - minX, maxY - minY, 1e-6)
+    let scale = extent / span
+    let cx = (minX + maxX) / 2
+    let cy = (minY + maxY) / 2
+
+    var pts = raw.map { x, y in
+      CGPoint(x: (12 + (x - cx) * scale) / 24, y: (12 + (y - cy) * scale) / 24)
+    }
+    if let first = pts.first { pts.append(first) }
+
+    var lens: [CGFloat] = [0]
+    lens.reserveCapacity(pts.count)
+    for i in 1..<pts.count {
+      let dx = pts[i].x - pts[i - 1].x
+      let dy = pts[i].y - pts[i - 1].y
+      lens.append(lens[i - 1] + hypot(dx, dy))
+    }
+
+    var path = Path()
+    for (idx, p) in pts.enumerated() {
+      if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
+    }
+    path.closeSubpath()
+
+    self.points = pts
+    self.lengths = lens
+    self.total = lens.last ?? 1
+    self.unitPath = path
+  }
+
+  func point(at share: CGFloat) -> CGPoint {
+    let wrapped = ((share.truncatingRemainder(dividingBy: 1)) + 1).truncatingRemainder(
+      dividingBy: 1)
+    let target = wrapped * total
+    var low = 0
+    var high = lengths.count - 1
+    while high - low > 1 {
+      let mid = (low + high) >> 1
+      if lengths[mid] < target { low = mid } else { high = mid }
+    }
+    let span = max(lengths[high] - lengths[low], 1e-6)
+    let k = (target - lengths[low]) / span
+    let a = points[low]
+    let b = points[high]
+    return CGPoint(x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k)
+  }
+
+  func segmentPath(from: CGFloat, to: CGFloat, scale dim: CGFloat) -> Path {
+    let steps = max(2, Int(ceil((to - from) * 96)))
+    var path = Path()
+    for i in 0...steps {
+      let s = from + (to - from) * CGFloat(i) / CGFloat(steps)
+      let p = point(at: s)
+      let scaled = CGPoint(x: p.x * dim, y: p.y * dim)
+      if i == 0 { path.move(to: scaled) } else { path.addLine(to: scaled) }
+    }
+    return path
+  }
+}
+
 /// Shared renderer for Deernova single-stroke AI curves on a 24×24 grid.
 private func drawCurveLoader(
   in context: inout GraphicsContext,
   size: CGSize,
-  unitPath: Path,
+  curve: FittedCurve,
   head: CGFloat?,
   trail: CGFloat = 0.30
 ) {
   let dim = min(size.width, size.height)
   let transform = CGAffineTransform(scaleX: dim, y: dim)
-  let track = unitPath.applying(transform)
+  let track = curve.unitPath.applying(transform)
   let baseWidth = 1.75 * (dim / 24)
 
   var trackContext = context
@@ -34,50 +107,42 @@ private func drawCurveLoader(
     style: StrokeStyle(lineWidth: baseWidth, lineCap: .round, lineJoin: .round)
   )
 
-  guard let head else { return }
+  guard let rawHead = head else { return }
+  let normalizedHead =
+    ((rawHead.truncatingRemainder(dividingBy: 1)) + 1).truncatingRemainder(dividingBy: 1)
   let pieces = 8
   for i in 0..<pieces {
     let a = CGFloat(i) / CGFloat(pieces)
     let b = CGFloat(i + 1) / CGFloat(pieces)
-    var from = head - trail * b
-    var to = head - trail * a
+    let from = normalizedHead - trail * b
+    let to = normalizedHead - trail * a
     let width = baseWidth * (1 - 0.6 * (a + b) / 2)
     let style = StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-    if from < 0 { from += 1 }
-    if to <= 0 { to += 1 }
-    if from < to {
-      context.stroke(track.trimmedPath(from: from, to: to), with: .foreground, style: style)
-    } else {
-      context.stroke(track.trimmedPath(from: from, to: 1), with: .foreground, style: style)
-      context.stroke(track.trimmedPath(from: 0, to: to), with: .foreground, style: style)
-    }
+    context.stroke(
+      curve.segmentPath(from: from, to: to, scale: dim), with: .foreground, style: style)
   }
 }
 
-private let thinkingRoseUnitPath: Path = {
-  // Deernova thinking curve: 3-petal rose r = |cos(3θ)|^0.6 on 24×24 grid.
-  let samples = 240
-  let scale = 9.0
-  var path = Path()
-  for i in 0..<samples {
-    let t = Double(i) / Double(samples) * .pi
-    let c = cos(3 * t)
-    let r = (c >= 0 ? 1.0 : -1.0) * pow(abs(c), 0.6)
-    let x = (12 + r * cos(t) * scale) / 24
-    let y = (12 + r * sin(t) * scale) / 24
-    let p = CGPoint(x: x, y: y)
-    if i == 0 { path.move(to: p) } else { path.addLine(to: p) }
-  }
-  path.closeSubpath()
-  return path
-}()
+private let thinkingRoseCurve = FittedCurve(samples: 240, extent: 16.5) { t in
+  // Deernova thinking curve: 3-petal rose r = |cos(3θ)|^0.6, rotated so one petal points up.
+  let theta = t * .pi
+  let c = cos(3 * theta)
+  let r = (c >= 0 ? 1.0 : -1.0) * pow(abs(c), 0.6)
+  return (r * cos(theta - .pi / 2), r * sin(theta - .pi / 2))
+}
+
+private let workingInfinityCurve = FittedCurve(samples: 180, extent: 17.0) { t in
+  // Deernova working curve: 1:2 Lissajous ∞ figure.
+  let a = t * .pi * 2
+  return (sin(a), sin(2 * a) / 2)
+}
 
 /// Static Deernova `thinking` glyph (resting state of the 3-petal rose curve).
 struct ThinkingIcon: View {
   var size: CGFloat = Deernova.iconSizeMd
   var body: some View {
     Canvas { context, canvasSize in
-      drawCurveLoader(in: &context, size: canvasSize, unitPath: thinkingRoseUnitPath, head: nil)
+      drawCurveLoader(in: &context, size: canvasSize, curve: thinkingRoseCurve, head: nil)
     }
     .frame(width: size, height: size)
     .accessibilityHidden(true)
@@ -94,11 +159,10 @@ struct ThinkingLoader: View {
         ThinkingIcon(size: size)
       } else {
         TimelineView(.animation) { timeline in
-          let head = CGFloat(
-            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 5.2) / 5.2)
+          let head = CGFloat(timeline.date.timeIntervalSinceReferenceDate / 5.2)
           Canvas { context, canvasSize in
             drawCurveLoader(
-              in: &context, size: canvasSize, unitPath: thinkingRoseUnitPath, head: head)
+              in: &context, size: canvasSize, curve: thinkingRoseCurve, head: head, trail: 0.32)
           }
         }
       }
@@ -114,34 +178,18 @@ struct WorkingLoader: View {
   var size: CGFloat = Deernova.iconSizeMd
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private static let unitPath: Path = {
-    let samples = 180
-    let raw: [CGPoint] = (0..<samples).map { i in
-      let t = Double(i) / Double(samples) * .pi * 2
-      return CGPoint(x: sin(t), y: sin(2 * t) / 2)
-    }
-    let scale = 17.0 / 2.0
-    var path = Path()
-    for (idx, pt) in raw.enumerated() {
-      let p = CGPoint(x: (12 + pt.x * scale) / 24, y: (12 + pt.y * scale) / 24)
-      if idx == 0 { path.move(to: p) } else { path.addLine(to: p) }
-    }
-    path.closeSubpath()
-    return path
-  }()
-
   var body: some View {
     Group {
       if reduceMotion {
         Canvas { context, canvasSize in
-          drawCurveLoader(in: &context, size: canvasSize, unitPath: Self.unitPath, head: nil)
+          drawCurveLoader(in: &context, size: canvasSize, curve: workingInfinityCurve, head: nil)
         }
       } else {
         TimelineView(.animation) { timeline in
-          let head = CGFloat(
-            timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 3.0) / 3.0)
+          let head = CGFloat(timeline.date.timeIntervalSinceReferenceDate / 3.0)
           Canvas { context, canvasSize in
-            drawCurveLoader(in: &context, size: canvasSize, unitPath: Self.unitPath, head: head)
+            drawCurveLoader(
+              in: &context, size: canvasSize, curve: workingInfinityCurve, head: head, trail: 0.30)
           }
         }
       }

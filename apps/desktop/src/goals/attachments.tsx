@@ -98,12 +98,6 @@ export function useDraftAttachments(existingCount = 0) {
 		setDrafts((prev) => prev.filter((item) => item.id !== id));
 	}
 
-	function clear() {
-		setError(undefined);
-		revokeDraftPreviews(draftsRef.current);
-		setDrafts([]);
-	}
-
 	function onDragOver(e: DragEvent<HTMLElement>) {
 		if (!Array.from(e.dataTransfer.types).includes("Files")) return;
 		e.preventDefault();
@@ -131,7 +125,6 @@ export function useDraftAttachments(existingCount = 0) {
 		dragging,
 		attach,
 		remove,
-		clear,
 		dragHandlers: { onDragOver, onDragLeave, onDrop },
 	};
 }

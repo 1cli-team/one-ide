@@ -37,7 +37,7 @@ struct ProjectForm: View {
             } label: {
               LabeledContent(
                 creating ? tr("保存位置") : tr("项目目录"),
-                value: folder.map { $0.isEmpty ? root : root + "/" + $0 } ?? tr("选择文件夹"))
+                value: folder.map { joinPath(root, $0) } ?? tr("选择文件夹"))
             }.buttonStyle(.borderless)
           } footer: {
             if creating {

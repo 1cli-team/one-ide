@@ -1,6 +1,14 @@
 import SwiftUI
 import UIKit
 
+func joinPath(_ root: String, _ relative: String) -> String {
+  guard !relative.isEmpty else { return root }
+  let isWindows = root.contains("\\") && !root.contains("/")
+  let sep = isWindows ? "\\" : "/"
+  let local = isWindows ? relative.replacingOccurrences(of: "/", with: "\\") : relative
+  return root.hasSuffix(sep) ? root + local : root + sep + local
+}
+
 struct FileItem: Decodable, Identifiable {
   let name: String
   let folder: Bool
@@ -25,7 +33,7 @@ struct Directory: View {
     List {
       if choose != nil {
         Section {
-          Text(relative.isEmpty ? root : root + "/" + relative).font(.footnote).foregroundStyle(
+          Text(joinPath(root, relative)).font(.footnote).foregroundStyle(
             .inkSecondary
           ).textSelection(.enabled)
         }
@@ -38,8 +46,7 @@ struct Directory: View {
         }
         ForEach(entries) { item in
           let nextRelative = relative.isEmpty ? item.name : relative + "/" + item.name
-          let fullPath =
-            root.hasSuffix("/") ? root + nextRelative : root + "/" + nextRelative
+          let fullPath = joinPath(root, nextRelative)
           Group {
             if item.folder && !item.link {
               NavigationLink {
@@ -53,7 +60,8 @@ struct Directory: View {
               FileLabel(item: item)
             }
           }
-          .filePathContextMenu(fullPath: fullPath, relativePath: nextRelative)
+          .filePathContextMenu(
+            enabled: choose == nil, fullPath: fullPath, relativePath: nextRelative)
         }.workRow()
       } else {
         LoadingRows()
@@ -85,20 +93,26 @@ struct Directory: View {
 }
 
 extension View {
-  func filePathContextMenu(fullPath: String, relativePath: String) -> some View {
-    contextMenu {
-      Button {
-        UIPasteboard.general.string = fullPath
-      } label: {
-        Label(tr("复制路径"), systemImage: "doc.on.doc")
-      }
-      if !relativePath.isEmpty {
+  @ViewBuilder func filePathContextMenu(
+    enabled: Bool = true, fullPath: String, relativePath: String
+  ) -> some View {
+    if enabled {
+      contextMenu {
         Button {
-          UIPasteboard.general.string = relativePath
+          UIPasteboard.general.string = fullPath
         } label: {
-          Label(tr("复制相对路径"), systemImage: "link")
+          Label(tr("复制路径"), systemImage: "doc.on.doc")
+        }
+        if !relativePath.isEmpty {
+          Button {
+            UIPasteboard.general.string = relativePath
+          } label: {
+            Label(tr("复制相对路径"), systemImage: "link")
+          }
         }
       }
+    } else {
+      self
     }
   }
 }
@@ -120,7 +134,10 @@ struct FileLabel: View {
       .foregroundStyle(.inkSecondary)
       .accessibilityHidden(true)
       Text(item.name).lineLimit(1).truncationMode(.middle)
-    }.accessibilityElement(children: .combine)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(.rect)
+    .accessibilityElement(children: .combine)
   }
 }
 

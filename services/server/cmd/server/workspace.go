@@ -37,6 +37,8 @@ func (a *app) tree(id, path string) (any, error) {
 	}
 	if path == "" {
 		path = "."
+	} else {
+		path = filepath.Clean(filepath.FromSlash(path))
 	}
 	if !filepath.IsLocal(path) {
 		return nil, errors.New("无效目录")

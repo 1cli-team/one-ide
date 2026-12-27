@@ -101,7 +101,8 @@ struct CommandLog: View {
           HStack {
             Text(run.label).foregroundStyle(run.failed ? .danger : .inkSecondary)
             Spacer()
-            Text(Date(timeIntervalSince1970: Double(run.started) / 1000), style: .time)
+            Text(formatTimestamp(Date(timeIntervalSince1970: Double(run.started) / 1000)))
+              .monospacedDigit()
           }.font(.footnote)
         }
         if let error = terminal.problem[command.id] ?? terminal.pollError ?? board.issue {

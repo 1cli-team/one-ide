@@ -142,7 +142,7 @@ struct PairingView: View {
         }.allowsHitTesting(false)
     }.aspectRatio(1, contentMode: .fit)
       .contentShape(.rect)
-      .onTapGesture { if !scanning { scan() } }
+      .onTapGesture { if !scanning && !working { scan() } }
   }
   private var corners: some View {
     HStack(spacing: 0) {

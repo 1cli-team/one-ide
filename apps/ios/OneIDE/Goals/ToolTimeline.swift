@@ -6,7 +6,7 @@ private struct TraceResponse: Decodable {
   let turns: [TraceTurn]
 }
 
-private struct TraceTurn: Decodable, Identifiable {
+private struct TraceTurn: Decodable, Identifiable, Equatable {
   let id, source, status: String
   let number, started: Int
   let ended: Int?
@@ -19,12 +19,20 @@ private struct TraceStep: Decodable, Identifiable, Equatable {
   let kind, call, name, title, toolKind, status, summary, input, output: String
 
   var isLive: Bool { status == "pending" || status == "in_progress" }
-  var hasDetail: Bool { !input.isEmpty || !output.isEmpty }
-  func durationMs(now: Int) -> Int? {
+  var hasDetail: Bool {
+    !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+  func durationMs(now: Int?) -> Int? {
     if let ended { return max(0, ended - started) }
-    if isLive { return max(0, now - started) }
+    if isLive, let now { return max(0, now - started) }
     return nil
   }
+}
+
+private struct ForcedOpen: Equatable {
+  let open: Bool
+  let seq: Int
 }
 
 private enum ActionCategory {
@@ -87,11 +95,7 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
   return raw
 }
 
-@MainActor private func classifyTool(_ step: TraceStep) -> ToolMeta {
-  let rawName = normalizeRawToolName(step.name, step.title, step.toolKind)
-  let low = (step.name + " " + step.title).lowercased()
-  let kind = step.toolKind.lowercased()
-
+@MainActor private func classifyBuiltinText(_ low: String, rawName: String) -> ToolMeta? {
   if low.contains("record_event") || low.contains("add_comment")
     || low.contains("upsert_key_result") || low.contains("set_goal_summary")
   {
@@ -105,29 +109,69 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
   if low.contains("get_goal") {
     return ToolMeta(category: .read, verb: tr("查询"), rawName: rawName)
   }
-  if kind == "execute" || low.contains("exec") || low.contains("bash") || low.contains("shell")
+  return nil
+}
+
+@MainActor private func classifyToolKind(_ kind: String, rawName: String) -> ToolMeta? {
+  switch kind {
+  case "execute": ToolMeta(category: .run, verb: tr("运行"), rawName: rawName)
+  case "read": ToolMeta(category: .read, verb: tr("读取"), rawName: rawName)
+  case "edit", "move": ToolMeta(category: .edit, verb: tr("修改"), rawName: rawName)
+  case "delete": ToolMeta(category: .delete, verb: tr("删除"), rawName: rawName)
+  case "search": ToolMeta(category: .search, verb: tr("搜索"), rawName: rawName)
+  case "fetch": ToolMeta(category: .fetch, verb: tr("获取"), rawName: rawName)
+  default: nil
+  }
+}
+
+@MainActor private func classifyGenericText(_ low: String, rawName: String) -> ToolMeta? {
+  if low.contains("exec") || low.contains("bash") || low.contains("shell")
     || low.contains("command") || low.contains("terminal")
   {
     return ToolMeta(category: .run, verb: tr("运行"), rawName: rawName)
   }
-  if kind == "read" || low.contains("read_file") || low.contains("view_file") || low == "read" {
+  if low.contains("read_file") || low.contains("view_file") || low.contains("open_file")
+    || low == "read" || low == "cat"
+  {
     return ToolMeta(category: .read, verb: tr("读取"), rawName: rawName)
   }
-  if kind == "edit" || kind == "move" || low.contains("edit") || low.contains("write")
-    || low.contains("patch") || low.contains("replace")
+  if low.contains("edit") || low.contains("write") || low.contains("patch")
+    || low.contains("replace")
   {
     return ToolMeta(category: .edit, verb: tr("修改"), rawName: rawName)
   }
-  if kind == "delete" || low.contains("delete") || low.contains("remove") {
+  if low.contains("delete") || low.contains("remove") {
     return ToolMeta(category: .delete, verb: tr("删除"), rawName: rawName)
   }
-  if kind == "search" || low.contains("search") || low.contains("grep") || low.contains("glob")
-    || low.contains("find")
+  if low.contains("search") || low.contains("grep") || low.contains("glob")
+    || low.contains("find") || low.contains("list_dir")
   {
     return ToolMeta(category: .search, verb: tr("搜索"), rawName: rawName)
   }
-  if kind == "fetch" || low.contains("fetch") || low.contains("http") || low.contains("url") {
+  if low.contains("fetch") || low.contains("http") || low.contains("read_url") {
     return ToolMeta(category: .fetch, verb: tr("获取"), rawName: rawName)
+  }
+  return nil
+}
+
+@MainActor private func classifyTool(_ step: TraceStep) -> ToolMeta {
+  let rawName = normalizeRawToolName(step.name, step.title, step.toolKind)
+  let nameLow = step.name.trimmingCharacters(in: .whitespaces).lowercased()
+  let titleLow = step.title.trimmingCharacters(in: .whitespaces).lowercased()
+  let kind = step.toolKind.lowercased()
+
+  if !nameLow.isEmpty, let builtin = classifyBuiltinText(nameLow, rawName: rawName) {
+    return builtin
+  }
+  if let byKind = classifyToolKind(kind, rawName: rawName) {
+    return byKind
+  }
+  if !nameLow.isEmpty, let generic = classifyGenericText(nameLow, rawName: rawName) {
+    return generic
+  }
+  if !titleLow.isEmpty {
+    if let builtin = classifyBuiltinText(titleLow, rawName: rawName) { return builtin }
+    if let generic = classifyGenericText(titleLow, rawName: rawName) { return generic }
   }
   let fallback: String
   if !step.title.isEmpty && step.name.isEmpty && step.title.count <= 12 {
@@ -149,10 +193,11 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
   var blocks: [ProcessBlock] = []
   var pendingTools: [TraceStep] = []
   func flushTools() {
-    guard !pendingTools.isEmpty else { return }
+    guard let firstUnfiltered = pendingTools.first else { return }
+    let groupId = "tools-\(firstUnfiltered.id)"
     let filtered = onlyFailed ? pendingTools.filter { $0.status == "failed" } : pendingTools
-    if let first = filtered.first {
-      blocks.append(.tools(id: "tools-\(first.id)", steps: filtered))
+    if !filtered.isEmpty {
+      blocks.append(.tools(id: groupId, steps: filtered))
     }
     pendingTools.removeAll()
   }
@@ -245,12 +290,29 @@ private func unwrapNested(_ value: Any, depth: Int = 0) -> Any {
         let joined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         let unwrapped: Any =
           parseJSON(joined).map { unwrapNested($0, depth: depth + 1) } ?? joined
+        var extras: [String: Any] = [:]
+        for (k, v) in dict where k != "content" && k != "isError" {
+          extras[k] = unwrapNested(v, depth: depth + 1)
+        }
         if (dict["isError"] as? Bool) == true {
-          if var obj = unwrapped as? [String: Any] {
-            obj["isError"] = true
-            return obj
+          if let obj = unwrapped as? [String: Any] {
+            var merged = extras
+            for (k, v) in obj { merged[k] = v }
+            merged["isError"] = true
+            return merged
           }
-          return ["error": unwrapped]
+          extras["error"] = unwrapped
+          extras["isError"] = true
+          return extras
+        }
+        if !extras.isEmpty {
+          if let obj = unwrapped as? [String: Any] {
+            var merged = extras
+            for (k, v) in obj { merged[k] = v }
+            return merged
+          }
+          extras["output"] = unwrapped
+          return extras
         }
         return unwrapped
       }
@@ -326,10 +388,17 @@ private func shortId(_ value: String) -> String {
   return "\(value.prefix(8))…\(value.suffix(4))"
 }
 
+private func isIdKey(_ key: String) -> Bool {
+  let lk = key.lowercased()
+  if lk == "id" || lk.hasSuffix("_id") { return true }
+  guard key.hasSuffix("Id"), key.count >= 3 else { return false }
+  let prev = key[key.index(key.endIndex, offsetBy: -3)]
+  return prev.isLowercase
+}
+
 private func isIdentifierString(key: String, value: String) -> Bool {
   if UUID(uuidString: value) != nil { return true }
-  let lk = key.lowercased()
-  if (lk == "id" || lk.hasSuffix("id") || lk.hasSuffix("_id")) && value.count >= 24
+  if isIdKey(key) && value.count >= 24
     && value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") })
   {
     return true
@@ -379,7 +448,7 @@ private func isCodeKey(_ key: String) -> Bool {
     "targetfile", "absolutepath", "filename", "workdir", "cwd", "url", "uri",
     "key", "pattern", "regex", "glob", "stdout", "stderr", "output",
     "aggregated_output", "formatted_output",
-  ].contains(lk) || lk.hasSuffix("id") || lk.hasSuffix("_id")
+  ].contains(lk) || isIdKey(key)
 }
 
 @MainActor private func formatField(
@@ -442,7 +511,8 @@ private func isCodeKey(_ key: String) -> Bool {
 }
 
 private func computeDiffLines(oldText: String?, newText: String) -> [DiffLine] {
-  let after = newText.components(separatedBy: .newlines)
+  if let oldText, oldText == newText { return [] }
+  let after = newText.isEmpty ? [] : newText.components(separatedBy: .newlines)
   guard let oldText, !oldText.isEmpty else {
     return after.enumerated().map { DiffLine(id: $0.offset, kind: .add, text: $0.element) }
   }
@@ -503,13 +573,26 @@ private func prettyJSONString(_ value: Any, truncateLongStrings: Bool) -> String
   return String(describing: target)
 }
 
+private func hasLongJSONString(_ value: Any, limit: Int = 200) -> Bool {
+  if let s = value as? String { return s.count > limit }
+  if let arr = value as? [Any] { return arr.contains { hasLongJSONString($0, limit: limit) } }
+  if let dict = value as? [String: Any] {
+    return dict.values.contains { hasLongJSONString($0, limit: limit) }
+  }
+  return false
+}
+
 private func grayscaleJSONAttributed(_ jsonText: String) -> AttributedString {
   var result = AttributedString()
   for (idx, line) in jsonText.components(separatedBy: "\n").enumerated() {
     if idx > 0 { result.append(AttributedString("\n")) }
-    if let colon = line.range(of: " : ") ?? line.range(of: ": ") {
-      let keyPart = String(line[..<colon.lowerBound])
-      let valPart = String(line[colon.upperBound...])
+    let trimmed = line.trimmingCharacters(in: .whitespaces)
+    if trimmed.hasPrefix("\""),
+      let quoteClose = line.range(of: "\" : ") ?? line.range(of: "\": ")
+    {
+      let keyEnd = line.index(after: quoteClose.lowerBound)
+      let keyPart = String(line[..<keyEnd])
+      let valPart = String(line[quoteClose.upperBound...])
       var kAttr = AttributedString(keyPart)
       kAttr.foregroundColor = .inkSecondary
       var sepAttr = AttributedString(": ")
@@ -522,7 +605,6 @@ private func grayscaleJSONAttributed(_ jsonText: String) -> AttributedString {
       result.append(sepAttr)
       result.append(vAttr)
     } else {
-      let trimmed = line.trimmingCharacters(in: .whitespaces)
       var attr = AttributedString(line)
       attr.foregroundColor =
         ["{", "}", "[", "]", "},", "],"].contains(trimmed) ? .inkTertiary : .ink
@@ -530,6 +612,12 @@ private func grayscaleJSONAttributed(_ jsonText: String) -> AttributedString {
     }
   }
   return result
+}
+
+private func nonEmptyString(_ value: Any?) -> String? {
+  guard let s = value as? String else { return nil }
+  let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+  return trimmed.isEmpty ? nil : trimmed
 }
 
 // MARK: - Main Execution Process View
@@ -540,10 +628,11 @@ struct ToolTimeline: View {
   @Environment(\.scenePhase) private var phase
   @AppStorage("toolDetailView") private var detailView = "preview"
   @State private var trace: TraceResponse?
+  @State private var receivedAt: Date = .now
   @State private var issue: String?
   @State private var retry = 0
   @State private var onlyFailed = false
-  @State private var expandAll: Bool? = nil
+  @State private var expandAll: ForcedOpen? = nil
 
   private var pollTaskID: String {
     "\(phase == .active)|\(entry.id)|\(entry.status)|\(entry.callCount)|\(retry)"
@@ -600,9 +689,10 @@ struct ToolTimeline: View {
               }
               if hasExpandable && !onlyFailed {
                 Button {
-                  expandAll = !(expandAll ?? false)
+                  expandAll = ForcedOpen(
+                    open: !(expandAll?.open ?? false), seq: (expandAll?.seq ?? 0) + 1)
                 } label: {
-                  Text(tr((expandAll ?? false) ? "全部收起" : "全部展开"))
+                  Text(tr((expandAll?.open ?? false) ? "全部收起" : "全部展开"))
                     .font(.caption).foregroundStyle(.inkTertiary)
                 }
                 .buttonStyle(.plain)
@@ -614,10 +704,12 @@ struct ToolTimeline: View {
           ForEach(blocks) { block in
             switch block {
             case .thought(let step):
-              ThinkingBlockView(step: step, now: now, forcedOpen: expandAll)
+              ThinkingBlockView(
+                step: step, liveNow: step.isLive ? now : nil, forcedOpen: expandAll)
             case .tools(_, let group):
               ToolGroupView(
-                steps: group, now: now, forcedOpen: expandAll, onlyFailed: onlyFailed,
+                steps: group, liveNow: group.contains(where: \.isLive) ? now : nil,
+                forcedOpen: expandAll, onlyFailed: onlyFailed,
                 detailView: $detailView)
             case .message(let step):
               ReportText(bodyText: step.output)
@@ -628,7 +720,9 @@ struct ToolTimeline: View {
           }
 
           if isLive {
-            RunningFooterView(steps: steps, turnStarted: turn?.started ?? entry.started)
+            RunningFooterView(
+              steps: steps, turnStarted: turn?.started ?? entry.started,
+              serverNow: now, receivedAt: receivedAt)
           }
         }
       } else if issue == nil {
@@ -650,13 +744,16 @@ struct ToolTimeline: View {
         let result: TraceResponse = try await board.api.get(
           "/turns/trace", query: ["turn": entry.id])
         guard !Task.isCancelled else { return }
-        trace = result
-        issue = nil
         let live =
           entry.status == "in_progress"
           || result.turns.contains {
             $0.status == "in_progress" || $0.steps.contains(where: \.isLive)
           }
+        if trace?.turns != result.turns || live {
+          trace = result
+          receivedAt = .now
+        }
+        issue = nil
         if !live { return }
         try await Task.sleep(for: .seconds(1))
       }
@@ -668,13 +765,20 @@ struct ToolTimeline: View {
 
 private struct ThinkingBlockView: View {
   let step: TraceStep
-  let now: Int
-  let forcedOpen: Bool?
-  @State private var open = false
+  let liveNow: Int?
+  let forcedOpen: ForcedOpen?
+  @State private var open: Bool
+
+  init(step: TraceStep, liveNow: Int?, forcedOpen: ForcedOpen?) {
+    self.step = step
+    self.liveNow = liveNow
+    self.forcedOpen = forcedOpen
+    _open = State(initialValue: forcedOpen?.open ?? false)
+  }
 
   private var label: String {
     if step.isLive { return tr("正在思考") }
-    if let ms = step.durationMs(now: now), ms >= 1000 {
+    if let ms = step.durationMs(now: liveNow), ms >= 1000 {
       return tr("已思考 %@", formatElapsed(ms, compact: true))
     }
     return tr("思考过程")
@@ -714,23 +818,35 @@ private struct ThinkingBlockView: View {
         .overlay(alignment: .leading) {
           Rectangle().fill(.line).frame(width: Deernova.strokeLine)
         }
-        .padding(.leading, 7)
+        .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
     }
     .onChange(of: forcedOpen) { _, next in
-      if let next { open = next }
+      if let next { open = next.open }
     }
   }
 }
 
 private struct ToolGroupView: View {
   let steps: [TraceStep]
-  let now: Int
-  let forcedOpen: Bool?
+  let liveNow: Int?
+  let forcedOpen: ForcedOpen?
   let onlyFailed: Bool
   @Binding var detailView: String
-  @State private var open = false
+  @State private var open: Bool
   @State private var visibleCount = 40
+
+  init(
+    steps: [TraceStep], liveNow: Int?, forcedOpen: ForcedOpen?, onlyFailed: Bool,
+    detailView: Binding<String>
+  ) {
+    self.steps = steps
+    self.liveNow = liveNow
+    self.forcedOpen = forcedOpen
+    self.onlyFailed = onlyFailed
+    self._detailView = detailView
+    _open = State(initialValue: onlyFailed || forcedOpen?.open == true)
+  }
 
   private var failedCount: Int { steps.filter { $0.status == "failed" }.count }
 
@@ -768,7 +884,8 @@ private struct ToolGroupView: View {
         let remaining = steps.count - shown.count
         VStack(alignment: .leading, spacing: 2) {
           ForEach(shown) { step in
-            StepRowView(step: step, now: now, detailView: $detailView)
+            StepRowView(
+              step: step, liveNow: step.isLive ? liveNow : nil, detailView: $detailView)
           }
           if remaining > 0 {
             Button {
@@ -785,24 +902,21 @@ private struct ToolGroupView: View {
         .overlay(alignment: .leading) {
           Rectangle().fill(.line).frame(width: Deernova.strokeLine)
         }
-        .padding(.leading, 7)
+        .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
     }
-    .onAppear {
-      if onlyFailed { open = true }
-    }
     .onChange(of: onlyFailed) { _, flag in
-      if flag { open = true }
+      open = flag ? true : (forcedOpen?.open == true)
     }
     .onChange(of: forcedOpen) { _, next in
-      if let next, !onlyFailed { open = next }
+      if let next, !onlyFailed { open = next.open }
     }
   }
 }
 
 private struct StepRowView: View {
   let step: TraceStep
-  let now: Int
+  let liveNow: Int?
   @Binding var detailView: String
   @State private var expanded = false
 
@@ -820,7 +934,7 @@ private struct StepRowView: View {
   }
   private var durationText: String {
     if step.status == "interrupted" && step.ended == nil { return tr("已中断") }
-    guard let ms = step.durationMs(now: now), ms > 0 || step.ended == nil else { return "" }
+    guard let ms = step.durationMs(now: liveNow), ms > 0 || step.ended == nil else { return "" }
     return formatElapsed(ms)
   }
 
@@ -884,130 +998,195 @@ private struct StepRowView: View {
   }
 }
 
+private struct ToolDetailModel {
+  let parsedInput: Any?
+  let parsedOutput: Any?
+  let inputFields: [PreviewField]
+  let outputFields: [PreviewField]
+  let diffs: [DiffEntry]
+  let compactInputJSON: AttributedString?
+  let compactOutputJSON: AttributedString?
+  let inputTruncated: Bool
+  let outputTruncated: Bool
+
+  var hasPreview: Bool { !inputFields.isEmpty || !outputFields.isEmpty || !diffs.isEmpty }
+  var hasRaw: Bool { parsedInput != nil || parsedOutput != nil }
+
+  @MainActor init(step: TraceStep, category: ActionCategory) {
+    let input = parsePayload(step.input)
+    let output = parsePayload(step.output)
+    self.parsedInput = input
+    self.parsedOutput = output
+
+    var inFields: [PreviewField] = []
+    if let input {
+      if let dict = input as? [String: Any] {
+        for key in dict.keys.sorted() {
+          guard !skipInputKeys.contains(key.lowercased()), let val = dict[key] else { continue }
+          if let field = formatField(key: key, value: val, category: category, isOutput: false) {
+            inFields.append(field)
+          }
+        }
+      } else if let field = formatField(
+        key: "input", value: input, category: category, isOutput: false)
+      {
+        inFields.append(
+          PreviewField(
+            id: "input", label: tr("输入"), value: field.value, kind: field.kind,
+            tailLines: field.tailLines, headLines: field.headLines))
+      }
+    }
+    self.inputFields = inFields
+
+    var outFields: [PreviewField] = []
+    var parsedDiffs: [DiffEntry] = []
+    if let output {
+      if let dict = output as? [String: Any] {
+        if let rawDiffs = dict["_diffs"] as? [[String: Any]] {
+          for (i, d) in rawDiffs.enumerated() {
+            if let newText = d["newText"] as? String {
+              parsedDiffs.append(
+                DiffEntry(
+                  id: i, path: (d["path"] as? String) ?? "",
+                  oldText: d["oldText"] as? String, newText: newText))
+            }
+          }
+        }
+        let exitCode = (dict["exit_code"] ?? dict["exitCode"]) as? Int
+        var consumedErrorKey: String?
+        var consumedExitCode = false
+        if step.status == "failed" || (dict["isError"] as? Bool) == true
+          || (exitCode != nil && exitCode != 0)
+        {
+          var msg = ""
+          if let s = nonEmptyString(dict["error"]) {
+            msg = s
+            consumedErrorKey = "error"
+          } else if let s = nonEmptyString(dict["err"]) {
+            msg = s
+            consumedErrorKey = "err"
+          } else if let s = nonEmptyString(dict["message"]) {
+            msg = s
+            consumedErrorKey = "message"
+          } else if let s = nonEmptyString(dict["stderr"]) {
+            msg = firstSentence(s)
+            if !s.contains("\n") { consumedErrorKey = "stderr" }
+          } else if let exitCode, exitCode != 0 {
+            msg = tr("退出码 %@", exitCode)
+            consumedExitCode = true
+          }
+          if !msg.isEmpty {
+            let finalMsg: String
+            if let exitCode, exitCode != 0, !msg.contains("\(exitCode)") {
+              finalMsg = "\(msg)（\(tr("退出码 %@", exitCode))）"
+              consumedExitCode = true
+            } else {
+              finalMsg = msg
+            }
+            outFields.append(
+              PreviewField(
+                id: "_error", label: tr("错误"), value: finalMsg, kind: .error,
+                tailLines: nil, headLines: nil))
+          }
+        }
+        for key in dict.keys.sorted() {
+          let lk = key.lowercased()
+          if lk == "_diffs" || lk == "iserror" || lk == "_truncated" { continue }
+          if lk == "exit_code" || lk == "exitcode",
+            (dict[key] as? Int) == 0 || consumedExitCode
+          {
+            continue
+          }
+          if let consumedErrorKey, lk == consumedErrorKey { continue }
+          if let val = dict[key],
+            let f = formatField(key: key, value: val, category: category, isOutput: true)
+          {
+            outFields.append(f)
+          }
+        }
+      } else if let str = output as? String {
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+          if step.status == "failed" {
+            outFields.append(
+              PreviewField(
+                id: "_error", label: tr("错误"), value: firstSentence(trimmed), kind: .error,
+                tailLines: nil, headLines: nil))
+            if trimmed.contains("\n") {
+              outFields.append(
+                PreviewField(
+                  id: "output", label: tr("输出"), value: trimmed, kind: .code,
+                  tailLines: 20, headLines: nil))
+            }
+          } else {
+            outFields.append(
+              PreviewField(
+                id: "output", label: tr("输出"), value: trimmed,
+                kind: (category == .run || category == .read) ? .code : .text,
+                tailLines: category == .run ? 20 : nil,
+                headLines: category == .read ? 8 : nil))
+          }
+        }
+      } else if let f = formatField(
+        key: "output", value: output, category: category, isOutput: true)
+      {
+        outFields.append(
+          PreviewField(
+            id: "output", label: tr("输出"), value: f.value, kind: f.kind,
+            tailLines: f.tailLines, headLines: f.headLines))
+      }
+    }
+    self.outputFields = outFields
+    self.diffs = parsedDiffs
+
+    if let input {
+      self.compactInputJSON = grayscaleJSONAttributed(
+        prettyJSONString(input, truncateLongStrings: true))
+      self.inputTruncated = hasLongJSONString(input)
+    } else {
+      self.compactInputJSON = nil
+      self.inputTruncated = false
+    }
+    if let output {
+      self.compactOutputJSON = grayscaleJSONAttributed(
+        prettyJSONString(output, truncateLongStrings: true))
+      self.outputTruncated = hasLongJSONString(output)
+    } else {
+      self.compactOutputJSON = nil
+      self.outputTruncated = false
+    }
+  }
+}
+
 private struct ToolDetailView: View {
   let step: TraceStep
   let meta: ToolMeta
   @Binding var detailView: String
   @State private var copied = false
-  @State private var showFullJSON = false
+  @State private var copyTick = 0
+  @State private var showFullInputJSON = false
+  @State private var showFullOutputJSON = false
+  @State private var model: ToolDetailModel
 
-  private var parsedInput: Any? { parsePayload(step.input) }
-  private var parsedOutput: Any? { parsePayload(step.output) }
-
-  private var inputFields: [PreviewField] {
-    guard let input = parsedInput else { return [] }
-    if let dict = input as? [String: Any] {
-      return dict.keys.sorted().compactMap { key in
-        guard !skipInputKeys.contains(key.lowercased()), let val = dict[key] else { return nil }
-        return formatField(key: key, value: val, category: meta.category, isOutput: false)
-      }
-    }
-    if let field = formatField(
-      key: "input", value: input, category: meta.category, isOutput: false)
-    {
-      return [
-        PreviewField(
-          id: "input", label: tr("输入"), value: field.value, kind: field.kind,
-          tailLines: field.tailLines, headLines: field.headLines)
-      ]
-    }
-    return []
+  @MainActor init(step: TraceStep, meta: ToolMeta, detailView: Binding<String>) {
+    self.step = step
+    self.meta = meta
+    self._detailView = detailView
+    _model = State(initialValue: ToolDetailModel(step: step, category: meta.category))
   }
 
-  private var parsedOutputs: (fields: [PreviewField], diffs: [DiffEntry]) {
-    guard let output = parsedOutput else { return ([], []) }
-    var fields: [PreviewField] = []
-    var diffs: [DiffEntry] = []
-    if let dict = output as? [String: Any] {
-      if let rawDiffs = dict["_diffs"] as? [[String: Any]] {
-        for (i, d) in rawDiffs.enumerated() {
-          if let newText = d["newText"] as? String {
-            diffs.append(
-              DiffEntry(
-                id: i, path: (d["path"] as? String) ?? "",
-                oldText: d["oldText"] as? String, newText: newText))
-          }
-        }
-      }
-      let exitCode = (dict["exit_code"] ?? dict["exitCode"]) as? Int
-      var errorAdded = false
-      if step.status == "failed" || (dict["isError"] as? Bool) == true
-        || (exitCode != nil && exitCode != 0)
-      {
-        let msg =
-          (dict["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-          ?? (dict["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-          ?? (dict["stderr"] as? String).map(firstSentence)
-          ?? (exitCode.map { $0 != 0 ? tr("退出码 %@", $0) : "" })
-          ?? ""
-        if !msg.isEmpty {
-          let finalMsg: String
-          if let exitCode, exitCode != 0, !msg.contains("\(exitCode)") {
-            finalMsg = "\(msg)（\(tr("退出码 %@", exitCode))）"
-          } else {
-            finalMsg = msg
-          }
-          fields.append(
-            PreviewField(
-              id: "_error", label: tr("错误"), value: finalMsg, kind: .error,
-              tailLines: nil, headLines: nil))
-          errorAdded = true
-        }
-      }
-      for key in dict.keys.sorted() {
-        let lk = key.lowercased()
-        if lk == "_diffs" || lk == "iserror" || lk == "_truncated" { continue }
-        if lk == "exit_code" || lk == "exitcode", (dict[key] as? Int) == 0 { continue }
-        if errorAdded && lk == "error" { continue }
-        if let val = dict[key],
-          let f = formatField(key: key, value: val, category: meta.category, isOutput: true)
-        {
-          fields.append(f)
-        }
-      }
-    } else if let str = output as? String {
-      let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-      if !trimmed.isEmpty {
-        if step.status == "failed" {
-          fields.append(
-            PreviewField(
-              id: "_error", label: tr("错误"), value: firstSentence(trimmed), kind: .error,
-              tailLines: nil, headLines: nil))
-          if trimmed.contains("\n") {
-            fields.append(
-              PreviewField(
-                id: "output", label: tr("输出"), value: trimmed, kind: .code,
-                tailLines: 20, headLines: nil))
-          }
-        } else {
-          fields.append(
-            PreviewField(
-              id: "output", label: tr("输出"), value: trimmed,
-              kind: (meta.category == .run || meta.category == .read) ? .code : .text,
-              tailLines: meta.category == .run ? 20 : nil,
-              headLines: meta.category == .read ? 8 : nil))
-        }
-      }
-    } else if let f = formatField(
-      key: "output", value: output, category: meta.category, isOutput: true)
-    {
-      fields.append(
-        PreviewField(
-          id: "output", label: tr("输出"), value: f.value, kind: f.kind,
-          tailLines: f.tailLines, headLines: f.headLines))
-    }
-    return (fields, diffs)
+  private var modelCacheKey: String {
+    "\(step.status)|\(step.input.count)|\(step.output.count)|\(Preferences.shared.language.rawValue)"
   }
 
-  private var rawCopyPayload: String {
+  private func buildRawCopyPayload() -> String {
     var bundle: [String: Any] = ["tool": meta.rawName, "status": step.status]
-    if let parsedInput { bundle["input"] = parsedInput }
-    if let parsedOutput { bundle["output"] = parsedOutput }
+    if let parsedInput = model.parsedInput { bundle["input"] = parsedInput }
+    if let parsedOutput = model.parsedOutput { bundle["output"] = parsedOutput }
     return prettyJSONString(bundle, truncateLongStrings: false)
   }
 
   var body: some View {
-    let out = parsedOutputs
     VStack(alignment: .leading, spacing: Deernova.space2) {
       HStack(spacing: Deernova.space2) {
         Text(meta.rawName.isEmpty ? tr("工具") : meta.rawName)
@@ -1023,12 +1202,8 @@ private struct ToolDetailView: View {
         .controlSize(.mini)
         .frame(width: 112)
         Button {
-          UIPasteboard.general.string = rawCopyPayload
-          copied = true
-          Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(1500))
-            copied = false
-          }
+          UIPasteboard.general.string = buildRawCopyPayload()
+          copyTick += 1
         } label: {
           Image(systemName: copied ? "checkmark" : "doc.on.doc")
             .font(.caption)
@@ -1042,26 +1217,36 @@ private struct ToolDetailView: View {
 
       ScrollView {
         VStack(alignment: .leading, spacing: Deernova.space2) {
-          if detailView == "json" {
-            if let parsedInput {
+          if !model.hasPreview && !model.hasRaw {
+            Text(tr("无输入输出详情")).font(.caption).foregroundStyle(.inkTertiary)
+          } else if detailView == "json" {
+            if let parsedInput = model.parsedInput, let compact = model.compactInputJSON {
               Text(tr("输入")).font(.caption).foregroundStyle(.inkTertiary)
-              jsonBlock(parsedInput)
+              jsonBlock(
+                value: parsedInput, compact: compact, truncated: model.inputTruncated,
+                showFull: $showFullInputJSON)
             }
-            if let parsedOutput {
+            if let parsedOutput = model.parsedOutput, let compact = model.compactOutputJSON {
               Text(tr("输出")).font(.caption).foregroundStyle(.inkTertiary)
-              jsonBlock(parsedOutput)
+              jsonBlock(
+                value: parsedOutput, compact: compact, truncated: model.outputTruncated,
+                showFull: $showFullOutputJSON)
             }
+          } else if !model.hasPreview {
+            Text(tr("无输入输出详情")).font(.caption).foregroundStyle(.inkTertiary)
           } else {
-            if !inputFields.isEmpty {
-              fieldGrid(inputFields)
+            if !model.inputFields.isEmpty {
+              fieldGrid(model.inputFields)
             }
-            if !inputFields.isEmpty && (!out.fields.isEmpty || !out.diffs.isEmpty) {
+            if !model.inputFields.isEmpty
+              && (!model.outputFields.isEmpty || !model.diffs.isEmpty)
+            {
               Divider()
             }
-            if !out.fields.isEmpty {
-              fieldGrid(out.fields)
+            if !model.outputFields.isEmpty {
+              fieldGrid(model.outputFields)
             }
-            ForEach(out.diffs) { diff in
+            ForEach(model.diffs) { diff in
               DiffBlockView(diff: diff)
             }
           }
@@ -1073,6 +1258,15 @@ private struct ToolDetailView: View {
     .padding(.horizontal, Deernova.space3)
     .padding(.vertical, Deernova.space2)
     .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
+    .onChange(of: modelCacheKey) { _, _ in
+      model = ToolDetailModel(step: step, category: meta.category)
+    }
+    .task(id: copyTick) {
+      guard copyTick > 0 else { return }
+      copied = true
+      try? await Task.sleep(for: .milliseconds(1500))
+      if !Task.isCancelled { copied = false }
+    }
   }
 
   private func fieldGrid(_ fields: [PreviewField]) -> some View {
@@ -1091,18 +1285,25 @@ private struct ToolDetailView: View {
     }
   }
 
-  @ViewBuilder private func jsonBlock(_ value: Any) -> some View {
-    let full = prettyJSONString(value, truncateLongStrings: false)
-    let compact = prettyJSONString(value, truncateLongStrings: true)
-    let shown = showFullJSON ? full : compact
+  @ViewBuilder private func jsonBlock(
+    value: Any, compact: AttributedString, truncated: Bool, showFull: Binding<Bool>
+  ) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(grayscaleJSONAttributed(shown))
-        .font(.caption.monospaced())
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      if full.count != compact.count {
-        Button(showFullJSON ? tr("收起") : tr("展开全部（%@ 字）", full.count)) {
-          showFullJSON.toggle()
+      if showFull.wrappedValue {
+        let full = prettyJSONString(value, truncateLongStrings: false)
+        Text(grayscaleJSONAttributed(full))
+          .font(.caption.monospaced())
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        Text(compact)
+          .font(.caption.monospaced())
+          .textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      if truncated {
+        Button(showFull.wrappedValue ? tr("收起") : tr("展开全文")) {
+          showFull.wrappedValue.toggle()
         }
         .font(.caption).foregroundStyle(.inkSecondary)
         .buttonStyle(.plain)
@@ -1170,36 +1371,38 @@ private struct DiffBlockView: View {
 
   var body: some View {
     let rows = computeDiffLines(oldText: diff.oldText, newText: diff.newText)
-    let overflow = rows.count > 20
-    let shown = expanded || !overflow ? rows : Array(rows.prefix(20))
-    VStack(alignment: .leading, spacing: 4) {
-      if !diff.path.isEmpty {
-        Text(diff.path).font(.caption.monospaced()).foregroundStyle(.inkSecondary)
-      }
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(shown) { row in
-          HStack(alignment: .top, spacing: 4) {
-            Text(row.kind == .add ? "+" : row.kind == .del ? "−" : " ")
-              .foregroundStyle(
-                row.kind == .add ? .success : row.kind == .del ? .danger : .inkTertiary)
-            Text(row.text.isEmpty ? " " : row.text)
-              .foregroundStyle(row.kind == .ctx ? .inkSecondary : .ink)
-              .frame(maxWidth: .infinity, alignment: .leading)
+    if !rows.isEmpty {
+      let overflow = rows.count > 20
+      let shown = expanded || !overflow ? rows : Array(rows.prefix(20))
+      VStack(alignment: .leading, spacing: 4) {
+        if !diff.path.isEmpty {
+          Text(diff.path).font(.caption.monospaced()).foregroundStyle(.inkSecondary)
+        }
+        VStack(alignment: .leading, spacing: 0) {
+          ForEach(shown) { row in
+            HStack(alignment: .top, spacing: 4) {
+              Text(row.kind == .add ? "+" : row.kind == .del ? "−" : " ")
+                .foregroundStyle(
+                  row.kind == .add ? .success : row.kind == .del ? .danger : .inkTertiary)
+              Text(row.text.isEmpty ? " " : row.text)
+                .foregroundStyle(row.kind == .ctx ? .inkSecondary : .ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.caption.monospaced())
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(
+              row.kind == .add
+                ? Color.successSoft : row.kind == .del ? Color.dangerSoft : Color.clear)
           }
-          .font(.caption.monospaced())
-          .padding(.horizontal, 6).padding(.vertical, 1)
-          .background(
-            row.kind == .add
-              ? Color.successSoft : row.kind == .del ? Color.dangerSoft : Color.clear)
         }
-      }
-      .clipShape(RoundedRectangle(cornerRadius: Deernova.radiusXs))
-      if overflow {
-        Button(expanded ? tr("收起") : tr("展开全部（%@ 行）", rows.count)) {
-          expanded.toggle()
+        .clipShape(RoundedRectangle(cornerRadius: Deernova.radiusXs))
+        if overflow {
+          Button(expanded ? tr("收起") : tr("展开全部（%@ 行）", rows.count)) {
+            expanded.toggle()
+          }
+          .font(.caption).foregroundStyle(.inkSecondary)
+          .buttonStyle(.plain)
         }
-        .font(.caption).foregroundStyle(.inkSecondary)
-        .buttonStyle(.plain)
       }
     }
   }
@@ -1208,6 +1411,8 @@ private struct DiffBlockView: View {
 private struct RunningFooterView: View {
   let steps: [TraceStep]
   let turnStarted: Int
+  let serverNow: Int
+  let receivedAt: Date
 
   private var activeStep: TraceStep? { steps.last(where: \.isLive) }
 
@@ -1230,7 +1435,8 @@ private struct RunningFooterView: View {
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
       let base = activeStep?.started ?? turnStarted
-      let elapsedMs = max(0, Int(context.date.timeIntervalSince1970 * 1000) - base)
+      let liveNow = serverNow + max(0, Int(context.date.timeIntervalSince(receivedAt) * 1000))
+      let elapsedMs = max(0, liveNow - base)
       HStack(spacing: Deernova.space2) {
         if activeStep?.kind == "thought" {
           ThinkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)

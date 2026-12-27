@@ -41,9 +41,8 @@ func (s *session) startTurn(source, prompt string) (chan struct{}, error) {
 	return turnDone, nil
 }
 
-// A pause stops the clock immediately. The cancelled prompt can still return
-// its token count after the session was detached.
-func (s *session) finishTurn(usage *acp.Usage, status string, cause error) {
+// Called under a.mu.
+func (s *session) finishTurnLocked(usage *acp.Usage, status string, cause error) {
 	var elapsed, tokens int64
 	var timed, reported int
 	if !s.started.IsZero() {

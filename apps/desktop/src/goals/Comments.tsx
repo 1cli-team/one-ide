@@ -82,6 +82,8 @@ function CommentComposer({
 }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const formRef = useRef<HTMLFormElement>(null);
+	const draftKeyRef = useRef(draftKey);
+	draftKeyRef.current = draftKey;
 	const [dragging, setDragging] = useState(false);
 
 	const mentionAttachments = useMemo<MentionAttachment[]>(() => {
@@ -123,12 +125,18 @@ function CommentComposer({
 			submitWithAttachments("/comments", { id: goal.id, ...comment, send: true }, attachments),
 		onSuccess: ({ id }, payload) => {
 			onSubmitted(payload.key);
-			choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });
+			if (draftKeyRef.current === payload.key) {
+				choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });
+			}
 		},
 	});
+	const resetSave = save.reset;
+	useEffect(() => {
+		resetSave();
+	}, [draftKey, resetSave]);
 
 	useEffect(() => {
-		if (!open || !target || (target.thread && !active)) return;
+		if (!open || !target || target.focus === false || (target.thread && !active)) return;
 		function focusEditor() {
 			const box = editor.current;
 			box?.focus({ preventScroll: true });
@@ -185,7 +193,14 @@ function CommentComposer({
 					<span className="clip" title={quoteLabel}>
 						{quoteLabel}
 					</span>
-					<Action name="close" label={tr("取消引用")} run={clear} />
+					<Action
+						name="close"
+						label={tr("取消引用")}
+						run={() => {
+							onSubmitted(draftKey);
+							clear();
+						}}
+					/>
 				</div>
 			)}
 			<DraftAttachmentList
@@ -315,6 +330,10 @@ export function Comments({
 			target?.okrTarget && anchorId(target.okrTarget),
 		]);
 
+	useEffect(() => {
+		setFileError(undefined);
+	}, [draftKey]);
+
 	function attachFiles(key: string, list: Iterable<File>) {
 		setFileError(undefined);
 		const incoming = Array.from(list);
@@ -340,17 +359,27 @@ export function Comments({
 		const current = draftFilesRef.current[key] ?? [];
 		const removed = current.find((item) => item.id === id);
 		if (removed) revokeDraftPreviews([removed]);
-		setDraftFiles((prev) => ({
-			...prev,
-			[key]: (prev[key] ?? []).filter((item) => item.id !== id),
-		}));
+		setDraftFiles((prev) => {
+			const next = (prev[key] ?? []).filter((item) => item.id !== id);
+			if (next.length) return { ...prev, [key]: next };
+			const { [key]: _, ...rest } = prev;
+			return rest;
+		});
 	}
 
 	function clearSubmittedDraft(key: string) {
 		setFileError(undefined);
 		revokeDraftPreviews(draftFilesRef.current[key] ?? []);
-		setDrafts((prev) => ({ ...prev, [key]: "" }));
-		setDraftFiles((prev) => ({ ...prev, [key]: [] }));
+		setDrafts((prev) => {
+			if (!(key in prev)) return prev;
+			const { [key]: _, ...rest } = prev;
+			return rest;
+		});
+		setDraftFiles((prev) => {
+			if (!(key in prev)) return prev;
+			const { [key]: _, ...rest } = prev;
+			return rest;
+		});
 	}
 
 	const { roots, resolved, threads, sources, turnsByComment } = useMemo(() => {
@@ -393,6 +422,10 @@ export function Comments({
 			turnsByComment: byComment,
 		};
 	}, [items, turns, lang]);
+
+	useEffect(() => {
+		if (!resolved.length && resolvedOpen) setResolvedOpen(false);
+	}, [resolved.length, resolvedOpen]);
 
 	const replyHint = (root: Entry) =>
 		(threads.get(root.id)?.at(-1) ?? root).author === "我" ? tr("补充评论…") : tr("回复…");
@@ -454,14 +487,19 @@ export function Comments({
 			if (!triggered) continue;
 			const next = messages[i + 1];
 			const hostId =
-				next && next.author !== "我" && next.created >= triggered.started / 1000 - 2
+				next &&
+				next.author !== "我" &&
+				!attachedRuns.has(next.id) &&
+				next.created >= triggered.started / 1000 - 2 &&
+				(triggered.ended == null || next.created <= triggered.ended / 1000 + 5)
 					? next.id
 					: msg.id;
 			attachedRuns.set(hostId, triggered);
 		}
 		const closed = !!root.resolved;
 		const toggle = closed ? "reopen" : "resolve";
-		const openReply = () => choose({ turnId: root.turnId ?? "", thread: root.id });
+		const openReply = (focus = true) =>
+			choose({ turnId: root.turnId ?? "", thread: root.id, focus });
 		return (
 			<section className="threadCard" key={root.id} data-selected={selected}>
 				{root.okrTarget && (
@@ -487,7 +525,7 @@ export function Comments({
 						title={tr("查看原文")}
 						onClick={() => {
 							if (root.turnId) view(root.turnId, "body");
-							if (!closed) openReply();
+							if (!closed) openReply(false);
 							if (window.matchMedia("(max-width: 1199px)").matches) close();
 							requestAnimationFrame(() => revealComment(root));
 						}}
@@ -560,16 +598,6 @@ export function Comments({
 											</span>
 										</button>
 									)}
-									{!archived && !closed && !c.delivery && c.author === "我" && (
-										<span className="actions delivery">
-											<button
-												disabled={change.isPending}
-												onClick={() => change.mutate({ action: "retry", id: c.id })}
-											>
-												{tr("发给 %@", agent)}
-											</button>
-										</span>
-									)}
 									{c.delivery === "failed" && (
 										<span className="actions delivery failed" role="alert">
 											{tr("执行中断")}
@@ -605,7 +633,7 @@ export function Comments({
 					(selected ? (
 						composer
 					) : (
-						<button className="replyHere" onClick={openReply}>
+						<button className="replyHere" onClick={() => openReply()}>
 							{replyHint(root)}
 						</button>
 					))}
@@ -642,6 +670,7 @@ export function Comments({
 				{resolved.length > 0 && (
 					<details
 						className="resolvedThreads"
+						open={resolvedOpen}
 						onToggle={(e) => setResolvedOpen(e.currentTarget.open)}
 					>
 						<summary>{tr("已解决 %@", resolved.length)}</summary>

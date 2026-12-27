@@ -1,11 +1,11 @@
 import SwiftUI
 
+private func canonicalAgentName(_ raw: String) -> String {
+  raw == "AGY" ? "Antigravity" : raw
+}
+
 @MainActor func agentDisplayName(_ raw: String) -> String {
-  switch raw {
-  case "我": tr("我")
-  case "AGY": "Antigravity"
-  default: raw
-  }
+  raw == "我" ? tr("我") : canonicalAgentName(raw)
 }
 
 func agentLogoName(_ raw: String) -> String {
@@ -22,7 +22,7 @@ struct Agent: Decodable, Identifiable, Equatable {
   let name, version: String
   let installing, loggingIn: Bool
   var id: String { name }
-  var label: String { name == "AGY" ? "Antigravity" : name }
+  var label: String { canonicalAgentName(name) }
   var ready: Bool { !version.isEmpty && !installing && !loggingIn }
 }
 
@@ -63,7 +63,9 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
     default: tr("推进中")
     }
   }
-  @MainActor var citation: String { label + "　" + text }
+  @MainActor var citation: String {
+    label + (Preferences.shared.language == .english ? " · " : "　") + text
+  }
 }
 
 struct Goal: Decodable, Identifiable, Equatable {
@@ -79,7 +81,7 @@ struct Goal: Decodable, Identifiable, Equatable {
   let next: TimeInterval?
   let execution: Execution?
   let attachments: [Attachment]?
-  var label: String { agent == "AGY" ? "Antigravity" : agent }
+  var label: String { canonicalAgentName(agent) }
   var modelName: String? { execution?.options?["model"] }
   var isActive: Bool { status == "active" }
   var isResting: Bool { status == "resting" }
@@ -175,6 +177,9 @@ private func format24Hour(_ date: Date, includeSeconds: Bool) -> String {
     return format24Hour(date, includeSeconds: !future)
   }
   let hhmm = format24Hour(date, includeSeconds: false)
+  if future && calendar.isDateInTomorrow(date) {
+    return tr("明天 %@", hhmm)
+  }
   if calendar.isDateInYesterday(date) {
     return tr("昨天 %@", hhmm)
   }

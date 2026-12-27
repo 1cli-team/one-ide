@@ -80,7 +80,20 @@ export interface ToolPreviewData {
 	diffs: DiffEntry[];
 	parsedInput: unknown;
 	parsedOutput: unknown;
-	rawCopyText: string;
+}
+
+export function formatRawCopyPayload(
+	step: TraceStep,
+	parsedInput: unknown,
+	parsedOutput: unknown,
+): string {
+	const rawBundle: Record<string, unknown> = {
+		tool: normalizeRawToolName(step.name, step.title, step.toolKind),
+		status: step.status,
+	};
+	if (parsedInput !== undefined) rawBundle.input = parsedInput;
+	if (parsedOutput !== undefined) rawBundle.output = parsedOutput;
+	return JSON.stringify(rawBundle, null, 2);
 }
 
 export function normalizeRawToolName(name: string, title: string, toolKind: string): string {
@@ -96,19 +109,12 @@ export function normalizeRawToolName(name: string, title: string, toolKind: stri
 
 function humanizeUnknownName(raw: string): string {
 	const tail = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
-	const clean = tail
-		.replace(/^mcp__[^_]+__/, "")
-		.replace(/[_-]+/g, " ")
-		.trim();
+	const clean = tail.replace(/[_-]+/g, " ").trim();
 	if (!clean) return tr("调用");
 	return clean.length > 18 ? clean.slice(0, 17) + "…" : clean;
 }
 
-export function classifyTool(step: TraceStep): ToolMeta {
-	const rawName = normalizeRawToolName(step.name, step.title, step.toolKind);
-	const low = (step.name + " " + step.title).toLowerCase();
-	const kind = step.toolKind.toLowerCase();
-
+function classifyBuiltinText(low: string, rawName: string): ToolMeta | null {
 	if (
 		low.includes("record_event") ||
 		low.includes("add_comment") ||
@@ -126,34 +132,74 @@ export function classifyTool(step: TraceStep): ToolMeta {
 	if (low.includes("get_goal")) {
 		return { category: "read", verb: tr("查询"), rawName, loader: "reading" };
 	}
-	if (
-		kind === "execute" ||
-		/\b(exec_command|exec|bash|shell|run_command|terminal|command)\b/.test(low)
-	) {
+	return null;
+}
+
+function classifyGenericText(low: string, rawName: string): ToolMeta | null {
+	if (/\b(exec_command|exec|bash|shell|run_command|terminal|command)\b/.test(low)) {
 		return { category: "run", verb: tr("运行"), rawName, loader: "working" };
 	}
-	if (kind === "read" || /\b(read|view_file|cat|open_file|read_file)\b/.test(low)) {
+	if (/\b(read|view_file|cat|open_file|read_file)\b/.test(low)) {
 		return { category: "read", verb: tr("读取"), rawName, loader: "reading" };
 	}
-	if (
-		kind === "edit" ||
-		kind === "move" ||
-		/\b(edit|write|patch|apply_patch|replace_file|write_to_file|create_file)\b/.test(low)
-	) {
+	if (/\b(edit|write|patch|apply_patch|replace_file|write_to_file|create_file)\b/.test(low)) {
 		return { category: "edit", verb: tr("修改"), rawName, loader: "writing" };
 	}
-	if (kind === "delete" || /\b(delete|remove|rm)\b/.test(low)) {
+	if (/\b(delete|remove|rm)\b/.test(low)) {
 		return { category: "delete", verb: tr("删除"), rawName, loader: "writing" };
 	}
-	if (
-		kind === "search" ||
-		/\b(search|grep|glob|find|web_search|websearch|ripgrep|list_dir)\b/.test(low)
-	) {
+	if (/\b(search|grep|glob|find|web_search|websearch|ripgrep|list_dir)\b/.test(low)) {
 		return { category: "search", verb: tr("搜索"), rawName, loader: "searching" };
 	}
-	if (kind === "fetch" || /\b(fetch|web_fetch|webfetch|read_url|http)\b/.test(low)) {
+	if (/\b(fetch|web_fetch|webfetch|read_url|http)\b/.test(low)) {
 		return { category: "fetch", verb: tr("获取"), rawName, loader: "reading" };
 	}
+	return null;
+}
+
+function classifyToolKind(kind: string, rawName: string): ToolMeta | null {
+	switch (kind) {
+		case "execute":
+			return { category: "run", verb: tr("运行"), rawName, loader: "working" };
+		case "read":
+			return { category: "read", verb: tr("读取"), rawName, loader: "reading" };
+		case "edit":
+		case "move":
+			return { category: "edit", verb: tr("修改"), rawName, loader: "writing" };
+		case "delete":
+			return { category: "delete", verb: tr("删除"), rawName, loader: "writing" };
+		case "search":
+			return { category: "search", verb: tr("搜索"), rawName, loader: "searching" };
+		case "fetch":
+			return { category: "fetch", verb: tr("获取"), rawName, loader: "reading" };
+		default:
+			return null;
+	}
+}
+
+export function classifyTool(step: TraceStep): ToolMeta {
+	const rawName = normalizeRawToolName(step.name, step.title, step.toolKind);
+	const nameLow = step.name.toLowerCase();
+	const titleLow = step.title.toLowerCase();
+	const kind = step.toolKind.toLowerCase();
+
+	if (nameLow) {
+		const builtin = classifyBuiltinText(nameLow, rawName);
+		if (builtin) return builtin;
+	}
+	const byKind = classifyToolKind(kind, rawName);
+	if (byKind) return byKind;
+	if (nameLow) {
+		const generic = classifyGenericText(nameLow, rawName);
+		if (generic) return generic;
+	}
+	if (titleLow) {
+		const builtin = classifyBuiltinText(titleLow, rawName);
+		if (builtin) return builtin;
+		const generic = classifyGenericText(titleLow, rawName);
+		if (generic) return generic;
+	}
+
 	const fallbackVerb =
 		step.title && !step.name && step.title.length <= 12
 			? step.title
@@ -168,11 +214,12 @@ export function groupSteps(steps: TraceStep[], onlyFailed: boolean): ProcessBloc
 	let pendingTools: TraceStep[] = [];
 	const flushTools = () => {
 		if (!pendingTools.length) return;
+		const groupId = "tools-" + pendingTools[0].id;
 		const filtered = onlyFailed ? pendingTools.filter((s) => s.status === "failed") : pendingTools;
 		if (filtered.length) {
 			blocks.push({
 				type: "tools",
-				id: "tools-" + filtered[0].id,
+				id: groupId,
 				steps: filtered,
 			});
 		}
@@ -276,11 +323,24 @@ function unwrapNested(value: unknown, depth = 0): unknown {
 				const joined = texts.join("\n").trim();
 				const inner = tryParseJSON(joined);
 				const unwrapped = inner.ok ? unwrapNested(inner.value, depth + 1) : joined;
+				const extras: Record<string, unknown> = {};
+				for (const [k, v] of Object.entries(rec)) {
+					if (k !== "content" && k !== "isError") {
+						extras[k] = unwrapNested(v, depth + 1);
+					}
+				}
+				const hasExtras = Object.keys(extras).length > 0;
 				if (rec.isError === true) {
 					if (unwrapped && typeof unwrapped === "object" && !Array.isArray(unwrapped)) {
-						return { ...(unwrapped as Record<string, unknown>), isError: true };
+						return { ...extras, ...(unwrapped as Record<string, unknown>), isError: true };
 					}
-					return { error: unwrapped };
+					return { ...extras, error: unwrapped, isError: true };
+				}
+				if (hasExtras) {
+					if (unwrapped && typeof unwrapped === "object" && !Array.isArray(unwrapped)) {
+						return { ...extras, ...(unwrapped as Record<string, unknown>) };
+					}
+					return { ...extras, output: unwrapped };
 				}
 				return unwrapped;
 			}
@@ -304,10 +364,14 @@ export function parsePayload(raw: string): unknown {
 const UUID_OR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LONG_TOKEN_ID = /^[0-9a-zA-Z_-]{24,}$/;
 
+function isIdKey(key: string): boolean {
+	const lk = key.toLowerCase();
+	return lk === "id" || lk.endsWith("_id") || /[a-z]Id$/.test(key);
+}
+
 export function isIdentifierString(key: string, value: string): boolean {
 	if (UUID_OR_ID.test(value)) return true;
-	const lk = key.toLowerCase();
-	if ((lk === "id" || lk.endsWith("id") || lk.endsWith("_id")) && LONG_TOKEN_ID.test(value)) {
+	if (isIdKey(key) && LONG_TOKEN_ID.test(value)) {
 		return true;
 	}
 	return false;
@@ -425,8 +489,7 @@ function isCodeKey(key: string): boolean {
 		lk === "output" ||
 		lk === "aggregated_output" ||
 		lk === "formatted_output" ||
-		lk.endsWith("id") ||
-		lk.endsWith("_id")
+		isIdKey(key)
 	);
 }
 
@@ -568,7 +631,8 @@ export function buildToolPreview(step: TraceStep, category: ActionCategory): Too
 
 	const diffs: DiffEntry[] = [];
 	const outputFields: PreviewField[] = [];
-	let errorAdded = false;
+	let consumedErrorKey: string | undefined;
+	let consumedExitCode = false;
 
 	if (parsedOutput !== undefined) {
 		if (typeof parsedOutput === "object" && parsedOutput !== null && !Array.isArray(parsedOutput)) {
@@ -600,29 +664,40 @@ export function buildToolPreview(step: TraceStep, category: ActionCategory): Too
 				rec.isError === true ||
 				(exitCode != null && exitCode !== 0)
 			) {
-				const errText =
-					(typeof rec.error === "string" && rec.error.trim()) ||
-					(typeof rec.message === "string" && rec.message.trim()) ||
-					(typeof rec.stderr === "string" && firstSentence(rec.stderr)) ||
-					(exitCode != null && exitCode !== 0 ? tr("退出码 %@", exitCode) : "");
+				let errText = "";
+				if (typeof rec.error === "string" && rec.error.trim()) {
+					errText = rec.error.trim();
+					consumedErrorKey = "error";
+				} else if (typeof rec.err === "string" && rec.err.trim()) {
+					errText = rec.err.trim();
+					consumedErrorKey = "err";
+				} else if (typeof rec.message === "string" && rec.message.trim()) {
+					errText = rec.message.trim();
+					consumedErrorKey = "message";
+				} else if (typeof rec.stderr === "string" && rec.stderr.trim()) {
+					errText = firstSentence(rec.stderr);
+					if (!rec.stderr.trim().includes("\n")) consumedErrorKey = "stderr";
+				} else if (exitCode != null && exitCode !== 0) {
+					errText = tr("退出码 %@", exitCode);
+					consumedExitCode = true;
+				}
 				if (errText) {
+					const withExit =
+						exitCode != null && exitCode !== 0 && !errText.includes(String(exitCode));
+					if (withExit) consumedExitCode = true;
 					outputFields.push({
 						key: "_error",
 						label: tr("错误"),
-						value:
-							exitCode != null && exitCode !== 0 && !errText.includes(String(exitCode))
-								? `${errText}（${tr("退出码 %@", exitCode)}）`
-								: errText,
+						value: withExit ? `${errText}（${tr("退出码 %@", exitCode)}）` : errText,
 						kind: "error",
 					});
-					errorAdded = true;
 				}
 			}
 			for (const [k, v] of Object.entries(rec)) {
 				const lk = k.toLowerCase();
 				if (lk === "_diffs" || lk === "iserror" || lk === "_truncated") continue;
-				if ((lk === "exit_code" || lk === "exitcode") && v === 0) continue;
-				if (errorAdded && lk === "error") continue;
+				if ((lk === "exit_code" || lk === "exitcode") && (v === 0 || consumedExitCode)) continue;
+				if (consumedErrorKey && lk === consumedErrorKey) continue;
 				const field = formatSimpleField(k, v, OUTPUT_LABELS, category, true);
 				if (field) outputFields.push(field);
 			}
@@ -662,21 +737,12 @@ export function buildToolPreview(step: TraceStep, category: ActionCategory): Too
 		}
 	}
 
-	const rawBundle: Record<string, unknown> = {
-		tool: normalizeRawToolName(step.name, step.title, step.toolKind),
-		status: step.status,
-	};
-	if (parsedInput !== undefined) rawBundle.input = parsedInput;
-	if (parsedOutput !== undefined) rawBundle.output = parsedOutput;
-	const rawCopyText = JSON.stringify(rawBundle, null, 2);
-
 	return {
 		inputFields,
 		outputFields,
 		diffs,
 		parsedInput,
 		parsedOutput,
-		rawCopyText,
 	};
 }
 
@@ -686,7 +752,8 @@ export interface DiffRow {
 }
 
 export function computeDiffRows(oldText: string | undefined, newText: string): DiffRow[] {
-	const after = newText.split(/\r?\n/);
+	if (oldText != null && oldText === newText) return [];
+	const after = newText === "" ? [] : newText.split(/\r?\n/);
 	if (oldText == null || oldText === "") {
 		return after.map((text) => ({ kind: "add", text }));
 	}

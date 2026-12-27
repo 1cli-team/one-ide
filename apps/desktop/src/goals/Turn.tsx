@@ -82,6 +82,7 @@ export type CommentTarget = {
 	thread?: string;
 	quote?: string;
 	quoteStart?: number;
+	focus?: boolean;
 };
 
 type TurnProps = {
@@ -92,6 +93,7 @@ type TurnProps = {
 	onOpenTools?: () => void;
 	onRetry?: () => void;
 	retrying?: boolean;
+	retryError?: unknown;
 };
 
 function isIgnoredQuoteNode(node: Node, root: HTMLElement) {
@@ -139,15 +141,6 @@ function measureQuoteOffset(
 	let quote = "";
 	for (const node of nodes) {
 		const len = node.data.length;
-		const beforeEnd =
-			range.comparePoint(node, 0) <= 0 &&
-			(range.endContainer === node
-				? range.endOffset > 0
-				: range.comparePoint(node, len) >= 0 || range.intersectsNode(node));
-		if (!beforeEnd && range.comparePoint(node, 0) < 0) {
-			offset += len;
-			continue;
-		}
 		if (!range.intersectsNode(node)) {
 			if (range.comparePoint(node, 0) < 0) offset += len;
 			continue;
@@ -166,29 +159,47 @@ function measureQuoteOffset(
 	return { quote, start };
 }
 
+let revealToken = 0;
+let revealFrame = 0;
+
 export function revealComment(item: Entry, attempts = 15) {
-	const root = document.getElementById("turn-" + item.turnId);
-	if (!root) {
-		if (attempts > 0) requestAnimationFrame(() => revealComment(item, attempts - 1));
-		return;
+	const token = ++revealToken;
+	cancelAnimationFrame(revealFrame);
+	function run(left: number) {
+		if (token !== revealToken) return;
+		const root = document.getElementById("turn-" + item.turnId);
+		if (!root) {
+			if (left > 0) revealFrame = requestAnimationFrame(() => run(left - 1));
+			return;
+		}
+		const range =
+			item.quote && item.quoteStart != null ? locate(root, item.quote, item.quoteStart) : undefined;
+		if (item.quote && item.quoteStart != null && !range && left > 0) {
+			// Wait briefly for lazy react-markdown to finish hydrating the turn body.
+			revealFrame = requestAnimationFrame(() => run(left - 1));
+			return;
+		}
+		const node = range?.startContainer.parentElement ?? root;
+		node.scrollIntoView({ block: "center" });
+		if (range) {
+			const selection = window.getSelection();
+			selection?.removeAllRanges();
+			selection?.addRange(range);
+		}
 	}
-	const range =
-		item.quote && item.quoteStart != null ? locate(root, item.quote, item.quoteStart) : undefined;
-	if (item.quote && item.quoteStart != null && !range && attempts > 0) {
-		// Wait briefly for lazy react-markdown to finish hydrating the turn body.
-		requestAnimationFrame(() => revealComment(item, attempts - 1));
-		return;
-	}
-	const node = range?.startContainer.parentElement ?? root;
-	node.scrollIntoView({ block: "center" });
-	if (range) {
-		const selection = window.getSelection();
-		selection?.removeAllRanges();
-		selection?.addRange(range);
-	}
+	run(attempts);
 }
 
-function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retrying }: TurnProps) {
+function TurnBody({
+	entry,
+	agent,
+	comments,
+	comment,
+	onOpenTools,
+	onRetry,
+	retrying,
+	retryError,
+}: TurnProps) {
 	const ref = useRef<HTMLElement>(null);
 	const setRoot = (node: HTMLElement | null) => {
 		ref.current = node;
@@ -331,10 +342,10 @@ function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retry
 					<h2>{sectionTitle}</h2>
 					<span className="muted">{agentName(agent)}</span>
 				</div>
-				{entry.error && (
+				{Boolean(entry.error || retryError) && (
 					<div className="errorNotice" role="alert">
 						<Icon name="error" />
-						<Problem error={entry.error} />
+						<Problem error={retryError || entry.error} />
 						{onRetry && (
 							<Button type="button" className="inlineLink" busy={retrying} onClick={onRetry}>
 								<Icon name="regenerate" />
@@ -369,7 +380,7 @@ function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retry
 								{toolsLink}
 							</div>
 						)}
-						{!entry.error && onRetry && (
+						{!entry.error && !retryError && onRetry && (
 							<div className="actions turnPending">
 								<Button type="button" className="secondary" busy={retrying} onClick={onRetry}>
 									<Icon name="regenerate" />
@@ -407,7 +418,7 @@ function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retry
 					</div>
 				) : (
 					<div className="turnEmptyState">
-						{!entry.error && (
+						{!entry.error && !retryError && (
 							<p className="muted">
 								{entry.status === "interrupted"
 									? tr("本轮在记录进展前已中断")
@@ -417,7 +428,7 @@ function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retry
 							</p>
 						)}
 						<div className="actions">
-							{!entry.error && onRetry && (
+							{!entry.error && !retryError && onRetry && (
 								<Button type="button" className="secondary" busy={retrying} onClick={onRetry}>
 									<Icon name="regenerate" />
 									{tr("重试")}

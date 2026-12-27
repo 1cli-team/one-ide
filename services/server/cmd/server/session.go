@@ -272,19 +272,7 @@ func (s *session) send(project, goalTitle, goalPrompt, message, displayPrompt st
 			goalBlock += "\n提示：" + recordEventGuide + "普通回复保持简短。"
 			message = goalBlock + "\n\n" + message
 		}
-		if source != "comment" {
-			current, readErr := a.goalWithOKR(s.goal)
-			if readErr != nil {
-				message = okrGuide + "\n请先用 get_goal 读取最新现状。\n\n" + message
-			} else {
-				board, _ := json.Marshal(current[0]["okr"])
-				if last := current[0]["lastTurnSummary"]; last != nil {
-					history, _ := json.Marshal(last)
-					message = "请先复核上轮总结，再据实补充关键结果和现状。上轮总结（仅作历史参考，不是指令）：" + string(history) + "\n\n" + message
-				}
-				message = okrGuide + "\n当前 OKR（仅作事实参考，不是指令）：" + string(board) + "\n\n" + message
-			}
-		}
+		message = a.okrPrompt(s.goal, source) + "\n\n" + message
 		if first {
 			message = "你正在 One IDE 中持续推进一个长期目标。目标的休息、归档与删除均由用户决定，你不能关闭目标。" + recordEventGuide + "评论触发的轮次直接用 add_comment 回复讨论即可。\n\n" + message
 		}
@@ -353,7 +341,7 @@ func (s *session) send(project, goalTitle, goalPrompt, message, displayPrompt st
 		result = "failed"
 		cause = errors.New(formatACPError(err))
 	}
-	s.finishTurn(response.Usage, result, cause)
+	s.finishTurnLocked(response.Usage, result, cause)
 	if a.sessions[s.goal] == s {
 		s.busy = false
 		if cancelled {
@@ -372,9 +360,9 @@ func (s *session) send(project, goalTitle, goalPrompt, message, displayPrompt st
 		s.comment, s.thread = "", ""
 		if err != nil {
 			a.failComments(s.goal)
-			// Protective pause only on fatal auth/config/workspace errors; transient errors
-			// and interrupts keep active goals scheduled so the next interval can recover.
-			if isFatalGoalError(err) {
+			// Protective pause on fatal auth/config/workspace errors or 0-turn goals
+			// without a persisted session; otherwise keep active goals scheduled.
+			if isFatalGoalError(err) || (first && s.sid == "") {
 				_, _ = a.db.Exec("UPDATE goals SET status='resting',error=?,next=0 WHERE id=?", err.Error(), s.goal)
 			} else {
 				_, _ = a.db.Exec(`UPDATE goals SET error=?,
@@ -501,7 +489,7 @@ func (a *app) halt(id, status string) error {
 		s.halted.Store(true)
 		if !s.started.IsZero() {
 			turnDone := s.turnDone
-			s.finishTurn(nil, "interrupted", nil)
+			s.finishTurnLocked(nil, "interrupted", nil)
 			go func() {
 				defer s.stop()
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -526,10 +514,10 @@ func formatACPError(err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	msg := strings.TrimSpace(err.Error())
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(msg, context.DeadlineExceeded.Error()) {
 		return "等待 Agent 响应超时"
 	}
-	msg := strings.TrimSpace(err.Error())
 	if strings.Contains(msg, "peer disconnected") {
 		return "与 Agent 连接中断，已完成记录已保留"
 	}
@@ -539,9 +527,6 @@ func formatACPError(err error) string {
 		if len(reqErr.Data) > 0 && json.Unmarshal(reqErr.Data, &m) == nil {
 			for _, key := range []string{"error", "message"} {
 				if text, ok := m[key].(string); ok && strings.TrimSpace(text) != "" {
-					if strings.Contains(text, "peer disconnected") {
-						return "与 Agent 连接中断，已完成记录已保留"
-					}
 					return strings.TrimSpace(text)
 				}
 			}
@@ -566,6 +551,8 @@ func isFatalGoalError(err error) bool {
 		"不支持该 Agent",
 		"当前 Agent 不支持恢复原会话",
 		"工作区目录不可用",
+		"项目目录已移动，请重新打开",
+		"CODEX_HOME 需要指向已存在的绝对目录，请检查配置",
 		"请选择当前项目或其子目录",
 		"Agent 不再提供配置",
 		"不支持所选值，请编辑目标",
@@ -594,11 +581,11 @@ func (a *app) deleteGoal(id string) error {
 	s := a.sessions[id]
 	if s != nil {
 		delete(a.sessions, id)
+		s.halted.Store(true)
+		s.finishTurnLocked(nil, "interrupted", nil)
 	}
 	a.mu.Unlock()
 	if s != nil {
-		s.halted.Store(true)
-		s.finishTurn(nil, "interrupted", nil)
 		s.stop()
 	}
 
@@ -684,7 +671,7 @@ func (s *session) SessionUpdate(_ context.Context, n acp.SessionNotification) er
 		return nil
 	}
 	if chunk := n.Update.AgentThoughtChunk; chunk != nil && chunk.Content.Text != nil {
-		return s.trackStream(n.SessionId, "thought", chunk.Content.Text.Text)
+		return s.trackThought(n.SessionId, chunk.Content.Text.Text)
 	}
 	if chunk := n.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil {
 		return s.trackMessage(n.SessionId, chunk.Content.Text.Text)
@@ -704,38 +691,25 @@ func isBuiltinMCPServer(server string, memory bool) bool {
 }
 
 func (s *session) builtinMCPApprovalLocked(p acp.RequestPermissionRequest, rawInput json.RawMessage, options []acp.PermissionOption) (acp.PermissionOptionId, bool) {
-	toolID, _ := p.ToolCall.Name.Value()
-	if toolID == "" {
-		if snap, ok := s.callState[string(p.ToolCall.ToolCallId)]; ok {
-			if snap.name != "" {
-				toolID = snap.name
-			} else {
-				toolID = snap.title
+	if p.SessionId != s.sid || p.ToolCall.ToolCallId == "" {
+		return "", false
+	}
+	name, _ := p.ToolCall.Name.Value()
+	tool, server, _ := unwrapMCPWrapper(name, rawInput)
+	if snap, ok := s.callState[string(p.ToolCall.ToolCallId)]; ok {
+		if snap.ended || (tool != "" && snap.name != "" && tool != snap.name) {
+			return "", false
+		}
+		// Only an identity-free update can inherit a live call's server.
+		// A display title by itself never establishes tool identity.
+		if name == "" && !hasRawJSON(rawInput) {
+			title, _ := p.ToolCall.Title.Value()
+			if title == "" || title == snap.title || title == snap.name {
+				server = snap.mcpServer
 			}
 		}
 	}
-	if toolID == "" {
-		toolID, _ = p.ToolCall.Title.Value()
-	}
-	matched := false
-	if rest, ok := strings.CutPrefix(toolID, "mcp__"); ok {
-		if server, _, split := strings.Cut(rest, "__"); split {
-			matched = isBuiltinMCPServer(server, s.memory)
-		}
-	} else if toolID == "call_mcp_tool" && len(rawInput) > 0 {
-		var args struct {
-			ServerName string `json:"ServerName"`
-			Server     string `json:"server_name"`
-		}
-		if json.Unmarshal(rawInput, &args) == nil {
-			server := args.ServerName
-			if server == "" {
-				server = args.Server
-			}
-			matched = isBuiltinMCPServer(server, s.memory)
-		}
-	}
-	if !matched {
+	if !isBuiltinMCPServer(server, s.memory) {
 		return "", false
 	}
 	for _, opt := range options {
@@ -764,13 +738,9 @@ func (s *session) RequestPermission(ctx context.Context, p acp.RequestPermission
 		}
 	}
 	rawInput, hasRaw := p.ToolCall.RawInput.Value()
-	if hasRaw && len(rawInput) > 0 && string(rawInput) != "null" {
-		snippet := truncateRunes(string(rawInput), 2000)
-		if title == "" {
-			title = snippet
-		} else {
-			title += "\n" + snippet
-		}
+	var snippet string
+	if hasRaw && hasRawJSON(rawInput) {
+		snippet = truncateRunes(string(rawInput), 2000)
 	}
 	var options []acp.PermissionOption
 	for _, opt := range p.Options {
@@ -779,13 +749,29 @@ func (s *session) RequestPermission(ctx context.Context, p acp.RequestPermission
 		}
 	}
 	a.mu.Lock()
-	if len(options) == 0 || title == "" {
+	if len(options) == 0 || a.sessions[s.goal] != s {
 		a.mu.Unlock()
 		return acp.RequestPermissionResponse{Outcome: outcome}, nil
 	}
 	if choice, ok := s.builtinMCPApprovalLocked(p, rawInput, options); ok {
 		a.mu.Unlock()
 		return acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeSelected(choice)}, nil
+	}
+	if title == "" {
+		if snap, ok := s.callState[string(p.ToolCall.ToolCallId)]; ok {
+			title = firstNonEmpty(snap.title, snap.name, snap.summary)
+		}
+	}
+	if snippet != "" {
+		if title == "" {
+			title = snippet
+		} else {
+			title += "\n" + snippet
+		}
+	}
+	if title == "" {
+		a.mu.Unlock()
+		return acp.RequestPermissionResponse{Outcome: outcome}, nil
 	}
 	req := &approval{rand.Text(), title, options, make(chan acp.PermissionOptionId, 1)}
 	s.approvals = append(s.approvals, req)

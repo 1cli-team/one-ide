@@ -135,7 +135,7 @@
 	transform: rotate(90deg);
 }
 .dn-activity > .dn-thinking {
-	margin: var(--space-2) 0 0 7px;
+	margin: var(--space-2) 0 0 calc((var(--icon-size-md) - var(--stroke-line)) / 2);
 	padding-left: var(--space-3);
 	border-left: var(--stroke-line) solid var(--line);
 	color: var(--ink-secondary);
@@ -149,7 +149,7 @@
 	margin-top: var(--space-2);
 }
 .dn-activity > .dn-steps {
-	margin: var(--space-2) 0 0 7px;
+	margin: var(--space-2) 0 0 calc((var(--icon-size-md) - var(--stroke-line)) / 2);
 	padding-left: var(--space-3);
 	border-left: var(--stroke-line) solid var(--line);
 }
@@ -181,11 +181,11 @@ details > .dn-step {
 	cursor: pointer;
 }
 @media (hover: hover) {
-	.dn-step:hover {
+	details > .dn-step:hover {
 		background: var(--fill-hover);
 	}
 }
-.dn-step:active {
+details > .dn-step:active {
 	background: var(--fill-selected);
 }
 .dn-step-glyph {

@@ -120,8 +120,8 @@ func (a *app) failComments(goal string) {
 	_, _ = a.db.Exec("UPDATE comments SET delivery='failed' WHERE goal=? AND delivery IN ('queued','running')", goal)
 }
 
-// Called under a.mu on submission and after a successful turn. Unlike reminders,
-// an explicit user comment waits for its turn, even if the agent finishes the goal.
+// Called under a.mu on submission and after a successful turn.
+// Queued comments keep their original citations across board updates.
 func (a *app) dispatchComment(goal string) {
 	if s := a.sessions[goal]; s != nil && s.busy {
 		return
@@ -144,9 +144,8 @@ func (a *app) dispatchComment(goal string) {
 		msg += "\n用户引用的轮次原文：" + quote
 	}
 	if anchor != "" {
-		msg += "\n用户引用的 OKR 快照（以 get_goal 核对现值）：" + anchor
+		msg += "\n用户评论时引用的 OKR（历史快照，写入时请使用当前版本）：" + anchor
 	}
-	msg += "\n仅答复时用 add_comment 回复讨论。若继续推进，" + okrGuide
 	if root != id && strings.TrimSpace(opening) != "" {
 		msg += "\n讨论原文：" + opening
 	}

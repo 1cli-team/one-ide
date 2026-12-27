@@ -110,6 +110,7 @@ export default function App() {
 		mutationFn: (id: string) => api("/goals/start", { id }),
 		onSuccess: () => setTurn({ turnId: "", sourceId: "" }),
 	});
+	const resetRetry = retryGoal.reset;
 	const close = () => {
 		show("");
 		setEditingGoalId("");
@@ -155,6 +156,10 @@ export default function App() {
 		}
 	}, [modal, d, editingGoal]);
 	const entry = d ? d.turns.find((p) => p.id === turnId && p.goal === goal?.id) : undefined;
+	useEffect(() => {
+		resetRetry();
+	}, [goal?.id, entry?.id, resetRetry]);
+	const turns = useMemo(() => (d ? d.turns.filter((p) => p.goal === goal?.id) : []), [d, goal?.id]);
 	const commentsOpen = !!goal && panel === "comments";
 	const comments = useMemo(
 		() =>
@@ -207,7 +212,6 @@ export default function App() {
 			<Icon name="sidebar" />
 		</Button>
 	);
-	const turns = d.turns.filter((p) => p.goal === goal?.id);
 	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
 		setSelected(id);
 		setTarget(undefined);
@@ -478,6 +482,7 @@ export default function App() {
 													: undefined
 											}
 											retrying={retryGoal.isPending}
+											retryError={retryGoal.error}
 										/>
 									</article>
 								</>

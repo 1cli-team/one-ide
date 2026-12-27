@@ -444,7 +444,14 @@ function isSameDay(a: Date, b: Date) {
 	);
 }
 
+export function isoTime(t: number) {
+	if (!Number.isFinite(t) || t <= 0) return undefined;
+	const d = new Date(t >= 1e12 ? t : t * 1000);
+	return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
+}
+
 export function dayHeading(at: Date) {
+	if (!Number.isFinite(at.getTime())) return "";
 	const now = new Date();
 	if (isSameDay(at, now)) return tr("今天");
 	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
@@ -458,12 +465,14 @@ export function dayHeading(at: Date) {
 }
 
 export function date(t: number, future = false) {
+	if (!Number.isFinite(t) || t <= 0) return "";
 	const d = new Date(t >= 1e12 ? t : t * 1000);
+	if (!Number.isFinite(d.getTime())) return "";
 	const now = new Date();
 	const hhmm = d.toLocaleTimeString(language, {
 		hour: "2-digit",
 		minute: "2-digit",
-		hour12: false,
+		hourCycle: "h23",
 	});
 	if (isSameDay(d, now)) {
 		if (future) return hhmm;
@@ -471,8 +480,14 @@ export function date(t: number, future = false) {
 			hour: "2-digit",
 			minute: "2-digit",
 			second: "2-digit",
-			hour12: false,
+			hourCycle: "h23",
 		});
+	}
+	if (future) {
+		const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+		if (isSameDay(d, tomorrow)) {
+			return tr("明天 %@", hhmm);
+		}
 	}
 	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
 	if (isSameDay(d, yesterday)) {

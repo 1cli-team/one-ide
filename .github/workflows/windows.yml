@@ -54,7 +54,7 @@ jobs:
         run: one run android-build --ui stream
       - name: Build Windows x64 installer
         run: one run package --ui stream
-      - name: Install and exercise the bundled service with the Android client
+      - name: Install and verify WebView2 phone settings and Android pairing
         run: |
           $installer = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }

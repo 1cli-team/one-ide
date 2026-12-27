@@ -34,9 +34,18 @@ function passed(name) {
 const windows = process.platform === "win32";
 // One's Windows cmd.exe tasks cannot forward arbitrary command-line arguments.
 const installed = process.env.ONE_IDE_SMOKE_INSTALL_DIR;
+// Tauri is single-instance. Only a fresh hosted runner can safely own its window.
+const showDesktop =
+  windows && installed !== undefined && process.env.RUNNER_ENVIRONMENT === "github-hosted";
 const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
 const profile = join(work, "User 测试");
-const home = join(profile, ".one-ide-test");
+const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
+const desktopEnv = {
+  ...process.env,
+  HOME: profile,
+  USERPROFILE: profile,
+  ONE_HOME: join(profile, ".one"),
+};
 let service, server, url, token, db, android;
 
 // Use the app's real QR decoder and HTTP client, without an emulator or Android SDK.
@@ -157,12 +166,64 @@ function prepareAndroid() {
     return reply.value;
   };
 }
+// Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
+// so WebView2 doesn't need a debug port or access to the service's startup pipe.
+function openPhoneSettings() {
+  const script = `
+    using namespace System.Windows.Automation
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide.exe') -PassThru
+    function Wait-Control([string]$name) {
+      $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+      $deadline = [DateTime]::UtcNow.AddSeconds(30)
+      do {
+        $app.Refresh()
+        if ($app.HasExited) { throw "One IDE exited while waiting for $name" }
+        if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
+          $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+          $item = $window.FindFirst([TreeScope]::Descendants, $match)
+          if ($item -and $item.Current.IsEnabled) { return $item }
+        }
+        Start-Sleep -Milliseconds 200
+      } while ([DateTime]::UtcNow -lt $deadline)
+      throw "Missing enabled control in One IDE: $name"
+    }
+    try {
+      (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control 'Android'
+      $null = Wait-Control 'iPhone'
+      (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'One-time pairing code for One IDE'
+      (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Pair phone'
+      if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
+        throw 'One IDE did not close normally'
+      }
+    } finally {
+      if (!$app.HasExited) { $app.Kill() }
+    }
+  `;
+  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    cwd: work,
+    env: {
+      ...desktopEnv,
+      WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
+    },
+    stdio: "inherit",
+    timeout: 120_000,
+  });
+  console.log("Windows WebView2 displayed both phones and created and cancelled an invitation");
+}
+
 async function boot() {
   // Match the Tauri launch contract, including the private startup pipe. Desktop
   // mode derives its data directory from the OS profile and ignores ONE_IDE_HOME.
-  const child = spawn(service, ["--desktop", "--dev"], {
+  const child = spawn(service, showDesktop ? ["--desktop"] : ["--desktop", "--dev"], {
     cwd: work,
-    env: { ...process.env, HOME: profile, USERPROFILE: profile, ONE_HOME: join(profile, ".one") },
+    env: desktopEnv,
   });
   server = child;
   child.stderr.pipe(process.stderr, { end: false });
@@ -179,8 +240,7 @@ async function boot() {
     } catch {
       throw Error("Invalid desktop startup message");
     }
-    if (!existsSync(join(home, "one-ide.db")))
-      throw Error("Expected an isolated development database");
+    if (!existsSync(join(home, "one-ide.db"))) throw Error("Expected an isolated desktop database");
   } finally {
     clearTimeout(timer);
   }
@@ -322,6 +382,13 @@ try {
   const iphone = JSON.parse(other.data).token;
   const devices = (await request("/mobile")).devices;
   const deviceID = devices.find((d) => d.name === "Android").id;
+  if (showDesktop) {
+    await stopServer();
+    openPhoneSettings();
+    await boot();
+    assert.equal((await androidRequest("/state")).status, 200);
+    assert.equal((await phone("/state", iphone)).status, 200);
+  }
   passed("Desktop QR pairing, Android certificate pinning and independent iPhone access");
 
   const phoneAPI = async (path, body) => {

@@ -224,7 +224,8 @@ export function SessionControls({
 	const [choosing, setChoosing] = useState(false);
 	const [error, setError] = useState<unknown>();
 	const path = cwd || project.path;
-	const prefix = project.path.replace(/[\\/]$/, "") + (project.path.includes("\\") ? "\\" : "/");
+	const separator = !phone && !project.path.startsWith("/") ? "\\" : "/";
+	const prefix = project.path.endsWith(separator) ? project.path : project.path + separator;
 	async function select() {
 		if (phone) return setChoosing(true);
 		setError(null);

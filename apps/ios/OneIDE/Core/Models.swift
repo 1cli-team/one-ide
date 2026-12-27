@@ -300,6 +300,7 @@ struct Execution: Codable, Equatable, Sendable {
 struct MobileAccess: Decodable, Equatable {
   let root: String
   let commands: Bool
+  let revision: String?
 }
 
 struct Snapshot: Decodable, Equatable {

@@ -3,7 +3,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { FolderPicker } from "../phone/FolderPicker";
+import { FolderPicker, remotePath } from "../phone/FolderPicker";
 import { Choice, Button, Problem, Sheet } from "../ui";
 
 export function ProjectForm({
@@ -62,7 +62,7 @@ export function ProjectForm({
 					{tr("保存位置")}
 					<div className="line">
 						<input
-							value={root ? path || root : path}
+							value={root ? remotePath(root, path) : path}
 							readOnly={!!root}
 							required
 							placeholder={tr("父目录")}

@@ -92,7 +92,7 @@ export interface Entry {
 	attachments?: Attachment[];
 }
 export interface State {
-	mobile?: { root: string; commands: boolean };
+	mobile?: { root: string; commands: boolean; revision?: string };
 	projects: Project[];
 	project: string;
 	goals: Goal[];
@@ -164,6 +164,15 @@ export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blo
 	const res = await request(path, undefined, signal);
 	if (!res.ok) throw Error("操作失败");
 	return res.blob();
+}
+export async function workspaceState(project: string, signal: AbortSignal): Promise<State> {
+	const cached = phone ? client.getQueryData<State>(["state", project]) : undefined;
+	const query = new URLSearchParams({ project });
+	if (cached?.mobile?.revision) query.set("since", cached.mobile.revision);
+	const state = await api<State | null>("/state?" + query, undefined, signal);
+	if (state) return state;
+	if (cached?.mobile?.revision) return cached;
+	throw Error("操作失败");
 }
 export function subscribe() {
 	if (phone) {

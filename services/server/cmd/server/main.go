@@ -38,6 +38,7 @@ type app struct {
 	cancel           context.CancelFunc
 	mu               sync.Mutex
 	changed          chan struct{}
+	revision         string
 	sessions         map[string]*session
 	versions         map[string]string
 	installing       map[string]bool
@@ -186,6 +187,7 @@ func main() {
 		sessions:     map[string]*session{},
 		versions:     map[string]string{},
 		changed:      make(chan struct{}),
+		revision:     rand.Text(),
 		installing:   map[string]bool{},
 		logins:       map[string]context.CancelFunc{},
 		optionCache:  map[string]cachedOptions{},
@@ -253,8 +255,13 @@ func must(err error) {
 		log.Fatal(err)
 	}
 }
-func (a *app) notifyLocked() { close(a.changed); a.changed = make(chan struct{}) }
-func (a *app) notify()       { a.mu.Lock(); a.notifyLocked(); a.mu.Unlock() }
+func (a *app) notify() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.revision = rand.Text()
+	close(a.changed)
+	a.changed = make(chan struct{})
+}
 
 type rowQuerier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
@@ -293,7 +300,16 @@ func (a *app) rows(q string, args ...any) ([]object, error) {
 	return queryRows(a.db, q, args...)
 }
 
-func (a *app) state(ctx context.Context, pid string, overview bool) (object, error) {
+type workspaceSnapshot struct {
+	Projects []object `json:"projects"`
+	Project  string   `json:"project"`
+	Goals    []object `json:"goals"`
+	Turns    []object `json:"turns"`
+	Comments []object `json:"comments"`
+	Agents   []object `json:"agents"`
+}
+
+func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceSnapshot, error) {
 	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -397,7 +413,10 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (object, err
 	for _, c := range comments {
 		c["attachments"] = json.RawMessage(c["attachments"].(string))
 	}
-	return object{"projects": projects, "project": pid, "goals": goals, "turns": turns, "comments": comments, "agents": agents}, nil
+	return &workspaceSnapshot{
+		Projects: projects, Project: pid, Goals: goals,
+		Turns: turns, Comments: comments, Agents: agents,
+	}, nil
 }
 
 func (a *app) events(w http.ResponseWriter, r *http.Request) {
@@ -492,13 +511,11 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 	case "GET /mobile":
 		data, err = a.mobileStatus()
 	case "GET /state":
-		var state object
-		q := r.URL.Query()
-		state, err = a.state(r.Context(), q.Get("project"), phone != nil && q.Get("project") == "" && q.Get("overview") == "1")
-		if err == nil && phone != nil {
-			state["mobile"] = phone
+		if phone != nil {
+			data, err = a.mobileState(r, *phone)
+		} else {
+			data, err = a.state(r.Context(), r.URL.Query().Get("project"), false)
 		}
-		data = state
 	case "GET /projects/folders":
 		if phone == nil {
 			err = errors.New("仅用于手机选择项目目录")
@@ -691,6 +708,7 @@ func (a *app) change(ctx context.Context, path string, p input) (any, error) {
 			return nil, errors.New("请检查目标、提示词和提醒间隔")
 		}
 		if p.Execution != nil {
+			p.Execution.Cwd = filepath.FromSlash(p.Execution.Cwd)
 			if _, err := a.workspace(p.Project, p.Execution.Cwd); err != nil {
 				return nil, err
 			}
@@ -768,6 +786,8 @@ func (a *app) editGoal(p input) (any, error) {
 	if err := json.Unmarshal([]byte(original), &previous); err != nil {
 		return nil, err
 	}
+	// Older phones could store a Windows directory with mixed separators.
+	previous.Cwd = filepath.FromSlash(previous.Cwd)
 	if p.Execution == nil {
 		p.Execution = &previous
 	}

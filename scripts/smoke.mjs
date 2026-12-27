@@ -8,7 +8,7 @@ import { createServer as httpServer } from "node:http";
 import { X509Certificate, createHash } from "node:crypto";
 import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
@@ -124,6 +124,9 @@ try {
     assert.equal(result.status, 200);
     return JSON.parse(result.data);
   };
+  const initial = await phoneAPI("/state");
+  const polling = "/state?since=" + initial.mobile.revision;
+  assert.equal(await phoneAPI(polling), null);
   assert.equal(
     (await phone("/mobile/access", device, { id: deviceID, root: home, commands: true })).status,
     403,
@@ -131,10 +134,18 @@ try {
   assert.equal((await phone("/projects/open", device, { path: home })).status, 400);
   await request("/mobile/access", { id: deviceID, root: home });
   await request("/mobile/access", { id: deviceID, commands: true });
+  const granted = (await phoneAPI(polling)).mobile;
+  const desktopGrant = (await request("/mobile")).devices.find((d) => d.id === deviceID);
+  assert.equal(granted.root, desktopGrant.root.split(sep).join("/"));
+  assert.equal(granted.commands, true);
+  assert.equal(await phoneAPI("/state?since=" + granted.revision), null);
+  const otherView = JSON.parse((await phone("/state?since=" + granted.revision, iphone)).data);
+  assert.equal(otherView.mobile.root, "");
+  assert.equal(otherView.mobile.commands, false);
   assert.equal((await phone("/projects/folders", iphone)).status, 400);
   assert.equal((await phone("/projects/runs", iphone)).status, 403);
   await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
-  assert.equal((await phone("/state", iphone)).status, 401);
+  assert.equal((await phone("/state?since=" + otherView.mobile.revision, iphone)).status, 401);
   assert.equal((await phone("/projects/open", device, { path: ".." })).status, 400);
   assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
   const badName = await phone("/projects/create", device, {
@@ -582,10 +593,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     models.close();
   }
   await request("/goals/archive", { id });
+  const lastView = await phoneAPI("/state");
   await stopServer();
   await boot();
   const persisted = await request("/state");
-  assert.equal(JSON.parse((await phone("/state", device)).data).goals[0].id, id);
+  assert.equal((await phoneAPI("/state?since=" + lastView.mobile.revision)).goals[0].id, id);
   assert.equal(persisted.goals[0].status, "archived");
   await assert.rejects(
     phoneAPI("/goals/edit", {
@@ -674,10 +686,6 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(!existsSync(attPath));
   assert.ok(!existsSync(fileAttPath));
   assert.equal(afterDelete.goals[0].id, id);
-  await request("/mobile/revoke", { id: (await request("/mobile")).devices[0].id });
-  assert.equal((await phone("/state", device)).status, 401);
-  await request("/mobile/stop", {});
-  await assert.rejects(phone("/state", device));
   assert.equal(persisted.goals[0].status, "archived");
   assert.deepEqual(
     persisted.turns.find((t) => t.turn === 1).events.map((e) => [e.kind, e.text]),
@@ -709,8 +717,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   passed("Switch to an existing directory without mixing projects or changing its files");
 
   const draft = { project: local, title: "Draft", agent: "AGY", prompt: "review @nested" };
-  const cwd = join(empty.projects.find((p) => p.id === local).path, "src");
-  mkdirSync(cwd);
+  const cwd = join(empty.projects.find((p) => p.id === local).path, "src", "开发 目录");
+  mkdirSync(cwd, { recursive: true });
   writeFileSync(join(cwd, "nested"), "");
   mkdirSync(join(cwd, ".git"));
   writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
@@ -727,12 +735,18 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   assert.ok(!rootSearch.items.some((item) => item.name === ".git"));
   await assert.rejects(request("/goals", { ...draft, execution: { cwd: path } }));
-  const first = (await request("/goals", draft)).id;
-  await request("/goals/edit", {
+  const mobileState = "/state?project=" + local;
+  const folders = await phoneAPI(mobileState);
+  const remoteCwd = folders.projects.find((p) => p.id === local).path + "/src/开发 目录";
+  assert.equal(remoteCwd, cwd.split(sep).join("/"));
+  assert.equal(await phoneAPI(mobileState + "&since=" + folders.mobile.revision), null);
+  assert.equal((await phoneAPI("/state?overview=1&since=" + folders.mobile.revision)).project, "");
+  const first = (await phoneAPI("/goals", draft)).id;
+  await phoneAPI("/goals/edit", {
     ...draft,
     id: first,
     title: "Review",
-    execution: { cwd },
+    execution: { cwd: remoteCwd },
     minutes: 30,
     reminder: "check",
     attachments: [
@@ -741,6 +755,9 @@ createInterface({input:process.stdin}).on('line',line=>{
     keepAttachments: [],
   });
   const savedWithAtt = (await request("/state?project=" + local)).goals[0];
+  assert.equal(savedWithAtt.execution.cwd, cwd);
+  const changed = await phoneAPI(mobileState + "&since=" + folders.mobile.revision);
+  assert.equal(changed.goals[0].execution.cwd, remoteCwd);
   assert.equal(savedWithAtt.attachments.length, 1);
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
@@ -762,7 +779,17 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(saved.status, "resting");
   assert.equal(saved.session, "");
   assert.equal(saved.next, 0);
-  passed("Save and edit a draft without starting the agent or timer");
+  assert.equal(
+    (await phoneAPI(mobileState + "&since=" + changed.mobile.revision)).goals[0].attachments.length,
+    0,
+  );
+  await request("/mobile/revoke", { id: deviceID });
+  assert.equal((await phone("/state", device)).status, 401);
+  await request("/mobile/stop", {});
+  await assert.rejects(phone("/state", device));
+  passed(
+    "Save a phone draft in a subfolder and edit it on desktop without starting the agent or timer",
+  );
 
   const second = (await request("/goals", { ...draft, title: "Build", prompt: "build" })).id;
   await Promise.all([first, second].map((id) => request("/goals/start", { id })));

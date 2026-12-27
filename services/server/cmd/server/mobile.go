@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -268,6 +269,53 @@ func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	m.invite = ""
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(object{"token": token})
+}
+
+type mobileSnapshot struct {
+	*workspaceSnapshot
+	Mobile mobileAccess `json:"mobile"`
+}
+
+func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot, error) {
+	q := r.URL.Query()
+	project := q.Get("project")
+	overview := project == "" && q.Get("overview") == "1"
+	// Read before the transaction. A concurrent write may cause one extra
+	// refresh but cannot tag stale data with a newer revision.
+	a.mu.Lock()
+	revision := a.revision
+	a.mu.Unlock()
+	view := fmt.Sprintf("%s:%q:%t:%q:%t", revision, project, overview, access.Root, access.Commands)
+	digest := sha256.Sum256([]byte(view))
+	access.Revision = base64.RawURLEncoding.EncodeToString(digest[:])
+	if q.Get("since") == access.Revision {
+		return nil, nil // JSON null keeps the phone's matching in-memory snapshot.
+	}
+	state, err := a.state(r.Context(), project, overview)
+	if err != nil {
+		return nil, err
+	}
+	// Only the mobile protocol uses slash-separated paths on Windows.
+	// This snapshot belongs to this request alone.
+	if filepath.Separator != '/' {
+		access.Root = filepath.ToSlash(access.Root)
+		for _, p := range state.Projects {
+			p["path"] = filepath.ToSlash(p["path"].(string))
+		}
+		for _, g := range state.Goals {
+			raw, ok := g["execution"].(json.RawMessage)
+			if !ok { // The overview omits execution settings.
+				continue
+			}
+			var config execution
+			if err := json.Unmarshal(raw, &config); err != nil {
+				return nil, err
+			}
+			config.Cwd = filepath.ToSlash(config.Cwd)
+			g["execution"] = config
+		}
+	}
+	return &mobileSnapshot{workspaceSnapshot: state, Mobile: access}, nil
 }
 
 // This listener never accepts a desktop or MCP credential. Keep the route list explicit.

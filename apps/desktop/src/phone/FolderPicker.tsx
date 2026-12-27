@@ -12,8 +12,12 @@ type Props = {
 	choose: (path: string) => void;
 };
 
-// Project creation/opening uses paths relative to a device grant. A goal's
-// workspace is an absolute desktop path inside an already open project.
+// The mobile protocol uses slashes for both grants and project workspaces.
+export function remotePath(root: string, relative: string) {
+	if (!relative) return root;
+	return root.replace(/\/$/, "") + "/" + relative;
+}
+
 export function FolderPicker({ root, project, close, choose }: Props) {
 	const [parts, setParts] = useState<string[]>([]);
 	const path = parts.join("/");
@@ -27,8 +31,7 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 			return items.filter((item) => item.folder && !item.link).map((item) => item.name);
 		},
 	});
-	const sep = root.includes("\\") ? "\\" : "/";
-	const absolute = path ? root.replace(/[\\/]$/, "") + sep + parts.join(sep) : root;
+	const absolute = remotePath(root, path);
 	return (
 		<Sheet title={tr("选择目录")} close={close}>
 			<div className="phoneFolders">

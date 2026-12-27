@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, subscribe, type State } from "./api";
+import { api, subscribe, workspaceState } from "./api";
 import { phone } from "./phone/bridge";
 import { ForgetComputer } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
@@ -50,8 +50,7 @@ export default function App() {
 	const [narrowList, setList] = useState(true);
 	const state = useQuery({
 		queryKey: ["state", project],
-		queryFn: ({ signal }) =>
-			api<State>("/state?project=" + encodeURIComponent(project), undefined, signal),
+		queryFn: ({ signal }) => workspaceState(project, signal),
 	});
 	// Empty projects have no goal list, leaving more room for a docked sidebar.
 	const overlay = useSyncExternalStore(subscribeLayout, () =>
@@ -533,10 +532,10 @@ export default function App() {
 					</Reveal>
 				)}
 				{modal === "open" && root && (
-					<FolderPicker root={root} close={close} choose={(path) => pick.mutate(path)} />
+					<FolderPicker key={root} root={root} close={close} choose={(path) => pick.mutate(path)} />
 				)}
 				{modal === "create" && mayAdd && (
-					<ProjectForm root={root} close={close} select={selectProject} />
+					<ProjectForm key={root} root={root} close={close} select={selectProject} />
 				)}
 
 				{current && (modal === "goal" || (modal === "edit" && editingGoal)) && (

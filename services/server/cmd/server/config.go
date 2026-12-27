@@ -49,6 +49,7 @@ func (a *app) workspace(project, path string) (string, error) {
 	if path == "" {
 		return root, nil
 	}
+	path = filepath.FromSlash(path)
 	if !filepath.IsAbs(path) {
 		return "", errors.New("工作区目录不可用，请重新选择")
 	}

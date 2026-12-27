@@ -41,11 +41,16 @@ import SwiftUI
     let current = revision
     let target = project
     do {
-      let state: Snapshot = try await api.get(
-        "/state", query: target.isEmpty ? ["overview": "1"] : ["project": target])
+      var query = target.isEmpty ? ["overview": "1"] : ["project": target]
+      if let snapshot, snapshot.project == target, let since = snapshot.mobile?.revision {
+        query["since"] = since
+      }
+      let state: Snapshot? = try await api.get("/state", query: query)
       guard current == revision, target == project, !Task.isCancelled else { return }
-      if target.isEmpty && home != state { home = state }
-      if snapshot != state { snapshot = state }
+      if let state {
+        if target.isEmpty && home != state { home = state }
+        if snapshot != state { snapshot = state }
+      }
       refreshError = nil
     } catch {
       if current == revision && target == project && !Task.isCancelled {

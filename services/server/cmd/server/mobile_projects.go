@@ -11,6 +11,7 @@ import (
 type mobileAccess struct {
 	Root     string `json:"root"`
 	Commands bool   `json:"commands"`
+	Revision string `json:"revision,omitempty"`
 }
 
 func (a *app) setMobileAccess(p input) error {

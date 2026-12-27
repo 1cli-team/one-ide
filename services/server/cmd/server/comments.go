@@ -207,7 +207,9 @@ func (a *app) serveAttachment(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid attachment", 400)
 		return
 	}
-	f, err := os.Open(filepath.Join(a.home, "attachments", id))
+	// Confine reads to this store. Go's Windows root handles also share delete,
+	// so an in-flight download cannot block cleanup when a goal is removed.
+	f, err := os.OpenInRoot(filepath.Join(a.home, "attachments"), id)
 	if err != nil {
 		http.Error(w, "not found", 404)
 		return
@@ -226,7 +228,10 @@ func (a *app) serveAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	// Preserve the mobile listener's no-store policy, including for downloads.
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	}
 	if isImageMime(detected) && r.URL.Query().Get("download") != "1" {
 		w.Header().Set("Content-Type", detected)
 	} else {

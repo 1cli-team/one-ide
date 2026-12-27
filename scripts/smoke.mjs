@@ -59,7 +59,10 @@ function prepareAndroid() {
     import com.google.zxing.common.HybridBinarizer;
     import com.google.zxing.qrcode.QRCodeReader;
     import java.io.*;
+    import java.security.DigestOutputStream;
+    import java.security.MessageDigest;
     import java.util.Base64;
+    import java.util.HexFormat;
     import javax.imageio.ImageIO;
     import javax.net.ssl.SSLException;
     import org.json.JSONObject;
@@ -86,6 +89,15 @@ function prepareAndroid() {
           out.println("paired");
           for (String line; (line = in.readLine()) != null;) {
             var msg = new JSONObject(line);
+            if (msg.has("attachment")) {
+              try (var body = desktop.openAttachment(msg.getString("attachment"), msg.getBoolean("download"))) {
+                var hash = MessageDigest.getInstance("SHA-256");
+                body.byteStream().transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), hash));
+                out.println(new JSONObject().put("mime", body.contentType().toString())
+                    .put("sha256", HexFormat.of().formatHex(hash.digest())));
+              } catch (IOException unavailable) { out.println("null"); }
+              continue;
+            }
             try {
               out.println(desktop.request(msg.getString("path"), msg.optString("body", null)));
             } catch (java.net.ConnectException offline) { out.println("offline"); }
@@ -194,7 +206,9 @@ try {
           let data = "";
           res.setEncoding("utf8");
           res.on("data", (part) => (data += part));
-          res.on("end", () => resolve({ status: res.statusCode, data }));
+          res.on("end", () =>
+            resolve({ status: res.statusCode, data, cacheControl: res.headers["cache-control"] }),
+          );
         },
       );
       req.on("error", reject);
@@ -245,8 +259,6 @@ try {
   assert.equal(otherView.mobile.commands, false);
   assert.equal((await phone("/projects/folders", iphone)).status, 400);
   assert.equal((await phone("/projects/runs", iphone)).status, 403);
-  await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
-  assert.equal((await phone("/state?since=" + otherView.mobile.revision, iphone)).status, 401);
   assert.equal((await androidRequest("/projects/open", { path: ".." })).status, 400);
   assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
   const badName = await androidRequest("/projects/create", {
@@ -741,6 +753,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   const dotPng =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const noteMd = Buffer.from("# hello world\n").toString("base64");
+  const spec = Buffer.alloc(6 * 1024 * 1024 + 17, "release specification\n");
   const disposable = (
     await request("/goals", {
       project,
@@ -757,7 +770,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     body: "with image and file",
     attachments: [
       { name: "dot.png", mime: "image/png", data: dotPng },
-      { name: "spec.txt", mime: "text/plain", data: noteMd },
+      { name: "spec.txt", mime: "text/plain", data: spec.toString("base64") },
     ],
   });
   const beforeDelete = await request("/state?project=" + project);
@@ -771,15 +784,37 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(existsSync(goalAttPath));
   assert.ok(existsSync(attPath));
   assert.ok(existsSync(fileAttPath));
-  const dlRes = await fetch(
-    url + "/attachments?id=" + encodeURIComponent(goalAtt.id) + "&name=notes.md&download=1",
-    { headers: { Authorization: "Bearer " + token } },
-  );
+  // The paired phone previews the image and saves originals before the goal is removed.
+  const attachment = async (item, download = false) =>
+    JSON.parse(await exchange(JSON.stringify({ attachment: item.id, download })));
+  const sha256 = (data) => createHash("sha256").update(data, "base64").digest("hex");
+  assert.deepEqual(await attachment(commentAtts[0]), { mime: "image/png", sha256: sha256(dotPng) });
+  assert.equal((await attachment(commentAtts[0], true)).sha256, sha256(dotPng));
+  assert.equal(await attachment(goalAtt), null);
+  assert.equal((await attachment(commentAtts[1], true)).sha256, sha256(spec));
+  const notePath = "/attachments?id=" + encodeURIComponent(goalAtt.id) + "&name=notes.md&download=1";
+  const note = await phone(notePath, iphone);
+  assert.equal(note.data, "# hello world\n");
+  assert.equal(note.cacheControl, "no-store");
+  await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
+  assert.equal((await phone(notePath, iphone)).status, 401);
+  assert.equal((await phone("/state?since=" + otherView.mobile.revision, iphone)).status, 401);
+  assert.equal((await attachment(goalAtt, true)).sha256, sha256(noteMd));
+  const dlRes = await fetch(url + notePath, { headers: { Authorization: "Bearer " + token } });
   assert.equal(dlRes.status, 200);
+  assert.match(dlRes.headers.get("cache-control"), /immutable/);
   assert.equal(dlRes.headers.get("x-content-type-options"), "nosniff");
   assert.ok((dlRes.headers.get("content-disposition") || "").includes("attachment"));
   assert.equal(await dlRes.text(), "# hello world\n");
+  // Keep a download open while Android deletes the goal. Existing readers can
+  // finish, but a new request must not be able to open the removed file.
+  const activeDownload = await fetch(url + "/attachments?id=" + commentAtts[1].id + "&download=1", {
+    headers: { Authorization: "Bearer " + token },
+  });
+  assert.equal(activeDownload.status, 200);
   await phoneAPI("/goals/delete", { id: disposable });
+  assert.equal(await attachment(commentAtts[1], true), null);
+  assert.ok(spec.equals(new Uint8Array(await activeDownload.arrayBuffer())));
   const afterDelete = await request("/state?project=" + project);
   assert.ok(!afterDelete.goals.some((g) => g.id === disposable));
   assert.ok(!afterDelete.comments.some((c) => c.goal === disposable));

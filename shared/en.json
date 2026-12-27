@@ -7,6 +7,7 @@
     "目标不存在": "Goal not found",
     "项目名称只能以字母或数字开头，且仅支持字母、数字、连字符和下划线": "Project name must start with a letter or number and use only letters, numbers, hyphens, and underscores.",
     "预览加载失败": "Couldn’t load preview",
+    "保存原图": "Save original",
     "下载附件失败": "Couldn’t download attachment",
     "搜索文件失败": "Couldn’t search files",
     "选择此目录": "Choose",

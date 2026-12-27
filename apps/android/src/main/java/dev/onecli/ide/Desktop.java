@@ -1,7 +1,6 @@
 package dev.onecli.ide;
 
 import java.io.IOException;
-import java.io.OutputStream;
 import java.net.Proxy;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -19,6 +18,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 import okhttp3.TlsVersion;
 import org.json.JSONObject;
 
@@ -91,25 +91,22 @@ final class Desktop implements AutoCloseable {
         return (body == null ? reads : writes).newCall(request.build()).execute();
     }
 
-    void download(String path, OutputStream out) throws IOException {
-        if (!path.startsWith("/attachments?")) throw new IllegalArgumentException();
-        try (Response response = execute(path, null)) {
-            if (!response.isSuccessful()) throw new IOException();
-            byte[] buffer = new byte[32768];
-            var input = response.body().byteStream();
-            for (int count; (count = input.read(buffer)) != -1;) out.write(buffer, 0, count);
+    // The caller owns the stream. Only raster images may enter the WebView origin.
+    ResponseBody openAttachment(String id, boolean download) throws IOException {
+        if (!id.matches("[A-Z0-9]{16,64}(\\.[a-z0-9]{1,12})?")) throw new IllegalArgumentException();
+        Response response = execute("/attachments?id=" + id + (download ? "&download=1" : ""), null);
+        String type = response.header("Content-Type", "");
+        if (closed || response.code() != 200 || (!download && !type.matches("image/(png|jpeg|webp|gif)"))) {
+            response.close();
+            throw new IOException("Attachment unavailable");
         }
+        return response.body();
     }
 
     JSONObject request(String path, String body) throws Exception {
-        if (path.startsWith("/pair")) throw new IllegalArgumentException();
+        if (path.startsWith("/pair") || path.startsWith("/attachments")) throw new IllegalArgumentException();
         try (Response response = execute(path, body)) {
-            JSONObject result = new JSONObject().put("status", response.code());
-            if (path.startsWith("/attachments?") && response.isSuccessful()) {
-                return result.put("mime", response.header("Content-Type"))
-                        .put("data", Base64.getEncoder().encodeToString(response.body().bytes()));
-            }
-            return result.put("data", response.body().string());
+            return new JSONObject().put("status", response.code()).put("data", response.body().string());
         }
     }
 

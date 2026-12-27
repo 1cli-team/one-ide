@@ -15,8 +15,10 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.*;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
@@ -26,6 +28,7 @@ import org.json.JSONObject;
 public final class MainActivity extends ComponentActivity {
     private static final String ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN;
     private static final String PAGE = ORIGIN + "/index.html";
+    private static final String PREVIEW = ORIGIN + "/preview/";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
             + "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
@@ -34,8 +37,8 @@ public final class MainActivity extends ComponentActivity {
     private volatile Desktop desktop;
     private Reply scanReply;
     private ValueCallback<Uri[]> upload;
-    private Reply saveReply;
-    private String download;
+    private record Download(Desktop source, String attachment, Reply reply) {}
+    private Download download;
 
     private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(
             new ScanContract(), result -> {
@@ -54,22 +57,26 @@ public final class MainActivity extends ComponentActivity {
 
     private final ActivityResultLauncher<String> saver = registerForActivityResult(
             new CreateDocument("application/octet-stream"), uri -> {
-                Reply reply = saveReply;
-                String path = download;
-                saveReply = null;
-                if (reply == null) return;
+                Download pending = download;
+                download = null;
+                if (pending == null) return;
+                Reply reply = pending.reply();
                 if (uri == null) {
                     reply.send(null, null);
                     return;
                 }
-                Desktop source = desktop;
                 pool.execute(() -> {
-                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
-                        source.download(path, out);
-                        reply.send(true, null);
+                    try (var body = pending.source().openAttachment(pending.attachment(), true);
+                         OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException();
+                        var input = body.byteStream();
+                        byte[] buffer = new byte[32768];
+                        for (int count; (count = input.read(buffer)) != -1;) out.write(buffer, 0, count);
                     } catch (Exception e) {
                         reply.send(null, "download");
+                        return;
                     }
+                    reply.send(true, null);
                 });
             });
 
@@ -99,6 +106,10 @@ public final class MainActivity extends ComponentActivity {
                 return true;
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (!request.isForMainFrame() && "GET".equals(request.getMethod()) && url.startsWith(PREVIEW)) {
+                    return preview(url.substring(PREVIEW.length()));
+                }
                 WebResourceResponse response = assets.shouldInterceptRequest(request.getUrl());
                 if (response == null) return new WebResourceResponse("text/plain", "UTF-8", null);
                 response.setResponseHeaders(Collections.singletonMap("Content-Security-Policy", CSP));
@@ -140,6 +151,25 @@ public final class MainActivity extends ComponentActivity {
         web.loadUrl(PAGE);
     }
 
+    // Runs off the UI thread. WebView closes the OkHttp stream when it finishes reading.
+    private WebResourceResponse preview(String id) {
+        Desktop source = desktop;
+        var headers = new HashMap<String, String>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Content-Security-Policy", "default-src 'none'; sandbox");
+        if (source != null) {
+            try {
+                var body = source.openAttachment(id, false);
+                return new WebResourceResponse(body.contentType().toString(), null, 200, "OK",
+                        headers, body.byteStream());
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Never forward an error document from the desktop into the local origin.
+            }
+        }
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, null);
+    }
+
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
         String action = input.getString("action");
         if ("scan".equals(action)) {
@@ -149,18 +179,16 @@ public final class MainActivity extends ComponentActivity {
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt(input.optString("prompt")));
             return;
         }
+        Desktop source = desktop;
         if ("download".equals(action)) {
-            String path = input.getString("path");
-            if (saveReply != null || !path.startsWith("/attachments?")) {
+            if (download != null || source == null) {
                 reply.send(null, "download");
                 return;
             }
-            download = path;
-            saveReply = reply;
+            download = new Download(source, input.getString("attachment"), reply);
             saver.launch(input.getString("name"));
             return;
         }
-        Desktop source = desktop;
         pool.execute(() -> {
             try {
                 switch (action) {

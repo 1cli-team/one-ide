@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { fetchBlob, type Attachment } from "../api";
-import { phone, send } from "../phone/bridge";
+import { phone, phonePreview, send } from "../phone/bridge";
 import { tr } from "../i18n";
 import { FileMark } from "../projects/FileMark";
-import { Icon, Loader, Problem, Sheet } from "../ui";
+import { Button, Icon, Loader, Problem, Sheet } from "../ui";
 
 export const maxAttachments = 6;
 const maxAttachmentBytes = 20 * 1024 * 1024;
@@ -171,8 +171,9 @@ export function useDraftAttachments(existingCount = 0) {
 	};
 }
 
-function useAttachmentUrl(id: string) {
+function useAttachmentImage(id: string) {
 	const query = useQuery({
+		enabled: !phone,
 		queryKey: ["attachment", id],
 		queryFn: ({ signal }) => fetchBlob("/attachments?id=" + encodeURIComponent(id), signal),
 		staleTime: Infinity,
@@ -188,18 +189,20 @@ function useAttachmentUrl(id: string) {
 		setUrl(objectUrl);
 		return () => URL.revokeObjectURL(objectUrl);
 	}, [query.data]);
-	return { url, isError: query.isError };
+	const src = phone ? phonePreview(id) : url;
+	const [failed, setFailed] = useState<string>();
+	return { src, isError: query.isError || failed === src, onError: () => setFailed(src) };
 }
 
-async function downloadAttachment(item: Attachment) {
+async function downloadAttachment(item: Pick<Attachment, "id" | "name">) {
 	const name = item.name || item.id;
+	if (phone) return send({ action: "download", attachment: item.id, name });
 	const path =
 		"/attachments?id=" +
 		encodeURIComponent(item.id) +
 		"&name=" +
 		encodeURIComponent(name) +
 		"&download=1";
-	if (phone) return send({ action: "download", path, name });
 	const blob = await fetchBlob(path);
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
@@ -275,12 +278,18 @@ function SavedImageThumb({
 	onRemove?: () => void;
 	disabled?: boolean;
 }) {
-	const { url: src } = useAttachmentUrl(item.id);
+	const { src, isError, onError } = useAttachmentImage(item.id);
 	const label = item.name || tr("图片");
+	const image =
+		src && !isError ? (
+			<img src={src} alt={label} loading="lazy" onError={onError} />
+		) : (
+			<Icon name="image" />
+		);
 	if (onRemove) {
 		return (
 			<div className="draftThumb" title={label}>
-				{src ? <img src={src} alt={label} /> : <Icon name="image" />}
+				{image}
 				<button
 					type="button"
 					className="removeThumb"
@@ -302,23 +311,34 @@ function SavedImageThumb({
 			disabled={!src}
 			onClick={() => src && onOpen?.(item.id, label)}
 		>
-			{src ? <img src={src} alt={label} /> : <Icon name="image" />}
+			{image}
 		</button>
 	);
 }
 
 export function AttachmentPreview({ id, name }: { id: string; name: string }) {
-	const { url: src, isError } = useAttachmentUrl(id);
+	const { src, isError, onError } = useAttachmentImage(id);
+	const save = useMutation({ mutationFn: () => downloadAttachment({ id, name }) });
 	return (
-		<div className="imagePreview">
-			{isError ? (
-				<Problem error={tr("预览加载失败")} />
-			) : src ? (
-				<img src={src} alt={name} />
-			) : (
-				<Loader />
+		<>
+			<div className="imagePreview">
+				{isError ? (
+					<Problem error={tr("预览加载失败")} />
+				) : src ? (
+					<img src={src} alt={name} onError={onError} />
+				) : (
+					<Loader />
+				)}
+			</div>
+			{phone && (
+				<footer>
+					<Problem error={save.error} />
+					<Button type="button" busy={save.isPending} onClick={() => save.mutate()}>
+						{tr("保存原图")}
+					</Button>
+				</footer>
 			)}
-		</div>
+		</>
 	);
 }
 

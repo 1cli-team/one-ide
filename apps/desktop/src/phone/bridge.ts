@@ -11,7 +11,7 @@ type Message =
 	| { action: "scan"; prompt: string }
 	| { action: "pair"; name: string; code: string }
 	| { action: "request"; path: string; body?: string }
-	| { action: "download"; path: string; name: string };
+	| { action: "download"; attachment: string; name: string };
 
 const errors = {
 	expired: "配对信息已失效，请在电脑上重新生成。",
@@ -58,8 +58,11 @@ export function send<T>(message: Message, signal?: AbortSignal) {
 	});
 }
 
+// The Android WebView serves these images directly from the pinned connection.
+export const phonePreview = (id: string) => "/preview/" + encodeURIComponent(id);
+
 export async function phoneRequest(path: string, body?: unknown, signal?: AbortSignal) {
-	const result = await send<{ status: number; data: string; mime?: string }>(
+	const result = await send<{ status: number; data: string }>(
 		{ action: "request", path, body: JSON.stringify(body) },
 		signal,
 	);
@@ -69,11 +72,8 @@ export async function phoneRequest(path: string, body?: unknown, signal?: AbortS
 	}
 	if (result.status === 403)
 		throw Error(tr("请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。"));
-	const payload = result.mime
-		? Uint8Array.from(atob(result.data), (ch) => ch.charCodeAt(0))
-		: result.data;
-	return new Response(payload, {
+	return new Response(result.data, {
 		status: result.status,
-		headers: { "Content-Type": result.mime || "application/json" },
+		headers: { "Content-Type": "application/json" },
 	});
 }

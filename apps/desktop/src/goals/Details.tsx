@@ -94,9 +94,8 @@ export function Details({
 	onDeleted: () => void;
 }) {
 	const lang = useLanguage();
-	const [showInfo, setShowInfo] = useState(
-		!turns.length && !g.okr?.summary && !g.okr?.keyResults.length,
-	);
+	const [infoOverride, setInfoOverride] = useState<boolean>();
+	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>({});
 	const counts = useMemo(() => {
@@ -318,7 +317,7 @@ export function Details({
 								type="button"
 								className="goalInfoToggle"
 								aria-expanded={showInfo}
-								onClick={() => setShowInfo(!showInfo)}
+								onClick={() => setInfoOverride(!showInfo)}
 							>
 								<Icon name="chevron-down" />
 								{tr("目标信息")}

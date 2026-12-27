@@ -2,7 +2,7 @@ import { useState } from "react";
 import { tr } from "../i18n";
 import type { Goal, Project } from "../api";
 import { goalStateOf } from "../goals/goalState";
-import { Action, AgentMark, Icon, Loader, agentName, date } from "../ui";
+import { Action, AgentMark, Icon, Loader, agentName, date, isoTime } from "../ui";
 
 export function Navigator({
 	goals,
@@ -90,7 +90,7 @@ export function Navigator({
 				<span className="goalCopy">
 					<span className="goalRowTop">
 						<span className="clip goalName">{g.title}</span>
-						<time dateTime={new Date(g.created * 1000).toISOString()}>{date(g.created)}</time>
+						<time dateTime={isoTime(g.created)}>{date(g.created)}</time>
 					</span>
 					<span className="goalRowMeta">
 						<AgentMark name={g.agent} />

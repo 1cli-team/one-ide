@@ -293,7 +293,7 @@ struct TurnRow: View {
     let waiting = item.status == "in_progress" && goal.approval != nil
     NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
       HStack(spacing: Deernova.space2) {
-        Text("#\(item.turn)").monospacedDigit()
+        Text("#\(item.turn)").monospacedDigit().fixedSize()
         Text(item.preview).font(.subheadline).foregroundStyle(.ink).lineLimit(1)
         Spacer(minLength: 0)
         if item.status != "completed" {
@@ -330,15 +330,17 @@ struct CommentThread: View {
   private func change(_ action: String, _ item: Entry) {
     board.action("/comments/" + action, ["id": goal.id, "comment": item.id])
   }
-  private var attachedRuns: [String: ExecutionTurn] {
-    let messages = [root] + replies
+  private func attachedRuns(for messages: [Entry]) -> [String: ExecutionTurn] {
     var result: [String: ExecutionTurn] = [:]
     for i in messages.indices {
       let msg = messages[i]
       guard let triggered = turnsByComment[msg.id] else { continue }
       let next = i + 1 < messages.count ? messages[i + 1] : nil
+      let withinEnd = triggered.ended.map { next?.created ?? 0 <= Double($0) / 1000 + 5 } ?? true
       let hostId: String
-      if let next, next.author != "我", next.created >= triggered.timestamp - 2 {
+      if let next, next.author != "我", result[next.id] == nil,
+        next.created >= triggered.timestamp - 2, withinEnd
+      {
         hostId = next.id
       } else {
         hostId = msg.id
@@ -349,7 +351,7 @@ struct CommentThread: View {
   }
   var body: some View {
     let messages = [root] + replies
-    let runs = attachedRuns
+    let runs = attachedRuns(for: messages)
     VStack(alignment: .leading, spacing: Deernova.space2) {
       if let target = root.okrTarget {
         Button {
@@ -430,10 +432,7 @@ struct CommentThread: View {
                 }
               }
               Group {
-                if !goal.isArchived && !closed && item.delivery == nil && item.author == "我" {
-                  Button(tr("发给 %@", goal.label)) { change("retry", item) }
-                    .font(.caption.weight(.medium)).foregroundStyle(Color.link)
-                } else if item.delivery == "failed" {
+                if item.delivery == "failed" {
                   HStack(spacing: Deernova.space2) {
                     Text(tr("执行中断")).foregroundStyle(.danger)
                     if !goal.isArchived && !closed {

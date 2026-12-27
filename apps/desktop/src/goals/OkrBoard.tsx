@@ -1,5 +1,5 @@
 import type { Entry, ExecutionTurn, Goal, OkrTarget } from "../api";
-import { tr } from "../i18n";
+import { language, tr } from "../i18n";
 import { Action } from "../ui";
 import type { CommentTarget } from "./Turn";
 
@@ -12,7 +12,7 @@ export function anchorId(target: OkrTarget) {
 export function okrLabel(target: OkrTarget) {
 	const label =
 		target.kind === "summary" ? tr(conclusions[target.key]) : tr(statuses[target.status]);
-	return label + "　" + target.text;
+	return label + (language === "en" ? " · " : "　") + target.text;
 }
 
 export function OkrBoard({

@@ -14,6 +14,7 @@ import {
 	date,
 	dayHeading,
 	Icon,
+	isoTime,
 	Loader,
 	Problem,
 	Sheet,
@@ -21,20 +22,29 @@ import {
 	Tip,
 } from "../ui";
 
+function dayKey(at: Date) {
+	if (!Number.isFinite(at.getTime())) return "unknown";
+	return `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`;
+}
+
 function groupByDay(turns: ExecutionTurn[]) {
 	const records = turns.map((turn) => {
 		const at = new Date(turn.started);
 		return { turn, at, time: date(turn.started) };
 	});
-	records.sort((a, b) => b.at.getTime() - a.at.getTime() || b.turn.turn - a.turn.turn);
-	const days = new Map<string, typeof records>();
+	records.sort((a, b) => {
+		const ta = Number.isFinite(a.at.getTime()) ? a.at.getTime() : 0;
+		const tb = Number.isFinite(b.at.getTime()) ? b.at.getTime() : 0;
+		return tb - ta || b.turn.turn - a.turn.turn;
+	});
+	const days = new Map<string, { key: string; label: string; rows: typeof records }>();
 	for (const record of records) {
-		const label = dayHeading(record.at);
-		const group = days.get(label);
-		if (group) group.push(record);
-		else days.set(label, [record]);
+		const key = dayKey(record.at);
+		const group = days.get(key);
+		if (group) group.rows.push(record);
+		else days.set(key, { key, label: dayHeading(record.at), rows: [record] });
 	}
-	return days;
+	return Array.from(days.values());
 }
 
 function reminderSummary(goal: Goal) {
@@ -88,6 +98,7 @@ export function Details({
 		!turns.length && !g.okr?.summary && !g.okr?.keyResults.length,
 	);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>({});
 	const counts = useMemo(() => {
 		const map = new Map<string, number>();
 		for (const c of comments) {
@@ -102,7 +113,7 @@ export function Details({
 	);
 	const groupedDays = useMemo(() => {
 		void lang;
-		return Array.from(groupByDay(visibleTurns));
+		return groupByDay(visibleTurns);
 	}, [visibleTurns, lang]);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
@@ -373,14 +384,22 @@ export function Details({
 								)}
 							</p>
 						)}
-						{groupedDays.map(([day, rows], i) => (
-							<details key={day} className="turnDay" open={i === 0}>
+						{groupedDays.map(({ key, label, rows }, i) => (
+							<details
+								key={key}
+								className="turnDay"
+								open={dayOpen[key] ?? i === 0}
+								onToggle={(e) => {
+									const next = e.currentTarget.open;
+									setDayOpen((prev) => (prev[key] === next ? prev : { ...prev, [key]: next }));
+								}}
+							>
 								<summary>
 									<Icon name="chevron-down" />
-									{day}
+									{label}
 									<span>{tr("%@ 轮", rows.length)}</span>
 								</summary>
-								{rows.map(({ turn: p, at, time }) => {
+								{rows.map(({ turn: p, time }) => {
 									const count = counts.get(p.id) ?? 0;
 									const title = turnPreview(p);
 									const waiting = p.status === "in_progress" && !!g.approval;
@@ -425,7 +444,7 @@ export function Details({
 																{count}
 															</span>
 														)}
-														<time dateTime={at.toISOString()}>{time}</time>
+														<time dateTime={isoTime(p.started)}>{time}</time>
 													</span>
 												</span>
 											</span>
@@ -441,7 +460,7 @@ export function Details({
 				<Sheet title={tr("删除目标")} close={() => setConfirmDelete(false)}>
 					<div className="fields">
 						<p className="muted">{tr("删除后将永久清除该目标的全部执行记录和评论，无法恢复。")}</p>
-						<Problem error={change.error} />
+						<Problem error={change.variables === "delete" ? change.error : undefined} />
 						<footer>
 							<Button
 								type="button"

@@ -1,6 +1,6 @@
 import { tr } from "../i18n";
-import { useEffect, useRef, useState, type ReactElement } from "react";
-import { ContextMenu } from "@base-ui/react/context-menu";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { Menu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -8,68 +8,8 @@ import { api, client, type Project } from "../api";
 import { Action, Button, Icon, Loader, Problem, Reveal } from "../ui";
 import { FileMark } from "./FileMark";
 
-function FileContextMenu({
-	root,
-	relative,
-	folder,
-	trigger,
-}: {
-	root: string;
-	relative: string;
-	folder: boolean;
-	trigger: ReactElement;
-}) {
-	const [error, setError] = useState<unknown>();
-	const windows = /^(?:[a-z]:\\|\\\\)/i.test(root);
-	const separator = windows ? "\\" : "/";
-	const local = windows ? relative.replaceAll("/", separator) : relative;
-	const fullPath = !local || root.endsWith(separator) ? root + local : root + separator + local;
-	async function copy(path: string) {
-		try {
-			await navigator.clipboard.writeText(path);
-		} catch {
-			setError(tr("无法复制路径"));
-		}
-	}
-	return (
-		<ContextMenu.Root onOpenChange={(open) => open && setError(undefined)}>
-			<ContextMenu.Trigger render={trigger} />
-			<Problem error={error} />
-			<ContextMenu.Portal>
-				<ContextMenu.Positioner className="over" sideOffset={2}>
-					<ContextMenu.Popup className="menu goalMenu">
-						{isTauri() && (
-							<>
-								<ContextMenu.Item
-									className="option"
-									onClick={() => {
-										void invoke("reveal_path", { path: fullPath, folder }).catch(setError);
-									}}
-								>
-									<Icon name="external" />
-									{"macos" in document.documentElement.dataset
-										? tr("在访达中打开")
-										: tr("在文件管理器中打开")}
-								</ContextMenu.Item>
-								<ContextMenu.Separator />
-							</>
-						)}
-						<ContextMenu.Item className="option" onClick={() => copy(fullPath)}>
-							<Icon name="copy" />
-							{tr("复制路径")}
-						</ContextMenu.Item>
-						{relative && (
-							<ContextMenu.Item className="option" onClick={() => copy(local)}>
-								<Icon name="link" />
-								{tr("复制相对路径")}
-							</ContextMenu.Item>
-						)}
-					</ContextMenu.Popup>
-				</ContextMenu.Positioner>
-			</ContextMenu.Portal>
-		</ContextMenu.Root>
-	);
-}
+type ContextMenuHandler = (e: ReactMouseEvent, relative: string, folder: boolean) => void;
+type ContextTarget = { relative: string; folder: boolean; x: number; y: number };
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Task = { id: string; operation: string; module: string; interactive: boolean };
@@ -88,7 +28,17 @@ type Run = {
 	output: string;
 };
 
-function Directory({ id, root, path = "" }: { id: string; root: string; path?: string }) {
+function Directory({
+	id,
+	path = "",
+	activeMenuPath,
+	onContextMenu,
+}: {
+	id: string;
+	path?: string;
+	activeMenuPath?: string;
+	onContextMenu: ContextMenuHandler;
+}) {
 	const files = useQuery({
 		queryKey: ["tree", id, path],
 		queryFn: () =>
@@ -119,19 +69,23 @@ function Directory({ id, root, path = "" }: { id: string; root: string; path?: s
 				return (
 					<li key={relative}>
 						{item.folder && !item.link ? (
-							<Folder id={id} root={root} path={relative} name={item.name} />
-						) : (
-							<FileContextMenu
-								root={root}
-								relative={relative}
-								folder={false}
-								trigger={
-									<div className="fileLine" title={relative}>
-										{item.link ? <Icon name="link" /> : <FileMark name={item.name} />}
-										<span className="clip">{item.name}</span>
-									</div>
-								}
+							<Folder
+								id={id}
+								path={relative}
+								name={item.name}
+								activeMenuPath={activeMenuPath}
+								onContextMenu={onContextMenu}
 							/>
+						) : (
+							<div
+								className="fileLine"
+								title={relative}
+								data-popup-open={activeMenuPath === relative ? "" : undefined}
+								onContextMenu={(e) => onContextMenu(e, relative, false)}
+							>
+								{item.link ? <Icon name="link" /> : <FileMark name={item.name} />}
+								<span className="clip">{item.name}</span>
+							</div>
 						)}
 					</li>
 				);
@@ -147,37 +101,39 @@ function Directory({ id, root, path = "" }: { id: string; root: string; path?: s
 
 function Folder({
 	id,
-	root,
 	path,
 	name,
+	activeMenuPath,
+	onContextMenu,
 }: {
 	id: string;
-	root: string;
 	path: string;
 	name: string;
+	activeMenuPath?: string;
+	onContextMenu: ContextMenuHandler;
 }) {
 	const [open, setOpen] = useState(false);
 	return (
 		<>
-			<FileContextMenu
-				root={root}
-				relative={path}
-				folder
-				trigger={
-					<button
-						className="nav folderLine"
-						aria-expanded={open}
-						title={path}
-						onClick={() => setOpen(!open)}
-					>
-						<Icon name="chevron-right" />
-						<Icon name="folder" />
-						<span className="clip">{name}</span>
-					</button>
-				}
-			/>
+			<button
+				className="nav folderLine"
+				aria-expanded={open}
+				title={path}
+				data-popup-open={activeMenuPath === path ? "" : undefined}
+				onClick={() => setOpen(!open)}
+				onContextMenu={(e) => onContextMenu(e, path, true)}
+			>
+				<Icon name="chevron-right" />
+				<Icon name="folder" />
+				<span className="clip">{name}</span>
+			</button>
 			<Reveal open={open}>
-				<Directory id={id} root={root} path={path} />
+				<Directory
+					id={id}
+					path={path}
+					activeMenuPath={activeMenuPath}
+					onContextMenu={onContextMenu}
+				/>
 			</Reveal>
 		</>
 	);
@@ -226,6 +182,46 @@ export function Structure({
 	const showCommands =
 		allowCommands && (tasks.data != null || tasks.isError || !!runs.data?.length);
 	const [commands, setCommands] = useState(false);
+	const [contextTarget, setContextTarget] = useState<ContextTarget>();
+	const [contextError, setContextError] = useState<unknown>();
+
+	const menuAnchor = useMemo(
+		() =>
+			contextTarget
+				? {
+						getBoundingClientRect: () =>
+							DOMRect.fromRect({ x: contextTarget.x, y: contextTarget.y, width: 0, height: 0 }),
+					}
+				: null,
+		[contextTarget?.x, contextTarget?.y],
+	);
+	const windows = /^(?:[a-z]:\\|\\\\)/i.test(project.path);
+	const separator = windows ? "\\" : "/";
+	const menuLocal = contextTarget
+		? windows
+			? contextTarget.relative.replaceAll("/", separator)
+			: contextTarget.relative
+		: "";
+	const menuFullPath =
+		!menuLocal || project.path.endsWith(separator)
+			? project.path + menuLocal
+			: project.path + separator + menuLocal;
+
+	function openContextMenu(e: ReactMouseEvent, relative: string, folder: boolean) {
+		e.preventDefault();
+		e.stopPropagation();
+		setContextError(undefined);
+		setContextTarget({ relative, folder, x: e.clientX, y: e.clientY });
+	}
+
+	async function copyPath(value: string) {
+		try {
+			await navigator.clipboard.writeText(value);
+		} catch {
+			setContextError(tr("无法复制路径"));
+		}
+	}
+
 	return (
 		<aside className="workspace" aria-label={tr("目录与命令")}>
 			<Tabs.Root
@@ -248,7 +244,10 @@ export function Structure({
 							name="regenerate"
 							label={tr("刷新目录和命令")}
 							busy={refresh.isPending}
-							run={() => refresh.mutate()}
+							run={() => {
+								setContextError(undefined);
+								refresh.mutate();
+							}}
 						/>
 						<Action name="close" className="rightPaneClose" label={tr("收起右侧栏")} run={close} />
 					</div>
@@ -261,18 +260,69 @@ export function Structure({
 					aria-label={tr("项目目录")}
 					onContextMenu={(e) => e.preventDefault()}
 				>
-					<FileContextMenu
-						root={project.path}
-						relative=""
-						folder
-						trigger={
-							<div className="actions treeRoot" title={project.path}>
-								<Icon name="folder" />
-								<span className="clip">{project.name}</span>
-							</div>
-						}
+					<Problem error={contextError} />
+					<div
+						className="actions treeRoot"
+						title={project.path}
+						data-popup-open={contextTarget?.relative === "" ? "" : undefined}
+						onContextMenu={(e) => openContextMenu(e, "", true)}
+					>
+						<Icon name="folder" />
+						<span className="clip">{project.name}</span>
+					</div>
+					<Directory
+						id={id}
+						activeMenuPath={contextTarget?.relative}
+						onContextMenu={openContextMenu}
 					/>
-					<Directory id={id} root={project.path} />
+					<Menu.Root
+						open={!!contextTarget}
+						onOpenChange={(open) => {
+							if (!open) setContextTarget(undefined);
+						}}
+					>
+						<Menu.Portal>
+							<Menu.Positioner
+								className="over"
+								anchor={menuAnchor}
+								side="bottom"
+								align="start"
+								sideOffset={2}
+							>
+								<Menu.Popup className="menu goalMenu">
+									{isTauri() && contextTarget && (
+										<>
+											<Menu.Item
+												className="option"
+												onClick={() => {
+													void invoke("reveal_path", {
+														path: menuFullPath,
+														folder: contextTarget.folder,
+													}).catch(setContextError);
+												}}
+											>
+												<Icon name="external" />
+												{"macos" in document.documentElement.dataset
+													? tr("在访达中打开")
+													: tr("在文件管理器中打开")}
+											</Menu.Item>
+											<Menu.Separator />
+										</>
+									)}
+									<Menu.Item className="option" onClick={() => void copyPath(menuFullPath)}>
+										<Icon name="copy" />
+										{tr("复制路径")}
+									</Menu.Item>
+									{contextTarget?.relative && (
+										<Menu.Item className="option" onClick={() => void copyPath(menuLocal)}>
+											<Icon name="link" />
+											{tr("复制相对路径")}
+										</Menu.Item>
+									)}
+								</Menu.Popup>
+							</Menu.Positioner>
+						</Menu.Portal>
+					</Menu.Root>
 				</Tabs.Panel>
 				{showCommands && (
 					<Tabs.Panel value="commands" keepMounted className="commands">

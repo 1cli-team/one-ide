@@ -41,19 +41,42 @@ fn connection(state: tauri::State<'_, serde_json::Value>) -> serde_json::Value {
     state.inner().clone()
 }
 
-#[tauri::command]
-fn reveal_path(path: String, folder: bool) -> Result<(), String> {
-    let target = std::path::Path::new(&path);
+#[cfg(target_os = "macos")]
+fn is_macos_bundle(path: &std::path::Path) -> bool {
+    const BUNDLE_EXTS: &[&str] = &[
+        "app",
+        "pkg",
+        "xcodeproj",
+        "xcworkspace",
+        "framework",
+        "bundle",
+        "kext",
+        "plugin",
+    ];
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| BUNDLE_EXTS.iter().any(|b| ext.eq_ignore_ascii_case(b)))
+}
+
+fn reveal_path_sync(path: &str, folder: bool) -> Result<(), String> {
+    let target = std::path::Path::new(path);
     if !target.is_absolute() {
         return Err("无效路径".into());
     }
-    if !target.exists() {
+    let exists = if folder {
+        target.exists()
+    } else {
+        target.symlink_metadata().is_ok()
+    };
+    if !exists {
         return Err("文件或目录不存在".into());
     }
     #[cfg(target_os = "macos")]
     {
         let mut cmd = Command::new("open");
-        if !(folder && target.is_dir()) {
+        if folder && target.is_dir() && !is_macos_bundle(target) {
+            cmd.args(["-a", "Finder"]);
+        } else {
             cmd.arg("-R");
         }
         cmd.arg(target)
@@ -73,7 +96,7 @@ fn reveal_path(path: String, folder: bool) -> Result<(), String> {
         if folder && target.is_dir() {
             cmd.arg(target);
         } else {
-            cmd.arg(format!("/select,{}", target.display()));
+            cmd.arg("/select,").arg(target);
         }
         cmd.spawn().map_err(|e| e.to_string()).map(|_| ())
     }
@@ -86,16 +109,17 @@ fn reveal_path(path: String, folder: bool) -> Result<(), String> {
         };
         Command::new("xdg-open")
             .arg(open_target)
-            .status()
-            .map_err(|e| e.to_string())
-            .and_then(|s| {
-                if s.success() {
-                    Ok(())
-                } else {
-                    Err("无法打开文件管理器".into())
-                }
-            })
+            .spawn()
+            .map_err(|_| "无法打开文件管理器".to_string())
+            .map(|_| ())
     }
+}
+
+#[tauri::command]
+async fn reveal_path(path: String, folder: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || reveal_path_sync(&path, folder))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn show(app: &tauri::AppHandle) {

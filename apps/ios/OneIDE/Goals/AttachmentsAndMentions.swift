@@ -9,23 +9,12 @@ let maxUploadAttachmentBytes = 20 * 1024 * 1024
 private let maxInlineImageBytes = 8 * 1024 * 1024
 
 struct DraftAttachment: Identifiable, Sendable {
-  let id: UUID
+  let id = UUID()
   let name: String
   let mime: String
   let data: Data
   let isImage: Bool
   let preview: UIImage?
-
-  init(
-    id: UUID = UUID(), name: String, mime: String, data: Data, isImage: Bool, preview: UIImage?
-  ) {
-    self.id = id
-    self.name = name
-    self.mime = mime
-    self.data = data
-    self.isImage = isImage
-    self.preview = preview
-  }
 
   var size: Int { data.count }
   var formattedSize: String { formatByteCount(size) }
@@ -125,7 +114,7 @@ private func loadImportedAttachmentOffMain(from url: URL) throws -> DraftAttachm
     if fileSize == 0 { throw ImportAttachmentError.empty }
     if fileSize > maxUploadAttachmentBytes { throw ImportAttachmentError.tooLarge }
   }
-  let raw = try Data(contentsOf: url, options: .mappedIfSafe)
+  let raw = try Data(contentsOf: url)
   if raw.isEmpty { throw ImportAttachmentError.empty }
   if raw.count > maxUploadAttachmentBytes { throw ImportAttachmentError.tooLarge }
   let name = url.lastPathComponent.isEmpty ? "file" : url.lastPathComponent
@@ -376,7 +365,6 @@ struct MentionSuggestBar: View {
     .task(id: "\(projectId)|\(cwd)|\(query)") {
       loading = true
       failed = false
-      defer { loading = false }
       if !query.isEmpty {
         try? await Task.sleep(for: .milliseconds(180))
         if Task.isCancelled { return }
@@ -388,11 +376,13 @@ struct MentionSuggestBar: View {
         if !Task.isCancelled {
           workspaceItems = res.items
           failed = false
+          loading = false
         }
       } catch {
         if !Task.isCancelled {
           workspaceItems = []
           failed = true
+          loading = false
         }
       }
     }
@@ -611,6 +601,7 @@ struct SavedAttachmentStrip: View {
   let items: [Attachment]
   @State private var previewImage: SavedImagePreviewItem?
   @State private var shareFile: SavedFileShareItem?
+  @State private var pendingCleanupDir: URL?
   @State private var downloadingId: String?
   @State private var downloadError: String?
 
@@ -670,7 +661,8 @@ struct SavedAttachmentStrip: View {
       .sheet(
         item: $shareFile,
         onDismiss: {
-          if let dir = shareFile?.tempDir {
+          if let dir = pendingCleanupDir {
+            pendingCleanupDir = nil
             try? FileManager.default.removeItem(at: dir)
           }
         }
@@ -697,6 +689,10 @@ struct SavedAttachmentStrip: View {
           try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
           try data.write(to: tempURL, options: .atomic)
         }.value
+        if let prev = pendingCleanupDir {
+          try? FileManager.default.removeItem(at: prev)
+        }
+        pendingCleanupDir = tempDir
         shareFile = SavedFileShareItem(url: tempURL, tempDir: tempDir)
       } catch {
         if !Task.isCancelled { downloadError = tr("下载附件失败") }

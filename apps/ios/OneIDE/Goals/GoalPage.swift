@@ -64,19 +64,24 @@ struct GoalPage: View {
   private var project: Project? { data.projects.first { $0.id == data.project } }
   private var ready: Bool { data.agents.first { $0.name == goal.agent }?.ready == true }
   private var allGoalTurns: [ExecutionTurn] { data.turns.filter { $0.goal == goal.id } }
-  private var commentTurns: [ExecutionTurn] { allGoalTurns.filter { $0.source == "comment" } }
-  private var visibleTurns: [ExecutionTurn] {
-    showCommentTurns ? allGoalTurns : allGoalTurns.filter { $0.source != "comment" }
-  }
-  private var turnsByComment: [String: ExecutionTurn] {
+  private func turnsByComment(_ turns: [ExecutionTurn]) -> [String: ExecutionTurn] {
     var map: [String: ExecutionTurn] = [:]
-    for t in allGoalTurns {
+    for t in turns {
       if let cid = t.commentId, map[cid] == nil { map[cid] = t }
     }
     return map
   }
-  private var discussions: [Entry] {
+  private struct DiscussionIndex {
+    let open: [Entry]
+    let closed: [Entry]
+    let replies: [String: [Entry]]
+    let turnTitles: [String: String]
+  }
+
+  private func buildDiscussionIndex(_ turns: [ExecutionTurn]) -> DiscussionIndex {
     var latestActivity: [String: (created: TimeInterval, index: Int)] = [:]
+    var replyMap: [String: [Entry]] = [:]
+    var roots: [Entry] = []
     for (idx, c) in data.comments.enumerated() where c.goal == goal.id {
       let rootId = c.thread ?? c.id
       if let prev = latestActivity[rootId] {
@@ -86,31 +91,39 @@ struct GoalPage: View {
       } else {
         latestActivity[rootId] = (c.created, idx)
       }
+      if let parent = c.thread {
+        replyMap[parent, default: []].append(c)
+      } else if thread == nil || c.turnId == thread {
+        roots.append(c)
+      }
     }
-    return data.comments.filter {
-      $0.goal == goal.id && $0.thread == nil && (thread == nil || $0.turnId == thread)
-    }.sorted { a, b in
+    roots.sort { a, b in
       let la = latestActivity[a.id] ?? (a.created, 0)
       let lb = latestActivity[b.id] ?? (b.created, 0)
       return la.created != lb.created ? la.created > lb.created : la.index > lb.index
     }
-  }
-  private var openDiscussions: [Entry] { discussions.filter { $0.resolved != 1 } }
-  private var responses: [String: [Entry]] {
-    Dictionary(
-      grouping: data.comments.filter { $0.goal == goal.id && $0.thread != nil },
-      by: { $0.thread ?? "" })
-  }
-  private var activeReplying: String {
-    guard !replying.isEmpty, openDiscussions.contains(where: { $0.id == replying }) else {
-      return ""
+    var openList: [Entry] = []
+    var closedList: [Entry] = []
+    for root in roots {
+      if root.resolved == 1 {
+        closedList.append(root)
+      } else {
+        openList.append(root)
+      }
     }
+    let titles = Dictionary(uniqueKeysWithValues: turns.map { ($0.id, $0.title) })
+    return DiscussionIndex(
+      open: openList, closed: closedList, replies: replyMap, turnTitles: titles)
+  }
+
+  private func activeReplying(in open: [Entry]) -> String {
+    guard !replying.isEmpty, open.contains(where: { $0.id == replying }) else { return "" }
     return replying
   }
-  private var commentHint: String {
-    if !activeReplying.isEmpty,
+  private func commentHint(activeReply: String) -> String {
+    if !activeReply.isEmpty,
       let last = data.comments.last(where: {
-        $0.thread == activeReplying || $0.id == activeReplying
+        $0.thread == activeReply || $0.id == activeReply
       })
     {
       return last.replyHint
@@ -148,42 +161,52 @@ struct GoalPage: View {
   }
 
   private func groupedByDay(_ turns: [ExecutionTurn]) -> [DayGroup] {
+    let calendar = Calendar.current
     let sorted = turns.sorted {
       $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp : $0.turn > $1.turn
     }
     var order: [String] = []
+    var labels: [String: String] = [:]
     var buckets: [String: [ExecutionTurn]] = [:]
     for turn in sorted {
-      let label = formatDayHeading(Date(timeIntervalSince1970: turn.timestamp))
-      if buckets[label] == nil { order.append(label) }
-      buckets[label, default: []].append(turn)
+      let date = Date(timeIntervalSince1970: turn.timestamp)
+      let key = String(Int(calendar.startOfDay(for: date).timeIntervalSince1970))
+      if buckets[key] == nil {
+        order.append(key)
+        labels[key] = formatDayHeading(date)
+      }
+      buckets[key, default: []].append(turn)
     }
-    return order.map { DayGroup(id: $0, label: $0, turns: buckets[$0] ?? []) }
+    return order.map { DayGroup(id: $0, label: labels[$0] ?? "", turns: buckets[$0] ?? []) }
   }
 
   var body: some View {
-    let currentTurn = thread.flatMap { id in data.turns.first { $0.id == id } }
+    let goalTurns = allGoalTurns
+    let index = buildDiscussionIndex(goalTurns)
+    let activeReply = activeReplying(in: index.open)
+    let currentTurn = thread.flatMap { id in goalTurns.first { $0.id == id } }
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           if let approval = goal.approval { authorization(approval) }
           if thread != nil {
             if let entry = currentTurn {
-              turnDetail(entry)
+              turnDetail(entry, goalTurns: goalTurns, index: index)
             } else {
               Text(tr("暂无执行记录"))
                 .font(.subheadline).foregroundStyle(.inkTertiary)
                 .padding(.vertical, Deernova.space6)
             }
           } else {
-            goalRoot
+            goalRoot(goalTurns: goalTurns, index: index)
           }
         }
         .padding(.horizontal, Deernova.pageMargin)
         .padding(.bottom, Deernova.space6)
       }
-      .onChange(of: scrollTarget) { _, target in
-        guard let target else { return }
+      .task(id: scrollTarget) {
+        guard let target = scrollTarget else { return }
+        await Task.yield()
         proxy.scrollTo(target, anchor: .center)
         scrollTarget = nil
       }
@@ -298,7 +321,7 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
-        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? activeReplying)
+        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? activeReply)
         CommentComposer(
           board: board,
           goal: goal,
@@ -306,12 +329,12 @@ struct GoalPage: View {
           text: $draft.text,
           drafts: draft.attachments,
           okrTarget: $okrTarget,
-          replying: Binding(get: { activeReplying }, set: { replying = $0 }),
+          replying: Binding(get: { activeReply }, set: { replying = $0 }),
           replySource: okrTarget?.citation
-            ?? data.comments.first(where: { $0.id == activeReplying }).map {
+            ?? index.open.first(where: { $0.id == activeReply }).map {
               $0.quote ?? $0.body
             },
-          commentHint: commentHint,
+          commentHint: commentHint(activeReply: activeReply),
           recipient: recipient,
           focusTick: focusTick
         )
@@ -333,7 +356,10 @@ struct GoalPage: View {
     }
   }
 
-  @ViewBuilder private var goalRoot: some View {
+  @ViewBuilder private func goalRoot(goalTurns: [ExecutionTurn], index: DiscussionIndex)
+    -> some View
+  {
+    let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     if !goal.error.isEmpty {
       HStack(alignment: .top, spacing: Deernova.space2) {
         Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
@@ -363,7 +389,7 @@ struct GoalPage: View {
     }
     goalSummary
     if section == .turns {
-      OKRBoard(goal: goal, turns: allGoalTurns) { target in
+      OKRBoard(goal: goal, turns: goalTurns) { target in
         replying = ""
         okrTarget = target
         section = .comments
@@ -373,17 +399,17 @@ struct GoalPage: View {
     }
     UnderlineTabBar(
       items: [
-        UnderlineTab(.turns, title: tr("执行历史"), count: visibleTurns.count),
-        UnderlineTab(.comments, title: tr("评论"), count: openDiscussions.count),
+        UnderlineTab(.turns, title: tr("执行历史"), count: visible.count),
+        UnderlineTab(.comments, title: tr("评论"), count: index.open.count),
       ],
       selection: $section
     ).id("goal-tabs")
       .padding(.bottom, Deernova.space2)
 
     if section == .turns {
-      turnsList
+      turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
     } else {
-      commentsList
+      commentsList(goalTurns: goalTurns, index: index)
     }
   }
 
@@ -456,10 +482,13 @@ struct GoalPage: View {
     }
   }
 
-  @ViewBuilder private var turnsList: some View {
+  @ViewBuilder private func turnsList(
+    goalTurns: [ExecutionTurn], visible: [ExecutionTurn], open: [Entry]
+  ) -> some View {
+    let commentCount = goalTurns.reduce(0) { $0 + ($1.source == "comment" ? 1 : 0) }
     let linked = Dictionary(
-      grouping: openDiscussions.filter { $0.turnId != nil }, by: { $0.turnId ?? "" })
-    if !commentTurns.isEmpty {
+      grouping: open.filter { $0.turnId != nil }, by: { $0.turnId ?? "" })
+    if commentCount > 0 {
       HStack {
         Spacer(minLength: 0)
         Button {
@@ -467,7 +496,7 @@ struct GoalPage: View {
         } label: {
           HStack(spacing: 4) {
             Image(systemName: "text.bubble").font(.caption2)
-            Text("\(tr("含评论")) (\(commentTurns.count))")
+            Text("\(tr("含评论")) (\(commentCount))")
           }
           .font(.caption.weight(showCommentTurns ? .medium : .regular)).monospacedDigit()
           .foregroundStyle(showCommentTurns ? .ink : .inkTertiary)
@@ -477,12 +506,12 @@ struct GoalPage: View {
         .buttonStyle(.plain)
       }
     }
-    if visibleTurns.isEmpty {
+    if visible.isEmpty {
       VStack(alignment: .leading, spacing: Deernova.space2) {
-        Text(commentTurns.isEmpty ? tr("暂无执行记录") : tr("暂无目标推进记录"))
+        Text(commentCount == 0 ? tr("暂无执行记录") : tr("暂无目标推进记录"))
           .font(.subheadline).foregroundStyle(.inkTertiary)
-        if !commentTurns.isEmpty {
-          Button(tr("显示 %@ 条评论执行", commentTurns.count)) {
+        if commentCount > 0 {
+          Button(tr("显示 %@ 条评论执行", commentCount)) {
             showCommentTurns = true
           }
           .font(.footnote).foregroundStyle(Color.link)
@@ -490,7 +519,7 @@ struct GoalPage: View {
       }
       .padding(.vertical, Deernova.space4)
     } else {
-      let groups = groupedByDay(visibleTurns)
+      let groups = groupedByDay(visible)
       ForEach(groups) { group in
         let expanded = dayExpansion[group.id] ?? (groups.first?.id == group.id)
         Button {
@@ -515,39 +544,39 @@ struct GoalPage: View {
     }
   }
 
-  @ViewBuilder private var commentsList: some View {
-    let replies = responses
-    let closed = discussions.filter { $0.resolved == 1 }
-    let byComment = turnsByComment
-    if !closed.isEmpty {
-      DisclosureGroup(tr("已解决 %@", closed.count)) {
-        ForEach(closed) { item in
-          discussion(item, replies[item.id] ?? [], byComment)
-          if item.id != closed.last?.id { Divider() }
+  @ViewBuilder private func commentsList(goalTurns: [ExecutionTurn], index: DiscussionIndex)
+    -> some View
+  {
+    let byComment = turnsByComment(goalTurns)
+    if !index.closed.isEmpty {
+      DisclosureGroup(tr("已解决 %@", index.closed.count)) {
+        ForEach(index.closed) { item in
+          discussion(item, index: index, byComment: byComment)
+          if item.id != index.closed.last?.id { Divider() }
         }
       }
       .font(.footnote).foregroundStyle(.inkSecondary)
       .padding(.vertical, Deernova.space2)
       Divider()
     }
-    if openDiscussions.isEmpty && closed.isEmpty {
+    if index.open.isEmpty && index.closed.isEmpty {
       Text(thread == nil ? tr("这个目标还没有评论") : tr("本轮还没有评论"))
         .foregroundStyle(.inkTertiary).font(.subheadline)
         .padding(.vertical, Deernova.space6)
     }
-    ForEach(openDiscussions) { root in
-      discussion(root, replies[root.id] ?? [], byComment)
-      if root.id != openDiscussions.last?.id { Divider() }
+    ForEach(index.open) { root in
+      discussion(root, index: index, byComment: byComment)
+      if root.id != index.open.last?.id { Divider() }
     }
   }
 
   @ViewBuilder private func discussion(
-    _ item: Entry, _ replies: [Entry], _ byComment: [String: ExecutionTurn]
+    _ item: Entry, index: DiscussionIndex, byComment: [String: ExecutionTurn]
   ) -> some View {
-    let source = item.turnId.flatMap { id in data.turns.first { $0.id == id }?.title }
+    let source = item.turnId.flatMap { index.turnTitles[$0] }
     CommentThread(
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
-      replies: replies, turnsByComment: byComment,
+      replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       reveal: { target in
         section = .turns
         scrollTarget = target.id
@@ -560,7 +589,9 @@ struct GoalPage: View {
     )
   }
 
-  @ViewBuilder private func turnDetail(_ entry: ExecutionTurn)
+  @ViewBuilder private func turnDetail(
+    _ entry: ExecutionTurn, goalTurns: [ExecutionTurn], index: DiscussionIndex
+  )
     -> some View
   {
     HStack(spacing: Deernova.space3) {
@@ -580,7 +611,7 @@ struct GoalPage: View {
       items: [
         UnderlineTab(.body, title: tr("执行记录")),
         UnderlineTab(.tools, title: tr("执行过程"), count: entry.callCount),
-        UnderlineTab(.comments, title: tr("评论"), count: openDiscussions.count),
+        UnderlineTab(.comments, title: tr("评论"), count: index.open.count),
       ],
       selection: $turnSection
     )
@@ -589,7 +620,7 @@ struct GoalPage: View {
     switch turnSection {
     case .body:
       let canRetry =
-        entry.id == allGoalTurns.first?.id
+        entry.id == goalTurns.first?.id
         && (entry.status == "failed" || entry.status == "interrupted")
         && !goal.isArchived && goal.busy != true && ready
       TurnBody(
@@ -606,7 +637,7 @@ struct GoalPage: View {
       ToolTimeline(board: board, entry: entry).id(entry.id)
         .padding(.bottom, Deernova.space4)
     case .comments:
-      commentsList
+      commentsList(goalTurns: goalTurns, index: index)
     }
   }
 
@@ -801,6 +832,8 @@ private struct CommentComposer: View {
       dismissedMentionAt = nil
       composing = true
     }
+    .onChange(of: replying) { _, _ in dismissedMentionAt = nil }
+    .onChange(of: okrTarget) { _, _ in dismissedMentionAt = nil }
     .onChange(of: text) { _, newValue in
       if let dismissed = dismissedMentionAt,
         activeMentionMatch(in: newValue)?.startOffset != dismissed
@@ -824,12 +857,11 @@ private struct CommentComposer: View {
           id: goal.id, body: content, turnId: thread ?? "", thread: targetReply,
           okrTarget: citation,
           attachments: uploads.isEmpty ? nil : uploads)
-        let reply: Reply = try await board.api.post("/comments", body: fields)
+        let _: Reply = try await board.api.post("/comments", body: fields)
         if text == content { text = "" }
         if replying == targetReply { replying = "" }
         if okrTarget == citation { okrTarget = nil }
         drafts.remove(ids: sentIds)
-        board.notice = reply.warning.map(Preferences.shared.language.diagnostic)
       }
     }
   }
@@ -839,7 +871,6 @@ private struct CommentComposer: View {
     let thread: String
     let okrTarget: OKRTarget?
     let attachments: [FileUpload]?
-    let send = true
   }
-  private struct Reply: Decodable { let warning: String? }
+  private struct Reply: Decodable { let id: String? }
 }

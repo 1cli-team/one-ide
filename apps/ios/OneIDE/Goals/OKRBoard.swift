@@ -23,9 +23,13 @@ struct OKRBoard: View {
         Spacer()
         source(summary.turn)
       }
-      conclusion(summary, "progress", summary.progress)
-      conclusion(summary, "decision", summary.decision)
-      conclusion(summary, "nextFocus", summary.nextFocus)
+      Grid(
+        alignment: .leadingFirstTextBaseline, horizontalSpacing: Deernova.space2, verticalSpacing: 0
+      ) {
+        conclusion(summary, "progress", summary.progress)
+        conclusion(summary, "decision", summary.decision)
+        conclusion(summary, "nextFocus", summary.nextFocus)
+      }
     } else if results.isEmpty, let (number, text) = previous {
       HStack {
         Text(tr("上轮总结")).font(.headline)
@@ -67,12 +71,17 @@ struct OKRBoard: View {
 
   private func conclusion(_ summary: GoalOKR.Summary, _ key: String, _ text: String) -> some View {
     let target = OKRTarget(kind: "summary", key: key, version: summary.version, text: text)
-    return HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+    return GridRow {
       Text(target.label).font(.footnote).foregroundStyle(.inkSecondary)
-        .frame(minWidth: 52, alignment: .leading)
+        .fixedSize()
       Text(text.isEmpty ? "—" : text).fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-      if !text.isEmpty { discuss(target) }
+      if !text.isEmpty {
+        discuss(target)
+      } else {
+        Color.clear.frame(width: Deernova.hitMin, height: Deernova.hitMin)
+          .accessibilityHidden(true)
+      }
     }.frame(minHeight: Deernova.hitMin).id(target.id)
   }
 

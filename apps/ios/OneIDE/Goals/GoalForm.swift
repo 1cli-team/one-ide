@@ -15,7 +15,7 @@ struct GoalForm: View {
   @FocusState private var promptFocused: Bool
   @State private var remind = true
   @State private var interval = "30"
-  private var minutes: Int { Int(interval) ?? 0 }
+  private var minutes: Int { Int(interval.trimmingCharacters(in: .whitespaces)) ?? 0 }
   private var validInterval: Bool { !remind || (1...525600).contains(minutes) }
   @State private var reminder = tr(
     "先核对当前 OKR，按证据继续推进。用 record_event 记录关键过程，用 upsert_key_result 更新实测结果，用 set_goal_summary 刷新现状和下一步。全部达标后继续复测和发现问题。"
@@ -32,7 +32,7 @@ struct GoalForm: View {
   let goal: Goal?
   @State private var cwd = ""
   @State private var choosing = false
-  var locked: Bool { goal?.busy == true || !(goal?.session ?? "").isEmpty }
+  var locked: Bool { goal?.busy == true || goal?.hasSession == true }
   var invalidOptions: Bool {
     !fields.isEmpty
       && options.contains { key, value in
@@ -93,7 +93,8 @@ struct GoalForm: View {
     return list
   }
 
-  var ready: Bool { board.snapshot?.agents.first(where: { $0.name == agent })?.ready == true }
+  private var currentAgents: [Agent] { board.snapshot?.agents ?? agents }
+  var ready: Bool { currentAgents.first(where: { $0.name == agent })?.ready == true }
   var valid: Bool {
     !saving && validInterval && (!invalidOptions || goal?.busy == true)
       && ![title, prompt, remind ? reminder : "-"].contains {
@@ -113,7 +114,7 @@ struct GoalForm: View {
                 agent = $0
                 options = [:]
               })
-          ) { ForEach(agents) { a in Text(a.label).tag(a.name) } }
+          ) { ForEach(currentAgents) { a in Text(a.label).tag(a.name) } }
           .pickerStyle(.segmented).disabled(locked)
           TextField(tr("目标名称"), text: $title).font(.headline)
           TextField(tr("告诉 Agent 要完成什么"), text: $prompt, axis: .vertical)
@@ -240,8 +241,7 @@ struct GoalForm: View {
                 Text(
                   tr(
                     "下次 %@（结束后重新计时）",
-                    Date(timeIntervalSince1970: next).formatted(
-                      .dateTime.month().day().hour().minute().locale(Preferences.shared.locale))))
+                    formatTimestamp(Date(timeIntervalSince1970: next), future: true)))
               } else if let goal, goal.isResting && goal.hasSession && goal.minutes == minutes {
                 Text(tr("提醒已暂停，继续执行后恢复"))
               } else {
@@ -282,8 +282,7 @@ struct GoalForm: View {
         .interactiveDismissDisabled(saving)
         .sheet(isPresented: $choosing) {
           DirectoryPicker(api: board.api, root: project.path, project: project) { selected in
-            let location =
-              selected.isEmpty ? "" : (project.path as NSString).appendingPathComponent(selected)
+            let location = selected.isEmpty ? "" : joinPath(project.path, selected)
             guard location != cwd else { return }
             cwd = location
             options = [:]
@@ -301,6 +300,21 @@ struct GoalForm: View {
     }
   }
 
+  private static let modeDescriptions = [
+    "Requires approval to edit files and access the internet.": "编辑文件和访问网络前需要批准。",
+    "Edit workspace files; ask before writing outside the workspace or accessing the network.":
+      "可编辑工作区文件。写入工作区外部或访问网络前会先询问。",
+    "Only ask for actions detected as potentially unsafe": "仅在检测到操作可能不安全时询问。",
+    "Unrestricted access to the internet and any file on your computer": "可不受限制地访问网络和电脑上的所有文件。",
+    "Ask before edits and commands, per your permission settings.":
+      "按权限设置，在编辑文件和执行命令前询问。",
+    "Approve file edits in the workspace without asking.": "自动批准工作区内的文件编辑，执行命令前仍会询问。",
+    "Approve edits and safe commands; ask before irreversible actions.":
+      "自动批准编辑和安全命令，不可逆操作前会询问。",
+    "Plan carefully before executing a task.": "执行任务前先制定详细计划。",
+    "Auto-approve all tool permission requests.": "自动批准所有工具权限请求，不再逐次询问。",
+  ]
+
   @ViewBuilder func setting(_ field: Field) -> some View {
     let selected = options[field.id] ?? field.current
     Picker(field.label, selection: Binding(get: { selected }, set: { options[field.id] = $0 })) {
@@ -309,23 +323,11 @@ struct GoalForm: View {
     if field.category == "mode",
       let detail = field.values.first(where: { $0.value == selected })?.description
     {
-      let descriptions = [
-        "Requires approval to edit files and access the internet.": "编辑文件和访问网络前需要批准。",
-        "Edit workspace files; ask before writing outside the workspace or accessing the network.":
-          "可编辑工作区文件。写入工作区外部或访问网络前会先询问。",
-        "Only ask for actions detected as potentially unsafe": "仅在检测到操作可能不安全时询问。",
-        "Unrestricted access to the internet and any file on your computer": "可不受限制地访问网络和电脑上的所有文件。",
-        "Ask before edits and commands, per your permission settings.":
-          "按权限设置，在编辑文件和执行命令前询问。",
-        "Approve file edits in the workspace without asking.": "自动批准工作区内的文件编辑，执行命令前仍会询问。",
-        "Approve edits and safe commands; ask before irreversible actions.":
-          "自动批准编辑和安全命令，不可逆操作前会询问。",
-        "Plan carefully before executing a task.": "执行任务前先制定详细计划。",
-        "Auto-approve all tool permission requests.": "自动批准所有工具权限请求，不再逐次询问。",
-      ]
-      Text(Preferences.shared.language == .english ? detail : descriptions[detail] ?? detail).font(
-        .footnote
-      ).foregroundStyle(.inkSecondary)
+      Text(
+        Preferences.shared.language == .english ? detail : Self.modeDescriptions[detail] ?? detail
+      )
+      .font(.footnote)
+      .foregroundStyle(.inkSecondary)
     }
   }
 

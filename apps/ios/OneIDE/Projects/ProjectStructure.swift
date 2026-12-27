@@ -46,9 +46,7 @@ struct ProjectStructure: View {
         } else if let files {
           if files.isEmpty { Text(tr("空目录")).foregroundStyle(.inkSecondary) }
           ForEach(files) { item in
-            let fullPath =
-              project.path.hasSuffix("/")
-              ? project.path + item.name : project.path + "/" + item.name
+            let fullPath = joinPath(project.path, item.name)
             Group {
               if item.folder && !item.link {
                 NavigationLink {
@@ -62,7 +60,7 @@ struct ProjectStructure: View {
               }
             }
             .filePathContextMenu(fullPath: fullPath, relativePath: item.name)
-          }
+          }.workRow()
         } else {
           LoadingRows()
         }

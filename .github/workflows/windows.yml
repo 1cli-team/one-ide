@@ -1,0 +1,66 @@
+name: Windows and Android
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .gitattributes
+      - .github/workflows/windows.yml
+      - apps/android/**
+      - apps/desktop/**
+      - services/server/**
+      - shared/**
+      - scripts/**
+      - mise.toml
+      - one.manifest.toml
+      - patches/**
+      - pnpm*.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Bootstrap the pinned One CLI
+        run: |
+          $release = Get-Content scripts/one-cli.json -Raw | ConvertFrom-Json
+          $asset = $release.archives.'windows-x64'
+          $archive = Join-Path $env:RUNNER_TEMP $asset.name
+          $bin = Join-Path $env:RUNNER_TEMP 'one-cli'
+          Invoke-WebRequest "https://github.com/1cli-team/one-cli/releases/download/$($release.tag)/$($asset.name)" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'One CLI checksum mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $bin
+          Add-Content $env:GITHUB_PATH $bin
+      - name: Install workspace tools
+        run: |
+          one mise trust
+          one run toolchain --ui stream
+      - name: Prepare workspace
+        run: one run setup --ui stream
+      - name: Check workspace
+        run: one run check --ui stream
+      - name: Build Android debug APK
+        run: one run android-build --ui stream
+      - name: Build Windows x64 installer
+        run: one run package --ui stream
+      - name: Install and exercise the bundled service with the Android client
+        run: |
+          $installer = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $dest = Join-Path $env:RUNNER_TEMP 'One IDE 桌面'
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
+          if (!(Test-Path -LiteralPath "$dest\one-ide-server.exe")) { throw 'Service missing from installation' }
+          $env:ONE_IDE_SMOKE_INSTALL_DIR = $dest
+          one run smoke --ui stream

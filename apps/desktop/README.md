@@ -26,13 +26,15 @@ Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React
 
 ## Windows x64
 
-桌面构建与冒烟共用 `scripts/sidecars.mjs` 组装 Go 服务、One CLI 和 MemoryH 组件。冒烟在含中文和空格的临时目录中按安装后的文件名启动服务，使用开发模式的启动参数和独立用户目录，退出时关闭标准输入。安装程序、WebView2 和真机连接仍需在对应设备上验收。
+桌面构建与默认冒烟共用 `scripts/sidecars.mjs` 组装 Go 服务、One CLI 和 MemoryH 组件。冒烟在含中文和空格的临时目录中按安装后的文件名启动服务，使用开发模式的启动参数和独立用户目录，退出时关闭标准输入。
 
 在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Git、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。
 
 Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的官方 x64 归档，校验 SHA-256 后提取 `one.exe` 和 `licenses/mise.txt`。归档缓存在 `.one/one-cli/`，再次使用前会重新校验。可在 Windows 或 Mac 上运行 `one run windows-cli` 单独准备这两个文件。开发机安装的 One CLI 仍用于启动仓库任务。
 
-检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
+检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run toolchain` 安装指定版本的工具，再运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
+
+[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。手动复现时，通过 One 将工作区变量 `ONE_IDE_SMOKE_INSTALL_DIR` 指向实际安装目录，运行 `one run smoke`，验收后移除该变量。该模式直接使用安装包中的服务、One CLI 和 MemoryH。安卓网络层在 JVM 上运行，WebView2 交互和手机真机扫码仍需另行验收。
 
 Windows 使用系统标题栏，关闭主窗口会退出应用。正式数据位于 `%USERPROFILE%\.one-ide`，开发数据位于 `%USERPROFILE%\.one-ide-test`。MemoryH 支持基础关键词检索和使用外部 API 的完整记忆，密钥由当前 Windows 用户的 DPAPI 保护。内置 Metal 推理组件仅随 macOS 构建。
 

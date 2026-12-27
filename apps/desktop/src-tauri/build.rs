@@ -7,6 +7,7 @@ fn main() {
     for file in [
         "sidecars.mjs",
         "one-cli.mjs",
+        "one-cli.json",
         "memoryh.mjs",
         "memoryh-windows.patch",
         "memoryh-migrate.rs",

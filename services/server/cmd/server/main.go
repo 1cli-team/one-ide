@@ -348,6 +348,31 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceS
 	}
 	defer tx.Rollback()
 
+	type liveSession struct {
+		busy     bool
+		approval *approval
+	}
+	// A deferred SQLite transaction takes its snapshot on the first read.
+	// Pin it while sampling the session flags so a newly idle goal always
+	// includes its final reply. Keep the larger history queries outside mu.
+	a.mu.Lock()
+	if _, err := tx.ExecContext(ctx, "SELECT 1 FROM projects LIMIT 1"); err != nil {
+		a.mu.Unlock()
+		return nil, err
+	}
+	running := make(map[string]bool)
+	for k, run := range a.runs {
+		if run.cancel != nil {
+			running[k.project] = true
+		}
+	}
+	live := make(map[string]liveSession, len(a.sessions))
+	for id, s := range a.sessions {
+		live[id] = liveSession{busy: s.busy, approval: s.currentApproval()}
+	}
+	agents := a.agentsLocked()
+	a.mu.Unlock()
+
 	projects, err := queryRows(tx, `SELECT p.*,
 		COUNT(CASE WHEN g.status!='archived' THEN 1 END) AS total,
 		COUNT(CASE WHEN g.status='active' THEN 1 END) AS active,
@@ -396,24 +421,6 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceS
 		return nil, err
 	}
 	_ = tx.Rollback()
-
-	type liveSession struct {
-		busy     bool
-		approval *approval
-	}
-	a.mu.Lock()
-	running := make(map[string]bool)
-	for k, run := range a.runs {
-		if run.cancel != nil {
-			running[k.project] = true
-		}
-	}
-	live := make(map[string]liveSession, len(a.sessions))
-	for id, s := range a.sessions {
-		live[id] = liveSession{busy: s.busy, approval: s.currentApproval()}
-	}
-	agents := a.agentsLocked()
-	a.mu.Unlock()
 
 	for _, p := range projects {
 		p["running"] = running[p["id"].(string)]

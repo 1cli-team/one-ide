@@ -32,6 +32,8 @@ function passed(name) {
 }
 
 const windows = process.platform === "win32";
+// One's Windows cmd.exe tasks cannot forward arbitrary command-line arguments.
+const installed = process.env.ONE_IDE_SMOKE_INSTALL_DIR;
 const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
 const profile = join(work, "User 测试");
 const home = join(profile, ".one-ide-test");
@@ -219,7 +221,19 @@ async function waitFor(predicate, path = "/state") {
 }
 
 try {
-  service = stageSidecars(join(work, "One IDE 桌面"));
+  if (installed !== undefined) {
+    // Do not let a missing bundled CLI silently fall back to the developer's PATH.
+    assert.ok(installed, "Missing One IDE installation directory");
+    const dir = realpathSync(installed);
+    console.log("Using installed One IDE from", dir);
+    const ext = windows ? ".exe" : "";
+    for (const name of ["one-ide", "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
+      assert.ok(existsSync(join(dir, name + ext)), "Missing installed binary: " + name);
+    }
+    service = join(dir, "one-ide-server" + ext);
+  } else {
+    service = stageSidecars(join(work, "One IDE 桌面"));
+  }
   const exchange = prepareAndroid();
   await boot();
   assert.equal((await fetch(url + "/state")).status, 401);

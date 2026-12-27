@@ -4,7 +4,7 @@ Android 10 及以上的手机可连接 Mac 或 Windows 上正在运行的 One ID
 
 ## 构建
 
-在 Android Studio 的 SDK Manager 中安装 Android SDK Platform 35、Build-Tools 34.0.0 和 Platform-Tools。通过 One 为 android 项目配置指向 SDK 目录的 `ANDROID_HOME`，或让 Android Studio 在本地识别 SDK。首次在仓库根目录检查并信任 `mise.toml`，运行 `one run setup`。
+在 Android Studio 的 SDK Manager 中安装 Android SDK Platform 35、Build-Tools 34.0.0 和 Platform-Tools。通过 One 为 android 项目配置指向 SDK 目录的 `ANDROID_HOME`，或让 Android Studio 在本地识别 SDK。首次在仓库根目录检查并信任 `mise.toml`，依次运行 `one run toolchain` 和 `one run setup`。
 
 | 命令 | 产物 |
 | --- | --- |

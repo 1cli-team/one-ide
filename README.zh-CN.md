@@ -93,6 +93,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ```sh
 one mise trust ./mise.toml
+one run toolchain
 one run setup
 one run dev
 ```

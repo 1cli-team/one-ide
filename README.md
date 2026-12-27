@@ -34,6 +34,8 @@ In the sample project `atlas` above, *Speed up the map* and *Review offline sync
 2. **Make the trade-off explicit.** You ask “Would this still work offline?” alongside the proposal. You decide to change only the initial online request and keep the full offline download.
 3. **Check the outcome.** In the next turn, ask the agent to make the change, compare time to first visible trail under the same network conditions, then open a downloaded map offline. Use the results to decide whether to keep improving, pause, or archive the goal.
 
+**On `main`**, the goal page shows current progress, decisions and the next step above the turn history. Track a key result such as *48 of 48 trails available offline*. Results at risk appear first. Comment on the number to ask for another measurement. The discussion keeps the value you saw, even after the agent updates it.
+
 The **Execution log** keeps the findings and summary for each turn. Open **Process** when you want to check the commands and output behind a number. Your computer runs the agent. A paired Android phone or iPhone lets you review progress, comment, and respond to permission requests.
 
 ## Download
@@ -48,7 +50,9 @@ The **Execution log** keeps the findings and summary for each turn. Open **Proce
 | iOS Simulator | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-simulator.zip) | Unzip and drag `OneIDE.app` onto a running iPhone simulator in Xcode. |
 | iPhone · iOS 17+ | [Unsigned IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-unsigned.ipa) | Requires signing and provisioning before installation. For your own phone, [build with Xcode](#build-from-source) using your team. |
 
-To check a download, run `shasum -a 256 <filename>` and compare the result with the matching line in `SHA256SUMS`. Before upgrading, quit One IDE and back up `~/.one-ide/`. This build does not migrate older database schemas.
+To check a download, run `shasum -a 256 <filename>` and compare the result with the matching line in `SHA256SUMS`.
+
+**Before switching between Preview 4 and `main`**, quit One IDE and back up the entire data directory (`~/.one-ide/` for release builds, `~/.one-ide-test/` for development). Preview 4 uses database version 10. A desktop build from `main` saves a `one-ide-v10-*.db` backup before upgrading version 10 to 11. Preview 4 cannot open version 11. Keep your pre-upgrade directory backup if you plan to switch back.
 
 ## Quick start
 

@@ -19,7 +19,29 @@ export interface Agent {
 	installing: boolean;
 	loggingIn: boolean;
 }
+export type ResultStatus = "in_progress" | "at_risk" | "achieved";
+interface Revision {
+	version: number;
+	turn: number;
+	updatedAt: number;
+	progress: string;
+}
+export interface KeyResult extends Revision {
+	key: string;
+	description: string;
+	target: string;
+	status: ResultStatus;
+}
+export interface GoalSummary extends Revision {
+	decision: string;
+	nextFocus: string;
+}
+export type OkrTarget = { version: number; text: string } & (
+	| { kind: "keyResult"; key: string; status: ResultStatus }
+	| { kind: "summary"; key: "progress" | "decision" | "nextFocus" }
+);
 export interface Goal {
+	okr?: { keyResults: KeyResult[]; summary: GoalSummary | null };
 	id: string;
 	project: string;
 	title: string;
@@ -79,6 +101,7 @@ export interface WorkspaceFile {
 	folder: boolean;
 }
 export interface Entry {
+	okrTarget?: OkrTarget;
 	id: string;
 	goal: string;
 	body: string;

@@ -92,7 +92,9 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
   let low = (step.name + " " + step.title).lowercased()
   let kind = step.toolKind.lowercased()
 
-  if low.contains("record_event") || low.contains("add_comment") {
+  if low.contains("record_event") || low.contains("add_comment")
+    || low.contains("upsert_key_result") || low.contains("set_goal_summary")
+  {
     return ToolMeta(category: .record, verb: tr("记录"), rawName: rawName)
   }
   if low.contains("memory_recall") || low.contains("memory_remember")

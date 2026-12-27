@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   mkdirSync,
   realpathSync,
+  readdirSync,
   writeFileSync,
   existsSync,
   rmSync,
@@ -382,6 +383,40 @@ try {
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
   await request("/mobile/access", { id: deviceID, root: "" });
   assert.equal((await androidRequest("/projects/folders")).status, 400);
+  // Reopen this paired workspace as a v10 installation with historical turns.
+  await stopServer();
+  const legacy = new DatabaseSync(join(home, "one-ide.db"));
+  legacy.exec(`DROP TABLE comment_okr_targets;
+    DROP TABLE goal_summaries;
+    DROP TABLE goal_key_results;
+    PRAGMA user_version=10;`);
+  legacy
+    .prepare(
+      "INSERT INTO goals(id,project,title,prompt,agent,minutes,reminder) VALUES('old',?,'Old','Review','AGY',0,'')",
+    )
+    .run(project);
+  legacy.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<35)
+    INSERT INTO turns(id,goal,turn,source,started,status) SELECT 'old-'||i,'old',i,'reminder',i*1000,'completed' FROM n;
+    INSERT INTO goal_usage(goal,turns) VALUES ('old',35);
+    INSERT INTO turn_events VALUES ('last','old',35,'summary','Before upgrade',35000);`);
+  legacy.close();
+  await boot();
+  const upgraded = await phoneAPI("/state?project=" + project);
+  assert.deepEqual(upgraded.goals[0].okr, { keyResults: [], summary: null });
+  assert.equal(upgraded.turns.length, 35);
+  assert.equal((await phoneAPI("/usage"))[0].turns, 35);
+  assert.equal(upgraded.turns[0].events[0].text, "Before upgrade");
+  const backup = new DatabaseSync(
+    join(
+      home,
+      readdirSync(home).find((f) => /^one-ide-v10-.*\.db$/.test(f)),
+    ),
+    { readOnly: true },
+  );
+  assert.equal(backup.prepare("PRAGMA user_version").get().user_version, 10);
+  assert.equal(backup.prepare("SELECT COUNT(*) AS n FROM turns").get().n, 35);
+  backup.close();
+  await request("/goals/delete", { id: "old" });
   passed("One CLI template, reopen, browse and control a workspace task");
 
   const agent = join(home, "agents/AGY");
@@ -417,7 +452,8 @@ if(command==='login'){
  if(!fs.existsSync(__dirname+'/approve')){setInterval(()=>{},1000);return}
  fs.writeFileSync(login,'');process.exit(0)
 }
-if(command!=='acp --process-per-session'||!fs.existsSync(login))process.exit(1)
+const adapter=__filename.endsWith('index.js')
+if(!adapter&&(command!=='acp --process-per-session'||!fs.existsSync(login)))process.exit(1)
 let tool,memory,count=0
 const pending=new Map()
 const configOptions=['model','mode'].map((id,i)=>{
@@ -472,6 +508,34 @@ createInterface({input:process.stdin}).on('line',line=>{
     return
   }
   const runTurn=()=>{
+   const call=(name,args={},fail=false)=>{
+     const result=JSON.parse(spawnSync(tool.command,tool.args,{
+       env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
+       input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:15,params:{name,arguments:args}})+'\\n'
+     }).stdout).result
+     if(result.isError!==fail)throw Error('Unexpected result for '+name)
+     if(!fail)return JSON.parse(result.content[0].text)
+   }
+   const kr={key:'offline',description:'Offline routes',progress:'40',target:'48',status:'at_risk',expectedVersion:0}
+   if(adapter){
+     const current=call('get_goal').goal[0]
+     if(current.okr.keyResults.length||current.okr.summary)process.exit(1)
+     call('upsert_key_result',{...kr,progress:current.title,goal:'other'},true)
+     call('upsert_key_result',{...kr,progress:current.title,status:'in_progress'})
+     call('set_goal_summary',{progress:current.title,decision:'',nextFocus:'Check build',expectedVersion:0})
+     if(call('get_goal').goal[0].okr.summary.progress!==current.title)process.exit(1)
+   }
+   if(isTick){
+     const board=call('get_goal').goal[0].okr
+     if(!body.includes('Offline routes')||!body.includes('Recheck offline')||!board.summary||board.keyResults.length!==1)process.exit(1)
+     call('upsert_key_result',{...kr,progress:'48',status:'achieved',expectedVersion:board.keyResults[0].version})
+     call('set_goal_summary',{progress:'All downloaded',decision:'Keep offline',nextFocus:'Recheck offline',expectedVersion:board.summary.version})
+   }
+   if(body.includes('用户评论：review KR')){
+     if(!body.includes('routes.txt')||!body.includes('Offline routes')||!call('list_comments').some(c=>c.okrTarget?.key==='offline'))process.exit(1)
+     call('upsert_key_result',{...kr,progress:'46',expectedVersion:2})
+   }
+   if(body.endsWith('用户评论：review focus')&&!body.includes('Recheck offline'))process.exit(1)
    if(!body.endsWith('用户评论：follow-up')){
     if(body.endsWith('start')&&!fs.existsSync('ready')){
       const listed=spawnSync(tool.command,tool.args,{
@@ -480,7 +544,14 @@ createInterface({input:process.stdin}).on('line',line=>{
       })
       const tools=JSON.parse(listed.stdout).result.tools
       const names=tools.map(t=>t.name)
-      if(!names.includes('record_event')||names.includes('update_goal'))process.exit(1)
+      if(names.sort().join()!==['add_comment','get_goal','get_project','list_comments','list_goals','record_event','set_goal_summary','upsert_key_result'].sort().join())process.exit(1)
+      call('upsert_key_result',{...kr,minutes:0},true)
+      call('upsert_key_result',{...kr,status:'completed'},true)
+      call('upsert_key_result',{...kr,progress:'字'.repeat(61)},true)
+      call('upsert_key_result',kr)
+      if(call('upsert_key_result',kr).version!==1)process.exit(1)
+      call('upsert_key_result',{...kr,progress:'41'},true)
+      call('set_goal_summary',{progress:'40 downloaded',decision:'',nextFocus:'Recheck offline',expectedVersion:0})
       if(tools.find(t=>t.name==='get_goal')?.annotations?.readOnlyHint!==true)process.exit(1)
       if(tools.find(t=>t.name==='record_event')?.annotations?.readOnlyHint!==false)process.exit(1)
       const closedAttempt=spawnSync(tool.command,tool.args,{
@@ -575,6 +646,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   assert.equal(active.goals[0].status, "active");
   assert.equal(active.goals[0].session, "original");
+  assert.equal(active.goals[0].okr.keyResults[0].status, "at_risk");
   assert.deepEqual(active.goals[0].execution, execution);
   assert.equal(active.turns[0].source, "goal");
   assert.equal(active.turns[0].status, "in_progress");
@@ -627,6 +699,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(idle.turns[0].body, "original tick");
   assert.equal(idle.turns[0].source, "reminder");
   assert.equal(idle.turns[0].prompt, "tick");
+  assert.equal(idle.goals[0].okr.keyResults[0].status, "achieved");
+  assert.equal(idle.goals[0].okr.summary.turn, 2);
   assert.equal(idle.turns[0].status, "completed");
   assert.ok(Math.abs(idle.goals[0].next - Date.now() / 1000 - 3600) < 10);
   assert.equal(idle.turns[0].callCount, 1);
@@ -724,6 +798,38 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(turns[0].started <= turns[0].steps[0].started);
   assert.ok(turns[0].ended >= turns[0].steps.at(-1).ended);
   assert.ok(turns.some((turn) => turn.source === "comment"));
+  const beforeKR = await phoneAPI("/state?project=" + project);
+  const target = { kind: "keyResult", key: "offline", version: 2 };
+  await assert.rejects(
+    request("/comments", { id, body: "old", okrTarget: { ...target, version: 1 } }),
+  );
+  const upload = (name, mime, bytes) => ({
+    name,
+    mime,
+    file: new File([bytes], name, { type: mime }),
+  });
+  const pinned = await phoneAPI(
+    "/comments",
+    attachmentForm({ id, body: "review KR", okrTarget: target }, [
+      upload("routes.txt", "text/plain", "Two routes are missing"),
+    ]),
+  );
+  const changedKR = await waitFor((s) => s.turns.length === 7 && !s.goals[0].busy);
+  assert.equal(changedKR.goals[0].okr.keyResults[0].progress, "46");
+  const refreshed = await phoneAPI(
+    "/state?project=" + project + "&since=" + beforeKR.mobile.revision,
+  );
+  const pinnedComment = refreshed.comments.find((c) => c.id === pinned.id);
+  assert.equal(pinnedComment.okrTarget.text, "Offline routes — 48 / 48");
+  assert.equal(pinnedComment.attachments[0].name, "routes.txt");
+  await request("/comments", {
+    id,
+    body: "review focus",
+    okrTarget: { kind: "summary", key: "nextFocus", version: 2 },
+  });
+  const focus = await waitFor((s) => s.turns.length === 8 && !s.goals[0].busy);
+  assert.equal(focus.comments.at(-2).okrTarget.text, "Recheck offline");
+  assert.equal(focus.comments.at(-1).thread, focus.comments.at(-2).id);
   passed(
     "Archive read-only guard, unarchive to resting, queue feedback and keep agent replies in thread",
   );
@@ -775,7 +881,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     usedModels.clear();
     await request("/memory", full);
     await request("/goals/start", { id });
-    await waitFor((s) => s.turns.length === 7 && !s.goals[0].busy);
+    await waitFor((s) => s.turns.length === 9 && !s.goals[0].busy);
     assert.ok(usedModels.has("vector"));
     await request("/memory", { ...memory, enabled: true, mode: "basic" });
   } finally {
@@ -833,11 +939,6 @@ createInterface({input:process.stdin}).on('line',line=>{
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const noteMd = Buffer.from("# hello world\n");
   const spec = Buffer.alloc(6 * 1024 * 1024 + 17, "release specification\n");
-  const upload = (name, mime, bytes) => ({
-    name,
-    mime,
-    file: new File([bytes], name, { type: mime }),
-  });
   const disposable = (
     await request(
       "/goals",
@@ -917,9 +1018,10 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   assert.deepEqual(persisted.goals[0].execution, execution);
   assert.equal(persisted.goals[0].next, 0);
-  assert.equal(persisted.comments.length, 4);
+  assert.equal(persisted.comments.length, 8);
+  assert.deepEqual(persisted.goals[0].okr, focus.goals[0].okr);
   const [history] = await request("/usage");
-  assert.deepEqual([history.turns, history.reported, history.tokens], [7, 4, 400]);
+  assert.deepEqual([history.turns, history.reported, history.tokens], [9, 6, 600]);
   assert.ok(history.elapsedMs >= usage.elapsedMs);
   passed("Rest, resume, archive, reopen the database and delete a goal cleanly");
 
@@ -935,7 +1037,26 @@ createInterface({input:process.stdin}).on('line',line=>{
   await assert.rejects(request("/projects/run", { ...dev, project: local }));
   passed("Switch to an existing directory without mixing projects or changing its files");
 
-  const draft = { project: local, title: "Draft", agent: "AGY", prompt: "review @nested" };
+  // Run the same controlled peer through both managed Node adapter entry points.
+  const platform = process.platform + "-" + process.arch;
+  for (const [name, adapter, bin, cli] of [
+    ["Codex", "codex-acp", "@openai/codex-" + platform + "/vendor/smoke/bin", "codex"],
+    ["Claude", "claude-agent-acp", "@anthropic-ai/claude-agent-sdk-" + platform, "claude"],
+  ]) {
+    const dir = join(home, "agents", name);
+    const dist = join(dir, "node_modules/@agentclientprotocol", adapter, "dist");
+    const launcher = join(dir, "node_modules", bin);
+    mkdirSync(dist, { recursive: true });
+    mkdirSync(launcher, { recursive: true });
+    writeFileSync(join(dir, "version"), "smoke");
+    writeFileSync(join(dir, "node"), process.execPath);
+    copyFileSync(
+      join(agent, windows ? "antigravity.exe" : "antigravity"),
+      join(launcher, cli + (windows ? ".exe" : "")),
+    );
+    copyFileSync(join(agent, windows ? "peer.cjs" : "antigravity"), join(dist, "index.js"));
+  }
+  const draft = { project: local, title: "Draft", agent: "Codex", prompt: "review @nested" };
   const cwd = join(empty.projects.find((p) => p.id === local).path, "src", "开发 目录");
   mkdirSync(cwd, { recursive: true });
   writeFileSync(join(cwd, "nested"), "");
@@ -1037,7 +1158,9 @@ createInterface({input:process.stdin}).on('line',line=>{
     "Save a phone draft in a subfolder and edit it on desktop without starting the agent or timer",
   );
 
-  const second = (await request("/goals", { ...draft, title: "Build", prompt: "build" })).id;
+  const second = (
+    await request("/goals", { ...draft, agent: "Claude", title: "Build", prompt: "build" })
+  ).id;
   await Promise.all([first, second].map((id) => request("/goals/start", { id })));
   const parallel = await waitFor(
     (s) =>
@@ -1048,12 +1171,16 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   assert.ok(parallel.turns.some((p) => p.goal === first && p.body.endsWith("review @nested")));
   assert.ok(parallel.turns.some((p) => p.goal === second && p.body.endsWith("build")));
+  for (const goal of parallel.goals) {
+    assert.equal(goal.okr.keyResults[0].progress, goal.title);
+    assert.equal(goal.okr.summary.progress, goal.title);
+  }
   const running = (await request("/usage")).filter((g) => g.project === local);
   assert.equal(running.length, 2);
   assert.ok(running.every((g) => g.turns === 1 && g.running && g.reported === 0));
   passed("Two goals recall shared memory after restart and report to their own timelines");
 
-  const uninstall = () => request("/agents/remove", { agent: "AGY" });
+  const uninstall = () => request("/agents/remove", { agent: "Codex" });
   await assert.rejects(uninstall, /暂停正在运行的目标/);
   await request("/goals/pause", { id: first });
   writeFileSync(join(folder, "ready"), "");
@@ -1061,7 +1188,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   await Promise.all([first, second].map((id) => request("/goals/archive", { id })));
   await uninstall();
   const after = await request("/state?project=" + local);
-  assert.equal(after.agents.find((a) => a.name === "AGY").version, "");
+  assert.equal(after.agents.find((a) => a.name === "Codex").version, "");
   assert.equal(after.turns.length, 2);
   assert.equal(after.turns.find((t) => t.goal === first).status, "interrupted");
   assert.equal(after.turns.find((t) => t.goal === second).status, "completed");

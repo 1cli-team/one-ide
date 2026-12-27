@@ -49,7 +49,7 @@ type app struct {
 	closing          bool
 }
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 const schema = `
 CREATE TABLE IF NOT EXISTS memory_settings(id INTEGER PRIMARY KEY CHECK(id=1),config BLOB NOT NULL);
@@ -110,27 +110,49 @@ UPDATE comments SET delivery='failed' WHERE delivery IN ('queued','running');
 UPDATE goals SET next=unixepoch()+minutes*60 WHERE status='active' AND session<>'' AND minutes>0 AND next=0;
 `
 
-func initDB(db *sql.DB) error {
+func initDB(db *sql.DB, home string) error {
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	switch version {
-	case 0:
-		if _, err := db.Exec(schema); err != nil {
-			return err
-		}
-		if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
-			return err
-		}
-	case schemaVersion:
-		if _, err := db.Exec(startupRecovery); err != nil {
-			return err
-		}
-	default:
+	if version != 0 && version != 10 && version != schemaVersion {
 		return fmt.Errorf("database schema version %d is incompatible with %d", version, schemaVersion)
 	}
-	return nil
+	if version == 10 {
+		// Copy committed WAL contents as well. Keep a private, standalone rollback copy.
+		backup, err := os.CreateTemp(home, "one-ide-v10-*.db")
+		if err != nil {
+			return err
+		}
+		if err = backup.Close(); err == nil {
+			_, err = db.Exec("VACUUM INTO ?", backup.Name())
+		}
+		if err != nil {
+			_ = os.Remove(backup.Name())
+			return fmt.Errorf("backup before v11 upgrade: %w", err)
+		}
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if version == 0 {
+		if _, err = tx.Exec(schema); err != nil {
+			return err
+		}
+	}
+	if version < schemaVersion {
+		if _, err = tx.Exec(okrSchema + fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+			return err
+		}
+	}
+	if version != 0 {
+		if _, err = tx.Exec(startupRecovery); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func main() {
@@ -173,7 +195,7 @@ func main() {
 	must(err)
 	db.SetMaxOpenConns(4)
 	defer db.Close()
-	must(initDB(db))
+	must(initDB(db, home))
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(err)
 	appCtx, appCancel := context.WithCancel(context.Background())
@@ -346,6 +368,9 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceS
 	} else {
 		goals, err = queryRows(tx, "SELECT * FROM goals WHERE project=? ORDER BY created DESC, rowid DESC", pid)
 		if err == nil {
+			err = attachOKR(tx, goals, "goal IN (SELECT id FROM goals WHERE project=?)", pid)
+		}
+		if err == nil {
 			turns, err = queryRows(tx, `SELECT t.*, t.started/1000 AS created,
  (SELECT count(*) FROM turn_steps c WHERE c.goal=t.goal AND c.turn=t.turn AND c.kind='tool') AS callCount
  FROM turns t JOIN goals g ON g.id=t.goal WHERE g.project=? ORDER BY t.turn DESC`, pid)
@@ -354,7 +379,7 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceS
 			turnEvents, err = queryRows(tx, `SELECT e.* FROM turn_events e JOIN goals g ON g.id=e.goal WHERE g.project=? ORDER BY e.created ASC, e.rowid ASC`, pid)
 		}
 		if err == nil {
-			comments, err = queryRows(tx, "SELECT c.* FROM comments c JOIN goals g ON g.id=c.goal WHERE g.project=? ORDER BY c.rowid", pid)
+			comments, err = readComments(tx, "c.goal IN (SELECT id FROM goals WHERE project=?)", pid)
 		}
 	}
 	if err != nil {
@@ -562,6 +587,7 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 }
 
 type input struct {
+	OKRTarget                                                                                  *okrTarget
 	Thread, Comment                                                                            string
 	Quote                                                                                      string
 	QuoteStart                                                                                 *int

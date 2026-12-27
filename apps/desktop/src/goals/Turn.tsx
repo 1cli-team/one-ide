@@ -8,8 +8,8 @@ import {
 import { createPortal } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
 import { ToolTimeline, turnSources } from "./ToolTimeline";
-import type { Entry, ExecutionTurn, TurnEventKind } from "../api";
-import { errorText, tr } from "../i18n";
+import type { Entry, ExecutionTurn, TurnEventKind, OkrTarget } from "../api";
+import { tr } from "../i18n";
 import {
 	AgentMark,
 	agentName,
@@ -76,18 +76,8 @@ export function turnPreview(t: ExecutionTurn) {
 	return tr(turnSources[t.source]);
 }
 
-export function turnSnippet(t: ExecutionTurn, headline: string) {
-	const err = summary(errorText(t.error));
-	if (err && err !== headline) return { text: err, error: true };
-	const events = t.events ?? [];
-	if (events.length > 0) {
-		const other = [...events].reverse().find((e) => e.text.trim() && e.text.trim() !== headline);
-		if (other) return { text: other.text.trim(), error: false };
-	}
-	return undefined;
-}
-
 export type CommentTarget = {
+	okrTarget?: OkrTarget;
 	turnId: string;
 	thread?: string;
 	quote?: string;

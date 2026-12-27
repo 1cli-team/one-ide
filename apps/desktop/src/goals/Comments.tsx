@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } 
 import { useMutation } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
+import { okrLabel, anchorId } from "./OkrBoard";
 import {
 	AttachmentList,
 	AttachmentPreview,
@@ -30,6 +31,7 @@ import {
 } from "../ui";
 
 type SubmitPayload = {
+	okrTarget?: CommentTarget["okrTarget"];
 	key: string;
 	thread?: string;
 	turnId?: string;
@@ -127,10 +129,19 @@ function CommentComposer({
 
 	useEffect(() => {
 		if (!open || !target || (target.thread && !active)) return;
-		const frame = requestAnimationFrame(() => {
+		function focusEditor() {
 			const box = editor.current;
 			box?.focus({ preventScroll: true });
 			box?.scrollIntoView({ block: "nearest" });
+		}
+		let frame = requestAnimationFrame(() => {
+			// WebKit can still report the drawer as hidden on the first frame of its transition.
+			const form = formRef.current;
+			if (form && getComputedStyle(form).visibility === "hidden") {
+				frame = requestAnimationFrame(focusEditor);
+			} else {
+				focusEditor();
+			}
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [open, target, active?.id, editor]);
@@ -162,6 +173,7 @@ function CommentComposer({
 						turnId: entry?.id ?? target?.turnId,
 						quote: target?.quote,
 						quoteStart: target?.quoteStart,
+						okrTarget: target?.okrTarget,
 						body: body.trim(),
 						attachments: [...files],
 					});
@@ -300,6 +312,7 @@ export function Comments({
 			target?.turnId ?? "",
 			target?.quoteStart ?? null,
 			target?.quote ?? "",
+			target?.okrTarget && anchorId(target.okrTarget),
 		]);
 
 	function attachFiles(key: string, list: Iterable<File>) {
@@ -400,8 +413,22 @@ export function Comments({
 			entry={entry}
 			active={active}
 			target={target}
-			quoteLabel={target ? (target.quote ?? sources.get(target.turnId)) : undefined}
-			placeholder={active ? replyHint(active) : entry || target ? tr("评论本轮…") : tr("添加评论…")}
+			quoteLabel={
+				target?.okrTarget
+					? okrLabel(target.okrTarget)
+					: target
+						? (target.quote ?? sources.get(target.turnId))
+						: undefined
+			}
+			placeholder={
+				active
+					? replyHint(active)
+					: target?.okrTarget
+						? tr("评论现状…")
+						: entry || target
+							? tr("评论本轮…")
+							: tr("添加评论…")
+			}
 			open={open}
 			editor={editor}
 			draftKey={draftKey}
@@ -437,6 +464,23 @@ export function Comments({
 		const openReply = () => choose({ turnId: root.turnId ?? "", thread: root.id });
 		return (
 			<section className="threadCard" key={root.id} data-selected={selected}>
+				{root.okrTarget && (
+					<button
+						className="citation"
+						title={tr("查看当前值")}
+						onClick={() => {
+							const id = anchorId(root.okrTarget!);
+							if (window.matchMedia("(max-width: 1199px)").matches) close();
+							requestAnimationFrame(() => {
+								const row = document.getElementById(id);
+								row?.scrollIntoView({ block: "center" });
+								row?.focus({ preventScroll: true });
+							});
+						}}
+					>
+						{okrLabel(root.okrTarget)}
+					</button>
+				)}
 				{root.turnId && (
 					<button
 						className="citation"

@@ -119,6 +119,8 @@ func toolAnnotations(readOnly bool) object {
 }
 
 var mcpTools = []object{
+	okrTool("upsert_key_result", "Create or refresh one measured key result in the current goal. Use single lines, reuse keys and read versions via get_goal.", resultFields, "key", "description", "progress", "status"),
+	okrTool("set_goal_summary", "Refresh all three single-line current conclusions for this goal. Use only confirmed facts. This does not change goal status.", summaryFields, "progress", "decision", "nextFocus"),
 	{
 		"name":        "get_project",
 		"description": "Read the current project",
@@ -133,7 +135,7 @@ var mcpTools = []object{
 	},
 	{
 		"name":        "get_goal",
-		"description": "Read this goal and its execution turns",
+		"description": "Read goal[0].okr (current keyResults, summary and versions) and the latest 20 execution turns",
 		"annotations": toolAnnotations(true),
 		"inputSchema": object{"type": "object", "properties": object{}, "required": []string{}},
 	},
@@ -193,7 +195,7 @@ func (a *app) tool(w http.ResponseWriter, r *http.Request) {
 		Method string
 		Params struct {
 			Name      string
-			Arguments toolArguments
+			Arguments json.RawMessage
 		}
 	}
 	if json.NewDecoder(r.Body).Decode(&msg) != nil {
@@ -238,7 +240,7 @@ func (a *app) tool(w http.ResponseWriter, r *http.Request) {
 		content := string(raw)
 		if err != nil {
 			content = err.Error()
-		} else if msg.Params.Name == "add_comment" || msg.Params.Name == "record_event" {
+		} else if msg.Params.Name == "add_comment" || msg.Params.Name == "record_event" || msg.Params.Name == "upsert_key_result" || msg.Params.Name == "set_goal_summary" {
 			a.notify()
 		}
 		resp["result"] = object{"content": []object{{"type": "text", "text": content}}, "isError": err != nil}
@@ -248,14 +250,23 @@ func (a *app) tool(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
-func (a *app) call(snap toolSessionSnapshot, name string, args toolArguments) (any, error) {
+func (a *app) call(snap toolSessionSnapshot, name string, raw json.RawMessage) (any, error) {
+	if name == "upsert_key_result" || name == "set_goal_summary" {
+		return a.writeOKR(snap, name, raw)
+	}
+	var args toolArguments
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &args); err != nil {
+			return nil, err
+		}
+	}
 	switch name {
 	case "get_project":
 		return a.rows("SELECT * FROM projects WHERE id=(SELECT project FROM goals WHERE id=?)", snap.goal)
 	case "list_goals":
 		return a.rows("SELECT id,title,status,agent FROM goals WHERE project=(SELECT project FROM goals WHERE id=?)", snap.goal)
 	case "get_goal":
-		g, err := a.rows("SELECT id,title,prompt,status,minutes,reminder FROM goals WHERE id=?", snap.goal)
+		g, err := a.goalWithOKR(snap.goal)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +289,7 @@ func (a *app) call(snap toolSessionSnapshot, name string, args toolArguments) (a
 		}
 		return object{"goal": g, "turns": p}, err
 	case "list_comments":
-		return a.rows("SELECT * FROM comments WHERE goal=? ORDER BY rowid", snap.goal)
+		return readComments(a.db, "c.goal=?", snap.goal)
 	case "add_comment":
 		if strings.TrimSpace(args.Body) != "" {
 			if snap.thread != "" {

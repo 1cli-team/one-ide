@@ -109,7 +109,12 @@ export function classifyTool(step: TraceStep): ToolMeta {
 	const low = (step.name + " " + step.title).toLowerCase();
 	const kind = step.toolKind.toLowerCase();
 
-	if (low.includes("record_event") || low.includes("add_comment")) {
+	if (
+		low.includes("record_event") ||
+		low.includes("add_comment") ||
+		low.includes("upsert_key_result") ||
+		low.includes("set_goal_summary")
+	) {
 		return { category: "record", verb: tr("记录"), rawName, loader: "writing" };
 	}
 	if (low.includes("memory_recall")) {

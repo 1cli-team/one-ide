@@ -39,8 +39,9 @@ export default function App() {
 	const [pane, setPanel] = useState<"files" | "comments" | "closed" | "auto">("closed");
 	const [selected, setSelected] = useState("");
 	const [target, setTarget] = useState<CommentTarget>();
-	const [turnId, setTurnId] = useState("");
+	const [{ turnId, sourceId }, setTurn] = useState({ turnId: "", sourceId: "" });
 	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
+	const turnBack = useRef<HTMLButtonElement>(null);
 	const [showCommentTurns, setShowCommentTurns] = useState<Record<string, boolean>>({});
 	const [modal, show] = useState<Modal>("");
 	const [editingGoalId, setEditingGoalId] = useState("");
@@ -93,7 +94,7 @@ export default function App() {
 		setProject(id);
 		setTarget(undefined);
 		setSelected("");
-		setTurnId("");
+		setTurn({ turnId: "", sourceId: "" });
 		setSide(false);
 		setPanel("closed");
 		setList(true);
@@ -107,7 +108,7 @@ export default function App() {
 	const openProject = () => (phone ? show("open") : pick.mutate());
 	const retryGoal = useMutation({
 		mutationFn: (id: string) => api("/goals/start", { id }),
-		onSuccess: () => setTurnId(""),
+		onSuccess: () => setTurn({ turnId: "", sourceId: "" }),
 	});
 	const close = () => {
 		show("");
@@ -131,7 +132,7 @@ export default function App() {
 			else if (settings) setSettings(false);
 			else if (side) setSide(false);
 			else if (drawer) setPanel("closed");
-			else if (turnId && !narrowList) setTurnId("");
+			else if (turnId && !narrowList) turnBack.current?.click();
 			else if (!narrowList && narrowWindow.matches) setList(true);
 			else return;
 			event.preventDefault();
@@ -207,10 +208,10 @@ export default function App() {
 		</Button>
 	);
 	const turns = d.turns.filter((p) => p.goal === goal?.id);
-	function select(id: string, round = "", tab: "body" | "tools" = "body") {
+	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
 		setSelected(id);
 		setTarget(undefined);
-		setTurnId(round);
+		setTurn({ turnId: round, sourceId: origin });
 		setTurnTab(tab);
 		setList(false);
 		const hasOpenTurnComments =
@@ -431,15 +432,19 @@ export default function App() {
 									<header data-tauri-drag-region="deep">
 										{back}
 										<button
+											ref={turnBack}
 											className="crumb"
 											onClick={() => {
-												if (entry.source === "comment") {
+												if (!sourceId && entry.source === "comment") {
 													setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
 												}
 												select(goal.id);
-												requestAnimationFrame(() =>
-													document.getElementById("row-" + entry.id)?.focus(),
-												);
+												requestAnimationFrame(() => {
+													const row = document.getElementById(sourceId || "row-" + entry.id);
+													const group = row?.closest("details");
+													if (group) group.open = true;
+													row?.focus();
+												});
 											}}
 										>
 											<Icon name="chevron-left" />
@@ -487,11 +492,12 @@ export default function App() {
 									goal={goal}
 									turns={turns}
 									comments={anchors}
+									comment={comment}
 									showComments={!!showCommentTurns[goal.id]}
 									onShowCommentsChange={(next) =>
 										setShowCommentTurns((prev) => ({ ...prev, [goal.id]: next }))
 									}
-									view={(id) => select(goal.id, id)}
+									view={(id, origin) => select(goal.id, id, "body", origin)}
 									edit={() => {
 										setEditingGoalId(goal.id);
 										show("edit");
@@ -499,7 +505,7 @@ export default function App() {
 									manage={manage}
 									onDeleted={() => {
 										setSelected("");
-										setTurnId("");
+										setTurn({ turnId: "", sourceId: "" });
 										setTarget(undefined);
 										setPanel("closed");
 									}}

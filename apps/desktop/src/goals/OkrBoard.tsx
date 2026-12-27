@@ -1,0 +1,138 @@
+import type { Entry, ExecutionTurn, Goal, OkrTarget } from "../api";
+import { tr } from "../i18n";
+import { Action } from "../ui";
+import type { CommentTarget } from "./Turn";
+
+const conclusions = { progress: "进展", decision: "取舍", nextFocus: "下一步" } as const;
+const statuses = { in_progress: "推进中", at_risk: "有风险", achieved: "已达标" } as const;
+
+export function anchorId(target: OkrTarget) {
+	return "okr-" + target.kind + "-" + target.key;
+}
+export function okrLabel(target: OkrTarget) {
+	const label =
+		target.kind === "summary" ? tr(conclusions[target.key]) : tr(statuses[target.status]);
+	return label + "　" + target.text;
+}
+
+export function OkrBoard({
+	goal,
+	turns,
+	comments,
+	comment,
+	view,
+}: {
+	goal: Goal;
+	turns: ExecutionTurn[];
+	comments: Entry[];
+	comment: (target: CommentTarget) => void;
+	view: (id: string, sourceId: string) => void;
+}) {
+	const board = goal.okr;
+	const summary = board?.summary;
+	const results = board?.keyResults ?? [];
+	const risk = results.filter((r) => r.status === "at_risk").length;
+	const met = results.filter((r) => r.status === "achieved").length;
+	const source = (number: number, key = "summary") => {
+		const t = turns.find((t) => t.turn === number);
+		const id = "okr-source-" + key;
+		return (
+			t && (
+				<button
+					id={id}
+					type="button"
+					className="okrSource"
+					title={tr("第 %@ 轮", number)}
+					aria-label={tr("第 %@ 轮", number)}
+					onClick={() => view(t.id, id)}
+				>
+					#{number}
+				</button>
+			)
+		);
+	};
+	const discuss = (target: OkrTarget) => {
+		const match = comments.find((c) => c.okrTarget && anchorId(c.okrTarget) === anchorId(target));
+		if (goal.status === "archived") return null;
+		return (
+			<Action
+				name="comment"
+				className={match ? "okrDiscuss linked" : "okrDiscuss"}
+				label={tr("评论 %@", target.text)}
+				run={() => comment({ turnId: "", okrTarget: target })}
+			/>
+		);
+	};
+	if (!summary && !results.length) {
+		for (const t of turns) {
+			if (t.source === "comment") continue;
+			const last = [...(t.events ?? [])]
+				.reverse()
+				.find((e) => e.kind === "summary" && e.text.trim());
+			if (last)
+				return (
+					<section className="okrBoard">
+						<div className="okrHeading">
+							<h2>{tr("上轮总结")}</h2>
+							{source(t.turn)}
+						</div>
+						<p>{last.text}</p>
+					</section>
+				);
+		}
+		return null;
+	}
+	return (
+		<section className="okrBoard">
+			{summary && (
+				<>
+					<div className="okrHeading">
+						<h2>{tr("当前现状")}</h2>
+						{source(summary.turn)}
+					</div>
+					{(["progress", "decision", "nextFocus"] as const).map((key) => {
+						const text = summary[key];
+						const target: OkrTarget = { kind: "summary", key, version: summary.version, text };
+						return (
+							<div key={key} id={anchorId(target)} className="okrFact" tabIndex={-1}>
+								<span className="okrLabel">{tr(conclusions[key])}</span>
+								<span>{text || "—"}</span>
+								{text && discuss(target)}
+							</div>
+						);
+					})}
+				</>
+			)}
+			{!!results.length && (
+				<>
+					<div className="okrHeading">
+						<h2>{tr("关键结果")}</h2>
+						<span>{tr("%@ 项有风险", risk)}</span>
+						<span>{tr("%@ 项已达标", met)}</span>
+					</div>
+					{results.map((r) => {
+						const value = r.target ? r.progress + " / " + r.target : r.progress;
+						const target: OkrTarget = {
+							kind: "keyResult",
+							key: r.key,
+							version: r.version,
+							status: r.status,
+							text: r.description + " — " + value,
+						};
+						return (
+							<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
+								<span className="okrStatus" data-result={r.status}>
+									{tr(statuses[r.status])}
+								</span>
+								<span className="okrDescription">{r.description}</span>
+								<span className="okrMeasure">{value}</span>
+								{source(r.turn, "result-" + r.key)}
+								{discuss(target)}
+							</div>
+						);
+					})}
+				</>
+			)}
+		</section>
+	);
+}

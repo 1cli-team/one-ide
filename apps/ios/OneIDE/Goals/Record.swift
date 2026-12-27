@@ -290,81 +290,26 @@ struct TurnRow: View {
   let goal: Goal
   let count: Int
   var body: some View {
-    let headline = item.preview
-    let snippet = item.snippet
     let waiting = item.status == "in_progress" && goal.approval != nil
-    let showState = item.status != "completed"
-    let hasMeta =
-      showState || item.source == "comment" || item.callCount > 0
-      || item.elapsedText != nil || count > 0
     NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
-      HStack(alignment: .top, spacing: Deernova.space2) {
-        Text("#\(item.turn)")
-          .font(.caption.monospaced())
-          .foregroundStyle(.inkTertiary)
-          .frame(minWidth: 24, alignment: .leading)
-          .padding(.top, 2)
-        VStack(alignment: .leading, spacing: 3) {
-          HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
-            Text(headline)
-              .font(.subheadline.weight(.medium))
-              .foregroundStyle(.ink)
-              .lineLimit(1)
-            Spacer(minLength: 0)
-            Text(formatTimestamp(Date(timeIntervalSince1970: item.timestamp)))
-              .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary).fixedSize()
-            Image(systemName: "chevron.right")
-              .font(.caption2.weight(.semibold)).foregroundStyle(.inkTertiary)
-          }
-          if let snippet {
-            Text(snippet.text)
-              .font(.footnote)
-              .foregroundStyle(snippet.isError ? .danger : .inkSecondary)
-              .lineLimit(1)
-          }
-          if hasMeta {
-            HStack(spacing: 8) {
-              if showState {
-                HStack(spacing: 4) {
-                  if item.status == "in_progress" && !waiting {
-                    ProgressView().controlSize(.mini).tint(.brand)
-                  } else {
-                    Circle().fill(waiting ? Color.warning : item.tone).frame(width: 6, height: 6)
-                  }
-                  Text(waiting ? tr("等待授权") : item.outcome)
-                }
-                .foregroundStyle(waiting ? Color.warning : item.tone)
-                .fontWeight(.medium)
-                .fixedSize()
-              }
-              if item.source == "comment" {
-                Image(systemName: "text.bubble").font(.caption2)
-                  .accessibilityLabel(tr("评论触发"))
-              }
-              if item.callCount > 0 {
-                Text(tr("%@ 次调用", item.callCount)).lineLimit(1)
-              }
-              if let elapsed = item.elapsedText {
-                Text(elapsed).lineLimit(1)
-              }
-              if count > 0 {
-                HStack(spacing: 3) {
-                  Image(systemName: "text.bubble").font(.caption2)
-                  Text(count.formatted())
-                }
-                .fixedSize()
-              }
-            }
-            .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-            .lineLimit(1)
-          }
+      HStack(spacing: Deernova.space2) {
+        Text("#\(item.turn)").monospacedDigit()
+        Text(item.preview).font(.subheadline).foregroundStyle(.ink).lineLimit(1)
+        Spacer(minLength: 0)
+        if item.status != "completed" {
+          Text(waiting ? tr("等待授权") : item.outcome).foregroundStyle(.ink).fixedSize()
         }
+        if item.source == "comment" || count > 0 {
+          Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
+          if count > 0 { Text(count.formatted()) }
+        }
+        Text(formatTimestamp(Date(timeIntervalSince1970: item.timestamp)))
+          .monospacedDigit().fixedSize()
       }
-      .padding(.vertical, 10)
+      .font(.caption).foregroundStyle(.inkTertiary)
       .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
       .contentShape(.rect)
-    }
-    .buttonStyle(.plain)
+    }.buttonStyle(.plain)
   }
 }
 
@@ -379,6 +324,7 @@ struct CommentThread: View {
   let context: String?
   let replies: [Entry]
   let turnsByComment: [String: ExecutionTurn]
+  let reveal: (OKRTarget) -> Void
   let reply: () -> Void
   private var closed: Bool { root.resolved == 1 }
   private func change(_ action: String, _ item: Entry) {
@@ -405,7 +351,22 @@ struct CommentThread: View {
     let messages = [root] + replies
     let runs = attachedRuns
     VStack(alignment: .leading, spacing: Deernova.space2) {
-      if let quote = root.quote ?? context {
+      if let target = root.okrTarget {
+        Button {
+          reveal(target)
+        } label: {
+          HStack(alignment: .top) {
+            Text(target.citation).multilineTextAlignment(.leading).fixedSize(
+              horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.up")
+          }.font(.footnote).foregroundStyle(.inkSecondary)
+            .padding(.leading, Deernova.space2).overlay(alignment: .leading) {
+              Rectangle().fill(.lineControl).frame(width: 1)
+            }
+            .frame(minHeight: Deernova.hitMin)
+        }.buttonStyle(.plain).accessibilityHint(tr("查看当前值"))
+      } else if let quote = root.quote ?? context {
         Text(quote).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)
           .padding(.leading, Deernova.space2).overlay(alignment: .leading) {
             Rectangle().fill(.lineControl).frame(width: 2)

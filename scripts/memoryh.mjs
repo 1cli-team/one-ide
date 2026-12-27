@@ -18,7 +18,7 @@ if (!existsSync(dir + "/.ready")) {
         "-fsSL",
         "--retry",
         "3",
-        "https://codeload.github.com/elloray/MemoryH/tar.gz/" + commit,
+        "https://codeload.github.com/dumboai-studio/MemoryH/tar.gz/" + commit,
         "-o",
         archive,
       ],

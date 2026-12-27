@@ -93,7 +93,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 					: await open({
 							directory: true,
 							defaultPath: device.root || undefined,
-							title: tr("允许这台 iPhone 在此目录内打开和新建项目"),
+							title: tr("允许这台手机在此目录内打开和新建项目"),
 						});
 			if (root !== null) await api("/mobile/access", { id: device.id, root });
 		},
@@ -131,7 +131,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 							disabled={manage.isPending || !!invite}
 							onClick={() => manage.mutate("invite")}
 						>
-							{tr("配对 iPhone")}
+							{tr("配对手机")}
 						</button>
 						<button disabled={manage.isPending} onClick={() => manage.mutate("stop")}>
 							{tr("关闭连接")}
@@ -206,7 +206,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<div className="pairing line">
 						<img src={"data:image/png;base64," + invite.png} alt={tr("One IDE 一次性配对二维码")} />
 						<div>
-							<h3>{tr("用 iPhone 上的 One IDE 扫码")}</h3>
+							<h3>{tr("用手机上的 One IDE 扫码")}</h3>
 							<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
 							<div className="actions">
 								<button

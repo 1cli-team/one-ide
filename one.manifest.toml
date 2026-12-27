@@ -18,3 +18,8 @@ toolchain = 'go'
 path = 'apps/ios'
 
 toolchain = 'swift'
+
+[projects.android]
+path = 'apps/android'
+
+toolchain = 'none'

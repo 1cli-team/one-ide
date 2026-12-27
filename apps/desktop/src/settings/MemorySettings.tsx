@@ -17,7 +17,7 @@ type Model = {
 	dialect?: string;
 };
 type Config = { enabled: boolean; mode: "basic" | "full" } & Record<Role, Model>;
-type Status = { config: Config; stage: string | null; hasData: boolean };
+type Status = { config: Config; stage: string | null; hasData: boolean; localModels: boolean };
 const names = {
 	embed: "Qwen3-Embedding-0.6B (Q8)",
 	rank: "Yuanbao-Reranker-0.6B (Q8)",
@@ -26,10 +26,12 @@ const names = {
 const labels = { embed: "向量模型", rank: "重排模型", llm: "生成模型" } as const;
 
 function ModelRow({
+	localModels,
 	role,
 	value,
 	onChange,
 }: {
+	localModels: boolean;
 	role: Role;
 	value: Model;
 	onChange: (next: Model) => void;
@@ -61,14 +63,16 @@ function ModelRow({
 									: "/chat/completions"}
 					</small>
 				</div>
-				<div className="languages" role="group" aria-label={label}>
-					<button type="button" aria-pressed={local} onClick={() => change({ source: "local" })}>
-						{tr("本地部署")}
-					</button>
-					<button type="button" aria-pressed={!local} onClick={() => change({ source: "api" })}>
-						API
-					</button>
-				</div>
+				{localModels && (
+					<div className="languages" role="group" aria-label={label}>
+						<button type="button" aria-pressed={local} onClick={() => change({ source: "local" })}>
+							{tr("本地部署")}
+						</button>
+						<button type="button" aria-pressed={!local} onClick={() => change({ source: "api" })}>
+							API
+						</button>
+					</div>
+				)}
 			</div>
 			{!local && (
 				<div className="modelInputs">
@@ -268,6 +272,7 @@ export function MemorySettings({ active }: { active: boolean }) {
 				{full &&
 					roles.map((role) => (
 						<ModelRow
+							localModels={data.localModels}
 							key={role}
 							role={role}
 							value={c[role]}
@@ -278,7 +283,7 @@ export function MemorySettings({ active }: { active: boolean }) {
 			{full && (
 				<p className="muted">
 					{external
-						? tr("API 服务会收到相关查询和记忆内容。密钥保存在本机钥匙串。")
+						? tr("API 服务会收到相关查询和记忆内容。密钥由操作系统保护。")
 						: tr("首次启用下载约 2.4 GiB 模型，推理在本机完成。")}
 				</p>
 			)}

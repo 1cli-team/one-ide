@@ -1,6 +1,6 @@
 // Run against a private desktop service and real One CLI. The disposable ACP
 // peer holds a turn open so the busy/idle reminder boundary is reproducible.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { request as https } from "node:https";
 import { createServer } from "node:net";
@@ -18,10 +18,11 @@ function passed(name) {
   console.log(`${++count}. ${name}`);
 }
 
+const windows = process.platform === "win32";
 const home = mkdtempSync(join(tmpdir(), "one-ide-smoke-"));
 let server, url, token, db;
 async function boot() {
-  server = spawn("services/server/bin/server", {
+  server = spawn(join("services", "server", "bin", windows ? "server.exe" : "server"), {
     env: { ...process.env, ONE_IDE_HOME: home, ONE_HOME: home + "/one" },
   });
   server.stderr.pipe(process.stderr);
@@ -98,7 +99,7 @@ try {
       req.end(body ? JSON.stringify(body) : undefined);
     });
   }
-  const pair = () => phone("/pair", null, { code, name: "iPhone" });
+  const pair = () => phone("/pair", null, { code, name: "Android" });
   const paired = await pair();
   assert.equal(paired.status, 200);
   const device = JSON.parse(paired.data).token;
@@ -107,14 +108,22 @@ try {
   assert.equal((await phone("/projects/run", device, {})).status, 403);
   assert.equal((await phone("/mobile/invite", device, {})).status, 403);
   assert.equal((await phone("/state", device)).status, 200);
-  passed("Desktop access, private iPhone pairing and empty workspace");
+  const secondPhone = await request("/mobile/invite", {});
+  const other = await phone("/pair", null, {
+    code: secondPhone.code.split(":").at(-1),
+    name: "iPhone",
+  });
+  assert.equal(other.status, 200);
+  const iphone = JSON.parse(other.data).token;
+  const devices = (await request("/mobile")).devices;
+  const deviceID = devices.find((d) => d.name === "Android").id;
+  passed("Desktop access and independent Android and iPhone pairing");
 
   const phoneAPI = async (path, body) => {
     const result = await phone(path, device, body);
     assert.equal(result.status, 200);
     return JSON.parse(result.data);
   };
-  const deviceID = (await request("/mobile")).devices[0].id;
   assert.equal(
     (await phone("/mobile/access", device, { id: deviceID, root: home, commands: true })).status,
     403,
@@ -122,6 +131,10 @@ try {
   assert.equal((await phone("/projects/open", device, { path: home })).status, 400);
   await request("/mobile/access", { id: deviceID, root: home });
   await request("/mobile/access", { id: deviceID, commands: true });
+  assert.equal((await phone("/projects/folders", iphone)).status, 400);
+  assert.equal((await phone("/projects/runs", iphone)).status, 403);
+  await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
+  assert.equal((await phone("/state", iphone)).status, 401);
   assert.equal((await phone("/projects/open", device, { path: ".." })).status, 400);
   assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
   const badName = await phone("/projects/create", device, {
@@ -137,6 +150,7 @@ try {
   const path = join(home, "workspace");
   assert.ok(existsSync(join(path, "one.manifest.toml")));
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
+  assert.ok((await phoneAPI("/projects/folders?path=workspace%2Fapps")).includes("app"));
   assert.equal((await phoneAPI("/projects/open", { path: "workspace" })).id, project);
   assert.equal((await request("/projects/open", { path })).id, project);
   const tree = await phoneAPI("/projects/tree?project=" + project);
@@ -149,7 +163,7 @@ try {
   await assert.rejects(request("/projects/tree?project=" + project + "&path=.."));
   appendFileSync(
     join(path, "mise.toml"),
-    "\n[tasks.dev]\nrun = 'echo workspace-ready && sleep 25'\n",
+    "\n[tasks.dev]\nrun = 'echo workspace-ready && node -e \"setTimeout(()=>{},25000)\"'\n",
   );
   const tasks = await phoneAPI("/projects/tasks?project=" + project);
   const dev = { project, id: tasks.find((t) => t.operation === "dev" && !t.module).id };
@@ -173,8 +187,24 @@ try {
   const agent = join(home, "agents/AGY");
   mkdirSync(agent, { recursive: true });
   writeFileSync(join(agent, "version"), "smoke");
+  if (windows) {
+    // Windows needs a native executable in place of a Unix shebang.
+    const launcher = join(agent, "launcher.rs");
+    writeFileSync(
+      launcher,
+      `
+      use std::{env,process::{exit,Command}};
+      fn main() {
+        let peer=env::current_exe().unwrap().with_file_name("peer.cjs");
+        let result=Command::new("node").arg(peer).args(env::args_os().skip(1)).status().unwrap();
+        exit(result.code().unwrap_or(1));
+      }
+    `,
+    );
+    execFileSync("rustc", [launcher, "-o", join(agent, "antigravity.exe")]);
+  }
   writeFileSync(
-    join(agent, "antigravity"),
+    join(agent, windows ? "peer.cjs" : "antigravity"),
     `#!/usr/bin/env node
 const {createInterface}=require('node:readline')
 const fs=require('node:fs')

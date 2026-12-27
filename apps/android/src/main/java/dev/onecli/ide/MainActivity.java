@@ -1,0 +1,236 @@
+package dev.onecli.ide;
+
+import android.annotation.SuppressLint;
+import android.net.Uri;
+import android.os.Bundle;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts.*;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.*;
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
+import java.io.OutputStream;
+import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.net.ssl.SSLException;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+public final class MainActivity extends ComponentActivity {
+    private static final String ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN;
+    private static final String PAGE = ORIGIN + "/index.html";
+    private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private WebView web;
+    private PairingStore store;
+    private volatile Desktop desktop;
+    private Reply scanReply;
+    private ValueCallback<Uri[]> upload;
+    private Reply saveReply;
+    private String download;
+
+    private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(
+            new ScanContract(), result -> {
+                if (scanReply == null) return;
+                scanReply.send(result.getContents(), null);
+                scanReply = null;
+            });
+
+    private final ActivityResultLauncher<String[]> picker = registerForActivityResult(
+            new OpenMultipleDocuments(), files -> {
+                if (upload == null) return;
+                upload.onReceiveValue(files.stream().filter(uri -> "content".equals(uri.getScheme()))
+                        .toArray(Uri[]::new));
+                upload = null;
+            });
+
+    private final ActivityResultLauncher<String> saver = registerForActivityResult(
+            new CreateDocument("application/octet-stream"), uri -> {
+                Reply reply = saveReply;
+                String path = download;
+                saveReply = null;
+                if (reply == null) return;
+                if (uri == null) {
+                    reply.send(null, null);
+                    return;
+                }
+                Desktop source = desktop;
+                pool.execute(() -> {
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        source.download(path, out);
+                        reply.send(true, null);
+                    } catch (Exception e) {
+                        reply.send(null, "download");
+                    }
+                });
+            });
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        store = new PairingStore(this);
+        web = new WebView(this);
+        FrameLayout container = new FrameLayout(this);
+        container.addView(web);
+        setContentView(container);
+        ViewCompat.setOnApplyWindowInsetsListener(container, (view, insets) -> {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return WindowInsetsCompat.CONSUMED;
+        });
+        WebSettings settings = web.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
+                .addPathHandler("/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+        web.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return true;
+            }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                WebResourceResponse response = assets.shouldInterceptRequest(request.getUrl());
+                if (response == null) return new WebResourceResponse("text/plain", "UTF-8", null);
+                response.setResponseHeaders(Collections.singletonMap("Content-Security-Policy", CSP));
+                return response;
+            }
+        });
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> result,
+                                                       FileChooserParams params) {
+                if (upload != null) return false;
+                upload = result;
+                picker.launch(new String[]{"*/*"});
+                return true;
+            }
+        });
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "OnePhone", Collections.singleton(ORIGIN),
+                (view, message, origin, mainFrame, proxy) -> {
+                    if (!mainFrame || !PAGE.equals(view.getUrl())) return;
+                    try {
+                        JSONObject input = new JSONObject(message.getData());
+                        dispatch(input, new Reply(input.getLong("id"), proxy));
+                    } catch (JSONException ignored) {
+                        // Only the bundled main document implements this protocol.
+                    }
+                });
+        } else {
+            TextView notice = new TextView(this);
+            notice.setText("请更新 Android System WebView\nUpdate Android System WebView");
+            setContentView(notice);
+            return;
+        }
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override public void handleOnBackPressed() {
+                web.evaluateJavascript("window.dispatchEvent(new Event('phoneback',{cancelable:true}))",
+                        unhandled -> { if ("true".equals(unhandled)) moveTaskToBack(true); });
+            }
+        });
+        web.loadUrl(PAGE);
+    }
+
+    private void dispatch(JSONObject input, Reply reply) throws JSONException {
+        String action = input.getString("action");
+        if ("scan".equals(action)) {
+            if (scanReply != null) { reply.send(null, "camera"); return; }
+            scanReply = reply;
+            scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setOrientationLocked(false).setBeepEnabled(false).setPrompt(input.optString("prompt")));
+            return;
+        }
+        if ("download".equals(action)) {
+            String path = input.getString("path");
+            if (saveReply != null || !path.startsWith("/attachments?")) {
+                reply.send(null, "download");
+                return;
+            }
+            download = path;
+            saveReply = reply;
+            saver.launch(input.getString("name"));
+            return;
+        }
+        Desktop source = desktop;
+        pool.execute(() -> {
+            try {
+                switch (action) {
+                    case "restore" -> {
+                        JSONObject saved = store.load();
+                        if (saved != null) desktop = new Desktop(saved);
+                        reply.send(saved != null, null);
+                    }
+                    case "pair" -> {
+                        if (source != null) throw new IllegalStateException();
+                        desktop = Desktop.pair(input.getString("code"), input.getString("name"), store);
+                        reply.send(true, null);
+                    }
+                    case "forget" -> {
+                        if (source != null) source.close();
+                        desktop = null;
+                        store.forget();
+                        reply.send(true, null);
+                    }
+                    case "request" -> {
+                        JSONObject result = source.request(input.getString("path"), input.optString("body", null));
+                        if (source != desktop) throw new IllegalStateException();
+                        reply.send(result, null);
+                    }
+                    default -> reply.send(null, "invalid");
+                }
+            } catch (SSLException e) {
+                reply.send(null, "certificate");
+            } catch (IllegalArgumentException e) {
+                reply.send(null, "invalid");
+            } catch (Exception e) {
+                reply.send(null, "expired".equals(e.getMessage()) ? "expired"
+                        : "restore".equals(action) || "forget".equals(action) ? "storage" : "network");
+            }
+        });
+    }
+
+    private final class Reply {
+        final long id;
+        final JavaScriptReplyProxy proxy;
+        Reply(long id, JavaScriptReplyProxy proxy) { this.id = id; this.proxy = proxy; }
+
+        void send(Object value, String error) {
+            try {
+                String data = new JSONObject().put("id", id).put("value", value).put("error", error).toString();
+                runOnUiThread(() -> {
+                    if (!isDestroyed() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                        proxy.postMessage(data);
+                    }
+                });
+            } catch (JSONException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+        }
+    }
+
+    @Override protected void onPause() {
+        web.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        web.onResume();
+    }
+
+    @Override protected void onDestroy() {
+        if (desktop != null) desktop.close();
+        pool.shutdownNow();
+        if (web != null) web.destroy();
+        super.onDestroy();
+    }
+}

@@ -3,17 +3,21 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
+import { FolderPicker } from "../phone/FolderPicker";
 import { Choice, Button, Problem, Sheet } from "../ui";
 
 export function ProjectForm({
+	root,
 	close,
 	select,
 }: {
+	root?: string;
 	close: () => void;
 	select: (id: string) => void;
 }) {
 	const [title, setTitle] = useState("");
 	const [path, setPath] = useState("");
+	const [choosing, setChoosing] = useState(false);
 	const [template, choose] = useState("");
 	const [pickError, setPickError] = useState<unknown>();
 	const templates = useQuery({
@@ -23,7 +27,7 @@ export function ProjectForm({
 	const save = useMutation({
 		mutationFn: (name: string) => api("/projects/create", { title: name, path, template }),
 	});
-	const canSubmit = !!title.trim() && !!path.trim();
+	const canSubmit = !!title.trim() && (!!root || !!path.trim());
 	return (
 		<Sheet
 			title={tr("新建项目")}
@@ -37,7 +41,7 @@ export function ProjectForm({
 				onSubmit={(e) => {
 					e.preventDefault();
 					const trimmed = title.trim();
-					if (!trimmed) return;
+					if (!canSubmit) return;
 					setPickError(undefined);
 					save.mutate(trimmed);
 				}}
@@ -58,7 +62,8 @@ export function ProjectForm({
 					{tr("保存位置")}
 					<div className="line">
 						<input
-							value={path}
+							value={root ? path || root : path}
+							readOnly={!!root}
 							required
 							placeholder={tr("父目录")}
 							onChange={(e) => setPath(e.target.value)}
@@ -68,6 +73,7 @@ export function ProjectForm({
 							className="secondary"
 							onClick={async () => {
 								setPickError(undefined);
+								if (root) return setChoosing(true);
 								try {
 									const v = await open({ directory: true });
 									if (v) setPath(v);
@@ -104,6 +110,9 @@ export function ProjectForm({
 					</Button>
 				</footer>
 			</form>
+			{root && choosing && (
+				<FolderPicker root={root} close={() => setChoosing(false)} choose={setPath} />
+			)}
 		</Sheet>
 	);
 }

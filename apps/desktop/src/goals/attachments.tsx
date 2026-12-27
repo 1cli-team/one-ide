@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchBlob, type Attachment } from "../api";
+import { phone, send } from "../phone/bridge";
 import { tr } from "../i18n";
 import { FileMark } from "../projects/FileMark";
 import { Icon, Loader, Problem, Sheet } from "../ui";
@@ -192,13 +193,14 @@ function useAttachmentUrl(id: string) {
 
 async function downloadAttachment(item: Attachment) {
 	const name = item.name || item.id;
-	const blob = await fetchBlob(
+	const path =
 		"/attachments?id=" +
-			encodeURIComponent(item.id) +
-			"&name=" +
-			encodeURIComponent(name) +
-			"&download=1",
-	);
+		encodeURIComponent(item.id) +
+		"&name=" +
+		encodeURIComponent(name) +
+		"&download=1";
+	if (phone) return send({ action: "download", path, name });
+	const blob = await fetchBlob(path);
 	const url = URL.createObjectURL(blob);
 	const link = document.createElement("a");
 	link.href = url;

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"time"
@@ -41,14 +42,14 @@ func (w *memoryWorker) close() {
 	}
 }
 func (w *memoryWorker) start(cmd *exec.Cmd) (<-chan struct{}, error) {
-	isolate(cmd)
-	if err := cmd.Start(); err != nil {
+	wait, err := startGroup(cmd)
+	if err != nil {
 		return nil, err
 	}
 	done := make(chan struct{})
 	w.processes = append(w.processes, done)
 	go func() {
-		_ = cmd.Wait()
+		_ = wait()
 		w.dead.Store(true)
 		close(done)
 		w.cancel()
@@ -74,6 +75,10 @@ func (w *memoryWorker) exchange(ctx context.Context, raw json.RawMessage) (json.
 
 func memoryBaseEnv() []string {
 	env := []string{"HOME=" + os.Getenv("HOME"), "TMPDIR=" + os.TempDir(), "PATH=/usr/bin:/bin"}
+	if runtime.GOOS == "windows" {
+		env = []string{"USERPROFILE=" + os.Getenv("USERPROFILE"), "TEMP=" + os.TempDir(),
+			"TMP=" + os.TempDir(), "PATH=" + filepath.Join(os.Getenv("SystemRoot"), "System32")}
+	}
 	for _, key := range []string{
 		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 		"http_proxy", "https_proxy", "all_proxy", "no_proxy",

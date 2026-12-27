@@ -1,0 +1,31 @@
+# One IDE for Android
+
+Android 10 及以上的手机可连接 Mac 或 Windows 上正在运行的 One IDE。请使用近期版本的 Android System WebView。项目、Agent 进程、命令、定时提醒和数据库都在电脑上。手机离线时，电脑继续工作。
+
+## 构建
+
+在 Android Studio 的 SDK Manager 中安装 Android SDK Platform 35、Build-Tools 34.0.0 和 Platform-Tools。通过 One 为 android 项目配置指向 SDK 目录的 `ANDROID_HOME`，或让 Android Studio 在本地识别 SDK。首次在仓库根目录检查并信任 `mise.toml`，运行 `one run setup`。
+
+| 命令 | 产物 |
+| --- | --- |
+| `one run android-build` | 可安装调试包 `apps/android/build/outputs/apk/debug/OneIDE-debug.apk` |
+| `one run android-check` | Android Lint 报告 `apps/android/build/reports/lint-results-debug.html` |
+| `one run android-package` | 未签名发布包 `apps/android/build/outputs/apk/release/OneIDE-release-unsigned.apk`，安装前需自行签名 |
+
+任务会先构建共享界面，按需用 mise 准备 JDK 17 和 Gradle 8.9。调试包使用本机调试签名，仅用于开发验证。
+
+## 连接和授权
+
+1. 手机和电脑接入同一局域网或私有网络。在电脑「设置 → 手机连接」选择手机可以访问的地址，点击「开启并配对」。已有连接时点击「配对手机」。
+2. 在手机上确认设备名，点击「扫码连接电脑」并允许相机访问。也可选择「粘贴配对信息」。二维码两分钟内有效，只能使用一次。仅扫描自己电脑上的二维码，勿转发配对信息。
+3. 配对后可切换已打开项目、创建或编辑目标、查看轮次和执行过程、评论、处理授权请求及查看统计。请在电脑上安装和登录 Agent。
+4. 需要打开或新建项目时，在电脑上为这台手机选择一个项目目录。需要执行 One CLI 命令时，另行开启命令权限。两项授权默认关闭，命令权限覆盖所有已打开项目。
+5. 手机「设置 → 连接设置 → 移除此电脑」清除本机连接。要让设备凭据失效，请在电脑端撤销访问。更换地址、端口或证书后需要重新配对。
+
+真机请选择电脑的内网地址。使用 Android 模拟器时，只有将模拟器本地端口反向转发到电脑同一端口后，才能使用 `127.0.0.1` 配对。请保留二维码中的原始地址，以便校验证书。
+
+## 结构
+
+- `MainActivity` 仅加载 APK 中的静态资源，将消息接口限制在应用自己的 HTTPS 来源和主框架。系统相机扫描、文件选择和返回手势由原生层处理。
+- `Desktop` 通过 TLS 1.3 直连现有手机监听器，校验私有地址、证书有效期、指纹和主机地址，拒绝重定向。`PairingStore` 使用 Android Keystore 的密钥加密保存一台电脑的连接，设备令牌留在原生层。
+- `apps/desktop/src/phone` 负责配对、远程目录选择和请求适配，复用现有 React 工作区、语言表和触屏布局。前台每 4 秒刷新，回到前台立即同步。手机无法调用桌面管理接口。

@@ -14,7 +14,7 @@
 
 桌面端通过 GET /mobile 和 POST /mobile/{start,stop,invite,cancel,revoke,access} 管理独立的 TLS 1.3 监听器。仅接受本机 RFC 1918、100.64.0.0/10 或模拟器回环 IPv4 地址和 1024–65535 的端口。SQLite 的 mobile_listener 保存地址、开启状态和私有证书身份，mobile_devices 保存名称、设备标识、凭据摘要、项目目录 root 和命令权限 commands。请保护应用数据目录和备份。监听失败时不切换到其他网卡。
 
-二维码由本地服务生成，包含地址、证书指纹和两分钟有效的一次性随机凭据。iPhone 核对指纹后用 POST /pair 换取独立令牌。每次请求检查设备和授权。手机可访问所有已打开项目、统计和目标，包括触发 Agent 执行。设备管理、Agent 安装登录和 MCP 接口不对手机开放。
+二维码由本地服务生成，包含地址、证书指纹和两分钟有效的一次性随机凭据。Android 和 iPhone 核对指纹后用 POST /pair 换取独立令牌。每次请求检查设备和授权。手机可访问所有已打开项目、统计和目标，包括触发 Agent 执行。设备管理、Agent 安装登录和 MCP 接口不对手机开放。
 
 手机端使用 `GET /state?overview=1` 获取跨项目的目标、创建时间及状态，轮次与评论数组为空。进入具体项目或目标后，`GET /state?project=<id>` 返回该项目的完整记录、评论和执行配置。两种请求均按创建时间倒序返回目标，同秒创建的目标按写入顺序倒排。
 
@@ -38,6 +38,6 @@ GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /project
 
 ## 共享记忆
 
-只有桌面可以调用 `GET /memory`、`POST /memory` 和 `POST /memory/probe`。SQLite 只保存设置、当前库目录名和钥匙串引用。MemoryH 自行管理 `memoryh/store-*` 下的数据与索引。
+只有桌面可以调用 `GET /memory`、`POST /memory` 和 `POST /memory/probe`。SQLite 只保存设置、当前库目录名和凭据引用。macOS 使用钥匙串，Windows 使用 DPAPI 保护 `%APPDATA%\One IDE\keys` 下的密钥文件。`GET /memory` 的 `localModels` 表示是否随包提供本地模型推理组件。MemoryH 自行管理 `memoryh/store-*` 下的数据与索引。
 
 启用后，每个目标通过带独立会话凭据的 stdio 桥访问 `/memory-mcp`。本地服务按需启动一个 MemoryH 进程，按请求顺序转发 MCP，避免并发打开同一份库。更换模型不更改目标会话。启用或停用工具时，在下一轮重新连接对应 ACP 会话。推理和迁移进程随本地服务退出。

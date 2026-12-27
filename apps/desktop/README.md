@@ -2,15 +2,15 @@
 
 Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React 使用 TanStack Query 读取工作区快照，SSE 到达时刷新。启动凭据由 Tauri 私有命令交给当前窗口。
 
-`src/App.tsx` 负责窗口布局、导航和弹窗切换。`src/projects` 负责项目表单、项目导航与目录命令，`src/goals` 负责目标编辑、执行配置、详情、轮次和评论，`src/settings` 负责 Agent、记忆、iPhone 连接和统计。共享请求和界面组件分别位于 `src/api.ts` 和 `src/ui.tsx`。
+`src/App.tsx` 负责窗口布局、导航和弹窗切换。`src/projects` 负责项目表单、项目导航与目录命令，`src/goals` 负责目标编辑、执行配置、详情、轮次和评论，`src/settings` 负责 Agent、记忆、手机连接和统计。共享请求和界面组件分别位于 `src/api.ts` 和 `src/ui.tsx`。[Android 客户端](../android/README.md) 复用同一份构建产物，通过 `src/phone` 访问远程工作区。
 
-「设置」标题右侧可切换跟随系统、浅色、深色，也可切换中文和 English。首次打开时根据系统语言选择中文或英文，手动选择仅保存在本机。桌面和 iPhone 共用 `shared/en.json`，按中文原文查找英文文案。只翻译界面和已知错误，保留项目内容、命令输出和 Agent 回复原文。
+「设置」标题右侧可切换跟随系统、浅色、深色，也可切换中文和 English。首次打开时根据系统语言选择中文或英文，手动选择仅保存在本机。桌面、Android 和 iPhone 共用 `shared/en.json`，按中文原文查找英文文案。只翻译界面和已知错误，保留项目内容、命令输出和 Agent 回复原文。
 
 设置默认打开「本地 Agent」，可查看版本、安装与登录，已安装的 Agent 可在「管理」菜单中刷新状态、重新登录、更新或卸载。「统计分析」按项目和目标展示轮次、运行时长与 Token 用量。
 
-「设置 → 记忆」可以启用或停用 MemoryH。完整记忆的向量、重排和生成模型可分别使用本地部署或 API。配置草稿在切换设置标签时保留，保存后应用到所有项目。
+「设置 → 记忆」可以启用或停用 MemoryH。完整记忆的向量、重排和生成模型可分别配置 API，macOS 上还可选择本地部署。配置草稿在切换设置标签时保留，保存后应用到所有项目。
 
-「设置 → iPhone 连接」按设备管理项目目录和命令权限。目录选择器限定新建与打开操作。命令开关适用于全部已打开的项目，允许查看任务输出，任务以当前电脑用户身份运行。仅向可信设备开放。
+「设置 → 手机连接」按设备管理项目目录和命令权限。目录选择器限定新建与打开操作。命令开关适用于全部已打开的项目，允许查看任务输出，任务以当前电脑用户身份运行。仅向可信设备开放。
 
 「执行记录」显示本轮输入和 Agent 追加的判断、选择、行为与总结。切到「执行过程」可查看本轮的输出和工具调用。展开调用组查看每一步，在预览和 JSON 之间切换，或用「只看失败」定位异常。
 
@@ -19,6 +19,16 @@ Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React
 项目内的目标按「活跃」和「已暂停」分组，组内按创建时间倒序排列。列表底部的「已归档」入口可查看历史目标。取消归档后目标处于暂停状态。点击项目名旁的加号新建目标，空项目也可以用页面中央的「新建目标」按钮。
 
 点击目标名称展开提示词和提醒配置。目标页按本地日期分组，组内从新到旧列出轮次。点击「含评论」可以同时查看评论触发的轮次。右上角的侧栏按钮打开文件树，One CLI 工作区还显示命令和输出标签。侧栏与评论共用右侧空间。Deernova 令牌在 `src/styles`，图标与加载动效取自 `@deernova/material`。
+
+## Windows x64
+
+在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。安装包会包含 PATH 中的 `one.exe`。
+
+检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
+
+Windows 使用系统标题栏，关闭主窗口会退出应用。正式数据位于 `%USERPROFILE%\.one-ide`，开发数据位于 `%USERPROFILE%\.one-ide-test`。MemoryH 支持基础关键词检索和使用外部 API 的完整记忆，密钥由当前 Windows 用户的 DPAPI 保护。内置 Metal 推理组件仅随 macOS 构建。
+
+## macOS
 
 macOS 窗口使用覆盖式标题栏。原生窗口按钮位于最左侧工具栏内，折叠侧栏和切换页面时需要保留这块空间。工具栏用 `data-tauri-drag-region="deep"` 支持拖动，交互控件由 Tauri 自动排除。
 

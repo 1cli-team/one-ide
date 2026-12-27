@@ -82,7 +82,10 @@ func (a *app) loginLocked(parent context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	err = cmd.Run()
+	wait, err := startGroup(cmd)
+	if err == nil {
+		err = wait()
+	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil
 	}

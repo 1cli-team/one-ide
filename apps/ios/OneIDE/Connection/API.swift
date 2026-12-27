@@ -169,7 +169,7 @@ final class API: Sendable {
     if http.statusCode == 401 {
       throw Notice(path == "/pair" ? "配对信息已失效，请在电脑上重新生成。" : "访问已撤销，请移除此电脑并重新配对。")
     }
-    if http.statusCode == 403 { throw Notice("请在电脑的「设置 → iPhone 连接」中检查授权并确认已更新桌面端。") }
+    if http.statusCode == 403 { throw Notice("请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。") }
     if http.statusCode != 200 {
       let error = try? JSONDecoder().decode([String: String].self, from: bytes)
       throw Notice(error?["error"] ?? "电脑未接受请求，请检查连接和权限。")

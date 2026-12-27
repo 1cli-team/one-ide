@@ -449,21 +449,18 @@ func (a *app) startTask(ctx context.Context, k runKey) error {
 	}
 	runCtx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(runCtx, "one", args...)
-	isolate(cmd)
 	r := &taskRun{cmd: cmd, cancel: cancel, done: make(chan struct{}), status: "running", started: time.Now().UnixMilli()}
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, r, r
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	wait, err := startGroup(cmd)
+	if err != nil {
 		cancel()
 		return err
 	}
-	pid := cmd.Process.Pid
 	a.runs[k] = r
 	go func() {
-		err := cmd.Wait()
+		err := wait()
 		cancel()
-		// Ensure no detached grandchild processes survive in the isolated process group.
-		killGroup(pid)
 		a.mu.Lock()
 		r.cancel = nil
 		r.cmd = nil

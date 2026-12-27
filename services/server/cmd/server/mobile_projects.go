@@ -36,8 +36,10 @@ func (a *app) setMobileAccess(p input) error {
 
 func (access mobileAccess) projectPath(relative string) (string, error) {
 	if access.Root == "" {
-		return "", errors.New("请先在电脑的 iPhone 连接设置中为此设备选择项目目录")
+		return "", errors.New("请先在电脑的手机连接设置中为此设备选择项目目录")
 	}
+	// Clients use slash-separated paths even when the desktop is on Windows.
+	relative = filepath.FromSlash(relative)
 	if relative != "" && (!filepath.IsLocal(relative) || filepath.Clean(relative) != relative) {
 		return "", errors.New("请选择授权目录内的文件夹")
 	}

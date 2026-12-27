@@ -21,7 +21,7 @@ import SwiftUI
     if reconnecting {
       return api.computer.usesSharedAddressSpace
         ? tr("请确认手机和电脑已接入同一私有网络（如 Tailscale）。")
-        : tr("请确认两端在同一局域网，并已在电脑上开启 iPhone 连接。")
+        : tr("请确认两端在同一局域网，并已在电脑上开启手机连接。")
     }
     if error is DecodingError { return tr("无法读取电脑返回的数据，请检查两端的应用版本。") }
     return error.localizedDescription

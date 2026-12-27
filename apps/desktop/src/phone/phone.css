@@ -1,0 +1,36 @@
+.phonePair {
+	display: flex;
+	height: 100dvh;
+	background: var(--surface-raised);
+}
+.phonePair .welcome {
+	max-width: 400px;
+	margin: auto;
+	gap: var(--space-4);
+}
+.phonePair label,
+.phonePair .primary {
+	width: 100%;
+	text-align: start;
+}
+.phonePair button,
+.phoneFolders button {
+	min-height: var(--hit-min);
+}
+.phoneFolders > button {
+	max-width: 100%;
+}
+.phoneFolders .scroll {
+	max-height: 48dvh;
+}
+.phoneFolders .clip {
+	text-align: left;
+	flex: 1;
+}
+.phonePreferences {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-4);
+	padding-block: var(--space-5);
+}

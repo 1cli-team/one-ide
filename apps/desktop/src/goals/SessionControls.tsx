@@ -2,6 +2,8 @@ import { tr, language } from "../i18n";
 import { useEffect, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { open } from "@tauri-apps/plugin-dialog";
+import { phone } from "../phone/bridge";
+import { FolderPicker } from "../phone/FolderPicker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, client, type Project } from "../api";
 import { Icon, Loader, Problem, Tip } from "../ui";
@@ -219,10 +221,12 @@ export function SessionControls({
 	locked: boolean;
 }) {
 	const { config, busy, setOptions } = settings;
+	const [choosing, setChoosing] = useState(false);
 	const [error, setError] = useState<unknown>();
 	const path = cwd || project.path;
 	const prefix = project.path.replace(/[\\/]$/, "") + (project.path.includes("\\") ? "\\" : "/");
 	async function select() {
+		if (phone) return setChoosing(true);
 		setError(null);
 		try {
 			const dir = await open({
@@ -240,6 +244,14 @@ export function SessionControls({
 	}
 	return (
 		<div className="sessionControls">
+			{choosing && (
+				<FolderPicker
+					root={project.path}
+					project={project}
+					close={() => setChoosing(false)}
+					choose={(dir) => setCwd(dir === project.path ? "" : dir)}
+				/>
+			)}
 			<div className="sessionBar">
 				<button
 					type="button"

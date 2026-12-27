@@ -2,6 +2,8 @@ import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Tooltip } from "@base-ui/react/tooltip";
 import App from "./App";
+import { phone } from "./phone/bridge";
+import { PhoneSession } from "./phone/Session";
 import { client } from "./api";
 import { initAppearance } from "./settings/Appearance";
 import "./styles/index.css";
@@ -12,7 +14,13 @@ initAppearance();
 createRoot(document.getElementById("root")!).render(
 	<QueryClientProvider client={client}>
 		<Tooltip.Provider delay={500} timeout={300} closeDelay={100}>
-			<App />
+			{phone ? (
+				<PhoneSession>
+					<App />
+				</PhoneSession>
+			) : (
+				<App />
+			)}
 		</Tooltip.Provider>
 	</QueryClientProvider>,
 );

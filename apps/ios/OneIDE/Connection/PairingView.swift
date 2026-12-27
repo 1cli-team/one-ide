@@ -38,7 +38,7 @@ struct PairingView: View {
                 .onChange(of: code) { _, _ in problem = nil }
             } else {
               finder.frame(width: min(proxy.size.width * 0.64, 256))
-              Text(scanning ? tr("对准电脑上的配对二维码") : tr("在电脑端打开「设置 → iPhone 连接」"))
+              Text(scanning ? tr("对准电脑上的配对二维码") : tr("在电脑端打开「设置 → 手机连接」"))
                 .font(.footnote).foregroundStyle(.inkSecondary).multilineTextAlignment(.center)
             }
             if let problem {
@@ -92,7 +92,7 @@ struct PairingView: View {
               TextField("iPhone", text: $name).multilineTextAlignment(.trailing)
             }
             Section(tr("如何连接")) {
-              Text(tr("电脑端首次使用选「开启并配对」，已开启连接时选「配对 iPhone」。"))
+              Text(tr("电脑端首次使用选「开启并配对」，已开启连接时选「配对手机」。"))
               Text(tr("同一局域网可直接扫码。远程使用时，两端都需连接 Tailscale 等私有网络，电脑端选择对应地址。"))
               Text(tr("配对后可自动重连，电脑需保持唤醒并运行 One IDE。"))
             }.font(.subheadline).foregroundStyle(.inkSecondary)

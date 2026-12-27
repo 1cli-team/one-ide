@@ -28,11 +28,24 @@ coverage
 *.ipa
 *.dmg
 
+# Android and Windows signing material and Android exports
+*.jks
+*.keystore
+*.pfx
+/apps/android/key.properties
+*.apk
+*.apk.idsig
+*.aab
+
 # misc
 .DS_Store
 /apps/desktop/src-tauri/target/
 /apps/desktop/src-tauri/gen/
 /apps/desktop/src-tauri/binaries/
 /apps/ios/.build/
+/apps/android/.gradle/
+/apps/android/build/
+/apps/android/local.properties
+/apps/android/.idea/
 xcuserdata/
 *.xcuserstate

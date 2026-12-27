@@ -13,7 +13,7 @@
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
 
-[One goal over time](#one-goal-over-time) · [Download](#download) · [Quick start](#quick-start) · [Pair an iPhone](#pair-an-iphone) · [Build from source](#build-from-source)
+[One goal over time](#one-goal-over-time) · [Download](#download) · [Quick start](#quick-start) · [Pair a phone](#pair-a-phone) · [Build from source](#build-from-source)
 
 </div>
 
@@ -34,9 +34,11 @@ In the sample project `atlas` above, *Speed up the map* and *Review offline sync
 2. **Make the trade-off explicit.** You ask “Would this still work offline?” alongside the proposal. You decide to change only the initial online request and keep the full offline download.
 3. **Check the outcome.** In the next turn, ask the agent to make the change, compare time to first visible trail under the same network conditions, then open a downloaded map offline. Use the results to decide whether to keep improving, pause, or archive the goal.
 
-The **Execution log** keeps the findings and summary for each turn. Open **Process** when you want to check the commands and output behind a number. Your Mac runs the agent. A paired iPhone lets you review progress, comment, and respond to permission requests.
+The **Execution log** keeps the findings and summary for each turn. Open **Process** when you want to check the commands and output behind a number. Your computer runs the agent. A paired Android phone or iPhone lets you review progress, comment, and respond to permission requests.
 
 ## Download
+
+[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. The published preview below covers Apple devices.
 
 [**0.6.0 preview · build 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
 
@@ -50,7 +52,7 @@ To check a download, run `shasum -a 256 <filename>` and compare the result with 
 
 ## Quick start
 
-1. Open a trusted project folder on your Mac. In **Settings → Local agents**, install Codex, Claude, or Antigravity and sign in.
+1. Open a trusted project folder on your computer. In **Settings → Local agents**, install Codex, Claude, or Antigravity and sign in.
 2. Choose **New goal** and select the agent, working directory, and permissions. Name the outcome you want, such as *Speed up the map*. In the prompt, describe what to improve, what to preserve, and how to check the result.
 
    > Help people on mobile see the first trail sooner while keeping the full map available offline. Measure the current load time, identify the most promising change, and wait for my approval before editing code. After each change, repeat the measurement under the same conditions. Record the difference and anything you couldn't verify.
@@ -60,26 +62,30 @@ To check a download, run `shasum -a 256 <filename>` and compare the result with 
 
 Use `@` to reference files or attachments. Pause a goal to stop execution and reminders, or archive it to keep a read-only history. Concurrent goals can edit the same files, so use separate worktrees for overlapping changes.
 
-## Pair an iPhone
+## Pair a phone
 
-Connect both devices to the same local or private network. In **Settings → iPhone** on the Mac, choose an address and select **Turn on and pair**. Scan the one-time code in One IDE on your phone within two minutes. For a simulator on the same Mac, choose `127.0.0.1` and paste the pairing information.
+Connect both devices to the same local or private network. In **Settings → Phone** on the desktop (**iPhone** in older builds), choose an address and select **Turn on and pair**. Scan the one-time code in One IDE on your phone within two minutes. For an iOS simulator on the same Mac, choose `127.0.0.1` and paste the pairing information.
 
-Keep One IDE running on your Mac. A paired phone can see all open projects, run goals, and approve agent requests. Opening new folders and running One CLI commands are separate permissions, both off by default. Revoke access on the Mac if a device is lost.
+Keep One IDE running on your computer. A paired phone can see all open projects, run goals, and approve agent requests. Opening new folders and running One CLI commands are separate permissions, both off by default. Revoke access on the desktop if a device is lost.
 
-## What stays on your Mac
+## What stays on your computer
 
 | Component | What it does |
 | --- | --- |
 | Desktop and local service | Tauri and React display the workspace. A Go process stores projects, turns, and comments in SQLite. One CLI tasks appear when the folder contains `one.manifest.toml`. |
 | Agents | Each goal has its own Agent Client Protocol (ACP) session. Provider CLIs may send project content to their services and incur usage charges. |
-| [MemoryH](https://github.com/dumboai-studio/MemoryH) | Optional shared memory via MCP. Basic memory uses local keyword search. Full memory can use local models or external APIs. All projects share the store. |
-| iPhone | Connects directly to the Mac over TLS. Your Mac keeps working when the phone disconnects. |
+| [MemoryH](https://github.com/dumboai-studio/MemoryH) | Basic memory uses local keyword search. Full memory uses external APIs on Windows. macOS also supports bundled local inference. All projects share the store. |
+| Android and iPhone | Connect directly to the desktop over TLS. The computer keeps working when the phone disconnects. |
 
 The local database is unencrypted. Keep credentials out of prompts, comments, and tool output. External memory APIs receive the text they process. Changing embedding providers can send existing memories for reindexing.
 
 ## Build from source
 
-Use an Apple Silicon Mac with [One CLI](https://github.com/1cli-team/one-cli), Rust stable, rustfmt, uv, and Xcode command line tools. Install Xcode 26 or newer for macOS packaging. Review `mise.toml` before trusting the checkout.
+Install [One CLI](https://github.com/1cli-team/one-cli) and review `mise.toml` before trusting the checkout.
+
+- **Windows x64** requires Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite. Run `one run package` on Windows for an NSIS installer in `apps/desktop/src-tauri/target/release/bundle/nsis/`.
+- **Android 10+** requires SDK Platform 35 and Build-Tools 34.0.0. After setup run `one run android-build` for [the debug APK](apps/android/README.md). The phone uses the shared React interface and a native pinned HTTPS connection.
+- **Apple Silicon Mac** requires Rust stable, rustfmt, uv and Xcode command line tools. Install Xcode 26 or newer for macOS packaging.
 
 ```sh
 one mise trust ./mise.toml
@@ -87,7 +93,7 @@ one run setup
 one run dev
 ```
 
-The first desktop build compiles MemoryH and llama.cpp. Development data lives in `~/.one-ide-test/`. To run on a physical iPhone, open `apps/ios/OneIDE.xcodeproj` in Xcode, select your development team, set a unique bundle identifier if needed, and run the OneIDE scheme on your device.
+The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development data lives in `~/.one-ide-test/`. To run on a physical iPhone, open `apps/ios/OneIDE.xcodeproj` in Xcode, select your development team, set a unique bundle identifier if needed, and run the OneIDE scheme on your device.
 
 <details>
 <summary>Build, check and package commands</summary>
@@ -97,6 +103,9 @@ The first desktop build compiles MemoryH and llama.cpp. Development data lives i
 | `one run check` | TypeScript, lint, formatting and Go vet |
 | `one run smoke` | Ten smoke scenarios using a temporary workspace and a controlled ACP peer |
 | `one run build` | Desktop web assets and standalone Go service |
+| `one run windows-server` | Windows x64 Go service with SQLite, cross-compiled with Zig on macOS |
+| `one run android-check` | Android Lint |
+| `one run android-package` | Unsigned release APK |
 | `one run ios-build` | Debug app for iOS Simulator |
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |

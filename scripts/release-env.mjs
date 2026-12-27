@@ -1,9 +1,10 @@
 import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Keep the builder's Cargo registry and source paths out of panic messages.
 export function releaseEnv() {
-  const root = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+  const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
   const flags =
     process.env.CARGO_ENCODED_RUSTFLAGS ?? process.env.RUSTFLAGS?.trim().replace(/\s+/g, "\x1f");
   const remaps = [`--remap-path-prefix=${homedir()}=~`, `--remap-path-prefix=${root}=.`];

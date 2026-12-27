@@ -1,0 +1,11 @@
+{
+	"bundle": {
+		"targets": ["nsis"],
+		"externalBin": [
+			"binaries/one-ide-server",
+			"binaries/one",
+			"binaries/memoryh-mcp",
+			"binaries/memoryh-migrate"
+		]
+	}
+}

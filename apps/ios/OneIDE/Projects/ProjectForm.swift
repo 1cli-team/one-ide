@@ -23,7 +23,7 @@ struct ProjectForm: View {
       Form {
         if root.isEmpty {
           Section {
-            Text(tr("请在电脑的「设置 → iPhone 连接」中为这台手机选择项目目录。"))
+            Text(tr("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。"))
             Button(tr("重新读取")) { Task { await board.refresh() } }
           }
         } else {

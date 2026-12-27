@@ -13,11 +13,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 )
+
+const localModels = runtime.GOOS != "windows"
 
 // All goal sessions use one owner of the MemoryH directory. No model
 // credentials or directory handles are passed to ACP adapters.
@@ -63,6 +66,12 @@ func (m *memoryService) init(a *app, bin string) error {
 	cfg := memorySettings{memoryConfig: memoryConfig{Mode: "full", Embed: local, Rank: local, LLM: local}}
 	cfg.Embed.Dimension = 1024
 	cfg.Rank.Dialect = "rerank_score"
+	if !localModels {
+		cfg.Mode = "basic"
+		for _, model := range cfg.models() {
+			model.Source = "api"
+		}
+	}
 	var raw []byte
 	err := m.db.QueryRow("SELECT config FROM memory_settings WHERE id=1").Scan(&raw)
 	if err == nil {
@@ -104,7 +113,7 @@ func (m *memoryService) release() {
 func (m *memoryService) progress(s string) { m.stage.Store(&s) }
 func (m *memoryService) status() object {
 	s := m.active.Load()
-	return object{"config": s.memoryConfig, "stage": m.stage.Load(), "hasData": s.Store != ""}
+	return object{"config": s.memoryConfig, "stage": m.stage.Load(), "hasData": s.Store != "", "localModels": localModels}
 }
 func (c memoryConfig) space() string {
 	if c.Mode == "basic" {
@@ -141,6 +150,9 @@ func (c *memoryConfig) validate() error {
 		return errors.New("无效记忆模式")
 	}
 	for _, v := range c.models() {
+		if !localModels && c.Enabled && c.Mode == "full" && v.Source == "local" {
+			return errors.New("未安装本地推理组件")
+		}
 		if v.Source != "local" && v.Source != "api" {
 			return errors.New("无效模型来源")
 		}

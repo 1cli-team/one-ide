@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application' version '8.7.3'
+}
+
+// The checked-in desktop icon is generated from the same mark as the app.
+def launcher = tasks.register('prepareLauncher', Sync) {
+    from '../desktop/src-tauri/icons/icon.png'
+    into layout.buildDirectory.dir('generated/launcher/drawable-nodpi')
+}
+
+android {
+    namespace 'dev.onecli.ide'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'dev.onecli.ide'
+        minSdk 29
+        targetSdk 35
+        versionName '0.6.0'
+        versionCode 19
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir '../desktop/dist'
+    sourceSets.main.assets.srcDir '../../shared/licenses'
+    sourceSets.main.res.srcDir layout.buildDirectory.dir('generated/launcher')
+}
+
+preBuild.dependsOn(launcher)
+
+dependencies {
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+}

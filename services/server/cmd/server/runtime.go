@@ -17,7 +17,11 @@ import (
 // Resolve only packages under this installation. Never fall back to PATH or
 // an inherited user override for either authentication or execution.
 func cliPath(dir, name string) (string, error) {
-	platform := runtime.GOOS + "-" + map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	osName := runtime.GOOS
+	if osName == "windows" {
+		osName = "win32"
+	}
+	platform := osName + "-" + map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
 	modules := filepath.Join(dir, "node_modules")
 	var path string
 	switch name {
@@ -37,8 +41,11 @@ func cliPath(dir, name string) (string, error) {
 	case antigravityID:
 		path = filepath.Join(dir, antigravityBinary)
 	}
+	if path != "" && runtime.GOOS == "windows" {
+		path += ".exe"
+	}
 	file, err := os.Stat(path)
-	if err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0111 == 0 {
+	if err != nil || !file.Mode().IsRegular() || (runtime.GOOS != "windows" && file.Mode().Perm()&0111 == 0) {
 		return "", errors.New("找不到受管 CLI，请在设置中重新安装")
 	}
 	return path, nil
@@ -114,7 +121,6 @@ func validateInstall(parent context.Context, dir, name string) error {
 	if err != nil {
 		return err
 	}
-	isolate(cmd)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -124,10 +130,11 @@ func validateInstall(parent context.Context, dir, name string) error {
 	if err != nil {
 		return err
 	}
-	if err = cmd.Start(); err != nil {
+	wait, err := startGroup(cmd)
+	if err != nil {
 		return errors.New("无法启动 ACP 服务")
 	}
-	defer func() { cancel(); cmd.Wait() }()
+	defer func() { cancel(); wait() }()
 	probe := &session{a: &app{changed: make(chan struct{})}, ctx: ctx}
 	conn := acp.NewClientSideConnection(probe, in, out)
 	result, err := conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber})

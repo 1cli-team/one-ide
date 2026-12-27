@@ -191,11 +191,13 @@ func installNPM(ctx context.Context, stage, name string) (string, error) {
 	pkg := "@agentclientprotocol/" + adapter(name)
 	cmd := exec.CommandContext(ctx, "one", "mise", "exec", "node@24.21.0", "--", "npm", "install", "--prefix", stage, "--save-exact", "--include=optional", "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org", pkg+"@latest")
 	cmd.Dir = stage
+	isolate(cmd)
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("安装 %s 失败，请检查 One CLI 和 npm 网络连接：%w", pkg, err)
 	}
 	cmd = exec.CommandContext(ctx, "one", "mise", "exec", "node@24.21.0", "--", "node", "-p", "process.execPath")
 	cmd.Dir = stage
+	isolate(cmd)
 	node, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -257,9 +259,13 @@ func installAntigravity(ctx context.Context, stage string) (string, error) {
 	}
 	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
 	item := manifest.Distribution.Binary[runtime.GOOS+"-"+arch]
+	command := "./" + antigravityBinary
+	if runtime.GOOS == "windows" {
+		command = "./cli_windows_" + map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH] + ".exe"
+	}
 	if manifest.ID != "antigravity-acp" || manifest.Version == "" ||
 		!strings.HasPrefix(item.Archive, "https://storage.googleapis.com/antigravity-public/antigravity-cli/") ||
-		item.Cmd != "./"+antigravityBinary || !slices.Equal(item.Args, antigravityArgs) {
+		item.Cmd != command || !slices.Equal(item.Args, antigravityArgs) {
 		return "", errors.New("当前平台没有符合 Antigravity 原生 ACP 启动要求的安装包")
 	}
 	data, err := download(ctx, item.Archive)
@@ -271,7 +277,8 @@ func installAntigravity(ctx context.Context, stage string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(f.Name())
+	archive := f.Name()
+	defer os.Remove(archive)
 	defer f.Close()
 	sum := sha256.New()
 	if _, err = io.Copy(io.MultiWriter(f, sum), io.LimitReader(data, 1<<30)); err != nil {
@@ -279,6 +286,13 @@ func installAntigravity(ctx context.Context, stage string) (string, error) {
 	}
 	if fmt.Sprintf("%x", sum.Sum(nil)) != item.SHA256 {
 		return "", errors.New("Antigravity 安装包校验失败")
+	}
+	if runtime.GOOS == "windows" {
+		// Windows distributes the checksum-verified executable directly.
+		if err = f.Close(); err != nil {
+			return "", err
+		}
+		return manifest.Version, os.Rename(archive, filepath.Join(stage, antigravityBinary+".exe"))
 	}
 	if _, err = f.Seek(0, 0); err != nil {
 		return "", err

@@ -56,6 +56,12 @@ fn main() {
             let exe = std::env::current_exe()?
                 .with_file_name(format!("one-ide-server{}", std::env::consts::EXE_SUFFIX));
             let mut command = Command::new(exe);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x08000000;
+                command.creation_flags(CREATE_NO_WINDOW);
+            }
             command.arg("--desktop");
             if cfg!(debug_assertions) {
                 command.arg("--dev");

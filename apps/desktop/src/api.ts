@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
+import { phone, phoneRequest } from "./phone/bridge";
 
 export interface Project {
 	id: string;
@@ -91,6 +92,7 @@ export interface Entry {
 	attachments?: Attachment[];
 }
 export interface State {
+	mobile?: { root: string; commands: boolean };
 	projects: Project[];
 	project: string;
 	goals: Goal[];
@@ -102,19 +104,25 @@ export const client = new QueryClient({
 	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 });
 let refreshTimer: number | undefined;
+function invalidateWorkspace(cancelRefetch: boolean) {
+	void client.invalidateQueries(
+		{
+			predicate: ({ queryKey }) =>
+				["state", "usage", "runs", "tools"].includes(String(queryKey[0])),
+		},
+		{ cancelRefetch },
+	);
+}
 export const refresh = () => {
 	if (refreshTimer != null) return;
 	refreshTimer = window.setTimeout(() => {
 		refreshTimer = undefined;
-		void Promise.all(
-			["state", "usage", "runs", "tools"].map((key) =>
-				client.invalidateQueries({ queryKey: [key] }),
-			),
-		);
+		invalidateWorkspace(true);
 	}, 80);
 };
 let connection: Promise<{ url: string; token: string }> | undefined;
 async function request(path: string, body?: unknown, signal?: AbortSignal) {
+	if (phone) return phoneRequest(path, body, signal);
 	if (!connection) {
 		connection = invoke<{ url: string; token: string }>("connection").catch((err) => {
 			connection = undefined;
@@ -158,6 +166,19 @@ export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blo
 	return res.blob();
 }
 export function subscribe() {
+	if (phone) {
+		// Mobile listeners do not expose desktop SSE. Reuse query invalidation
+		// and leave any in-flight fetch intact on a slow connection.
+		const sync = () => {
+			if (!document.hidden) invalidateWorkspace(false);
+		};
+		const timer = window.setInterval(sync, 4000);
+		document.addEventListener("visibilitychange", sync);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", sync);
+		};
+	}
 	const controller = new AbortController();
 	async function connect() {
 		try {

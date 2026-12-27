@@ -176,13 +176,35 @@ run = "node scripts/release.mjs --preview"
 
 [tasks.smoke]
 depends = ["//:memory-core"]
-run = "cd services/server && go build -o bin/server ./cmd/server && cd ../.. && node scripts/smoke.mjs"
+run = "cd services/server && go build -o bin/ ./cmd/server && cd ../.. && node scripts/smoke.mjs"
 [tasks.launch]
 run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
+run_windows = 'start "" "apps\desktop\src-tauri\target\release\one-ide.exe"'
 
 [tasks.prod]
 depends = ["//:package"]
 run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
+run_windows = 'start "" "apps\desktop\src-tauri\target\release\one-ide.exe"'
+
+[tasks.android-build]
+dir = 'apps/android'
+depends = ['//:desktop:build']
+run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assembleDebug'
+
+[tasks.android-check]
+dir = 'apps/android'
+depends = ['//:desktop:build']
+run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon lintDebug'
+
+[tasks.android-package]
+dir = 'apps/android'
+depends = ['//:desktop:build']
+run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assembleRelease'
+
+[tasks.windows-server]
+dir = 'services/server'
+run = 'one mise exec zig@0.14.1 -- env GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="zig cc -target x86_64-windows-gnu" go build -trimpath -o bin/one-ide-server.exe ./cmd/server'
+run_windows = 'go build -trimpath -o bin/one-ide-server.exe ./cmd/server'
 
 [tasks.ios-build]
 dir = 'apps/ios'

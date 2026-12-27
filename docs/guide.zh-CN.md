@@ -8,7 +8,11 @@ Antigravity 直接使用 [Google 官方 CLI 的原生 ACP 服务](https://antigr
 
 ## 开发
 
-桌面版在 Apple Silicon Mac 上开发。安装 [One CLI](https://github.com/1cli-team/one-cli)、Rust stable（含 rustfmt）、uv 和 Xcode 命令行工具。One CLI 通过 mise 管理 Go、Node.js 和 pnpm。首次安装和构建需要联网。打包 macOS 应用和编译 iPhone 客户端还需完整的 Xcode。
+桌面开发需要 [One CLI](https://github.com/1cli-team/one-cli) 和 Rust stable（含 rustfmt）。One CLI 通过 mise 管理 Go、Node.js 和 pnpm。首次安装和构建需要联网。
+
+- [Windows x64](../apps/desktop/README.md#windows-x64) 需要 MSVC、Windows SDK、WebView2 和用于 CGO 的 MinGW-w64 GCC。
+- Apple Silicon Mac 需要 uv 和 Xcode 命令行工具。打包 macOS 应用和编译 iPhone 客户端还需完整的 Xcode。
+- [Android](../apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。只构建手机端时，运行 `one run setup` 和 `one run android-build` 即可。
 
 在仓库根目录检查 `mise.toml` 中的工具版本和任务。首次克隆后，确认配置可信再执行第一行，之后只需按需安装依赖和启动开发版。
 
@@ -18,7 +22,7 @@ one run setup
 one run dev
 ```
 
-首次构建会编译 MemoryH 和 llama.cpp。开发版和正式版使用不同的数据目录。项目结构和平台说明见 [macOS 桌面端](../apps/desktop/README.md)、[本地服务](../services/server/README.md) 和 [iPhone 客户端](../apps/ios/README.md)。
+首次桌面构建会编译 MemoryH，macOS 还会编译 llama.cpp。开发版和正式版使用不同的数据目录。项目结构和平台说明见 [macOS 和 Windows 桌面端](../apps/desktop/README.md)、[本地服务](../services/server/README.md)、[Android 客户端](../apps/android/README.md) 和 [iPhone 客户端](../apps/ios/README.md)。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -27,8 +31,12 @@ one run dev
 | `one run check` | 检查 TypeScript、格式、前端 lint 和 Go vet |
 | `one run build` | 构建 React 静态资源和独立 Go 服务 |
 | `one run smoke` | 在临时目录中运行全仓固定的 10 条关键冒烟用例，使用真实 One CLI 和可控的本地 ACP 对端 |
-| `one run memoryh` | 单独构建 MemoryH、迁移工具和本地 Metal 推理组件。桌面构建自动执行相同流程 |
-| `one run package` | 使用 Xcode 26 或更新版本编译分层图标并生成 macOS 应用，未做 Developer ID 签名及公证 |
+| `one run memoryh` | 构建 MemoryH 和迁移工具，macOS 还会构建本地 Metal 推理组件 |
+| `one run package` | Windows x64 生成 NSIS 安装包，macOS 使用 Xcode 26 或更新版本生成应用 |
+| `one run windows-server` | 生成 Windows x64 服务，macOS 上通过 Zig 交叉构建 |
+| `one run android-build` | 构建可安装的调试 APK |
+| `one run android-package` | 构建未签名发布 APK |
+| `one run android-check` | 检查 Android 原生代码与资源 |
 | `one run launch` | 打开已打包的应用 |
 | `one run ios-build` | 编译 SwiftUI 模拟器客户端 |
 | `one run ios-launch` | 在已启动的 iPhone 17 Pro 模拟器中安装并启动 |
@@ -37,7 +45,7 @@ one run dev
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 Mac DMG、未签名真机 IPA、模拟器 ZIP 和 SHA256SUMS。无需 Apple 开发团队，不自动上传。 |
 | `one run release` | 在 `dist/<版本>-<构建号>/` 生成本机试用 DMG、iPhone 开发版 IPA 和 SHA256SUMS。校验两端版本、签名以及磁盘映像，不上传。 |
 
-应用位于 `apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app`。`one run package` 和本地试用版会将 PATH 中的 `one` 与工作区的 Go 服务一起打包。
+桌面打包会将 PATH 中的 One CLI 与工作区的 Go 服务一起打包。产物位于 `apps/desktop/src-tauri/target/release/bundle/` 下，Windows 安装包在 `nsis/` 目录，Mac 应用为 `macos/One IDE.app`。
 
 GitHub 预览版使用 `one run release-preview`。它在临时副本中将本机 CLI 替换为 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的 Apple Silicon 发行版，解压前核对 SHA-256，并带上归档中的 mise 许可。三个应用包都会检查是否残留打包者的用户目录或仓库路径。只发布 `preview/` 中的三个归档和校验清单，开发签名 IPA 留在本机。
 
@@ -48,7 +56,7 @@ GitHub 预览版使用 `one run release-preview`。它在临时副本中将本�
 在桌面「设置 → 记忆」启用 [MemoryH](https://github.com/dumboai-studio/MemoryH)。默认关闭。启用后，所有项目的目标共享本机的一份记忆库。Agent 通过 MCP 自主召回和记录长期偏好、项目决策。One IDE 不会把整段会话或评论批量写入记忆。项目标识用于区分决策，项目之间没有访问隔离。
 
 - **基础记忆**使用本地关键词检索，不下载模型。
-- **完整记忆**支持语义检索、重排和记忆蒸馏。三项独立选择本地部署或 API。全本地首次下载约 2.4 GiB。Qwen 文件从 Hugging Face 或 ModelScope 下载并核对固定哈希。Yuanbao 分词器和社区量化权重需要访问 Hugging Face，权重首次下载时记录 LFS 文件的 SHA-256。模型文件缓存在 `~/.one-ide/memoryh/models`。
+- **完整记忆**支持语义检索、重排和记忆蒸馏。Windows 上三项均使用 API，macOS 上每项还可以选择本地部署。全本地首次下载约 2.4 GiB。Qwen 文件从 Hugging Face 或 ModelScope 下载并核对固定哈希。Yuanbao 分词器和社区量化权重需要访问 Hugging Face，权重首次下载时记录 LFS 文件的 SHA-256。模型文件缓存在 `~/.one-ide/memoryh/models`。
 
 | 功能 | 本地部署 | API |
 | --- | --- | --- |
@@ -56,17 +64,17 @@ GitHub 预览版使用 `one run release-preview`。它在临时副本中将本�
 | 重排 | Yuanbao-Reranker-0.6B Q8 | Rerank / Score 概率分数，或 vLLM、SGLang 兼容的 completions，后两种还需下载分词器 |
 | 生成 | Qwen3.5-2B Q4 | 支持结构化输出的 OpenAI 兼容 chat/completions |
 
-API 地址填写服务的基础路径，如 `https://example.com/v1`。仅回环地址可用 HTTP。各项可分别用示例文本测试连接。密钥保存在 macOS 钥匙串。启用 API 后，对应服务会收到处理所需的查询或记忆内容。改用外接向量模型时，重建索引会将历史记忆发给该服务。
+API 地址填写服务的基础路径，如 `https://example.com/v1`。各项可分别用示例文本测试连接。密钥由 macOS 钥匙串或 Windows 当前用户的 DPAPI 保护。启用 API 后，对应服务会收到处理所需的查询或记忆内容。改用外接向量模型时，重建索引会将历史记忆发给该服务。
 
-切换模式或向量空间时，One IDE 在新目录回放历史记录，验证新库可写后切换。原库仍占用本机磁盘，停用记忆不会删除库或缓存。桌面构建从固定版本源码编译 MemoryH 和 llama.cpp，缓存保存在 `.one/`。最终应用自带推理组件，无需用户安装构建工具。
+切换模式或向量空间时，One IDE 在新目录回放历史记录，验证新库可写后切换。原库仍占用本机磁盘，停用记忆不会删除库或缓存。桌面构建从固定版本源码编译 MemoryH，macOS 还会编译并随包提供 llama.cpp，构建缓存保存在 `.one/`。
 
-## iPhone 直连
+## Android 和 iPhone 直连
 
-手机与电脑接入同一局域网或私有虚拟网络。在桌面端「设置 → iPhone 连接」选择网络地址，首次点击「开启并配对」，已开启时点击「配对 iPhone」。手机用 One IDE 扫描一次性二维码。已配对手机可浏览全部已打开项目、管理目标、查看执行记录、参与讨论、批准 Agent 请求并查看统计。服务默认关闭，不需要 One IDE 云端服务。
+手机与电脑接入同一局域网或私有虚拟网络。在桌面端「设置 → 手机连接」选择网络地址，首次点击「开启并配对」，已开启时点击「配对手机」。手机用 One IDE 扫描一次性二维码。已配对手机可浏览全部已打开项目、管理目标、查看执行记录、参与讨论、批准 Agent 请求并查看统计。服务默认关闭，不需要 One IDE 云端服务。
 
 桌面端可逐台授予或撤销两项权限。选择项目目录后，手机可以在其范围内打开项目或用 One CLI 创建工作区。允许命令后，可在所有已打开项目中运行和停止 One CLI 命令、查看近期输出。两项权限默认关闭，已有配对也需手动开启。移除目录不会移除已打开的项目，关闭命令权限不会停止已启动的任务。要使设备凭据失效，请点击「撤销访问」。
 
-详见 [iOS 安装、签名和连接说明](../apps/ios/README.md)。选择局域网即可在两端之间直连。若使用 Tailscale，网络本身可能使用[协调服务和中继](https://tailscale.com/kb/1232/derp-servers)。使用厂商 Agent 仍可能访问其模型服务。
+安装、签名和连接说明见 [Android](../apps/android/README.md) 和 [iOS](../apps/ios/README.md)。选择局域网即可在两端之间直连。若使用 Tailscale，网络本身可能使用[协调服务和中继](https://tailscale.com/kb/1232/derp-servers)。使用厂商 Agent 仍可能访问其模型服务。
 
 ## 使用
 

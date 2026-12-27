@@ -390,7 +390,6 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 		return init, err
 	}
 	cmd.Dir = dir
-	isolate(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return init, err
@@ -399,7 +398,8 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 	if err != nil {
 		return init, err
 	}
-	if err = cmd.Start(); err != nil {
+	wait, err := startGroup(cmd)
+	if err != nil {
 		return init, err
 	}
 	done := make(chan struct{})
@@ -412,7 +412,7 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 		<-s.conn.Done()
 		stdin.Close()
 		s.stop()
-		cmd.Wait()
+		wait()
 		if s.goal == "" {
 			return
 		}

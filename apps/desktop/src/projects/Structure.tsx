@@ -104,13 +104,23 @@ function command(t: Task) {
 	return "one run " + t.operation + (t.module ? " -p " + t.module : "");
 }
 
-export function Structure({ project, close }: { project: Project; close: () => void }) {
+export function Structure({
+	project,
+	close,
+	allowCommands,
+}: {
+	project: Project;
+	close: () => void;
+	allowCommands: boolean;
+}) {
 	const { id } = project;
 	const tasks = useQuery({
+		enabled: allowCommands,
 		queryKey: ["tasks", id],
 		queryFn: () => api<Task[] | null>("/projects/tasks?project=" + encodeURIComponent(id)),
 	});
 	const runs = useQuery({
+		enabled: allowCommands,
 		queryKey: ["runs", id],
 		queryFn: () => api<Run[]>("/projects/runs?project=" + encodeURIComponent(id)),
 		refetchInterval: (q) => (q.state.data?.some(active) ? 700 : false),
@@ -119,12 +129,13 @@ export function Structure({ project, close }: { project: Project; close: () => v
 		mutationFn: async () => {
 			await Promise.all([
 				client.invalidateQueries({ queryKey: ["tree", id] }),
-				tasks.refetch(),
-				runs.refetch(),
+				allowCommands && tasks.refetch(),
+				allowCommands && runs.refetch(),
 			]);
 		},
 	});
-	const showCommands = tasks.data != null || tasks.isError || !!runs.data?.length;
+	const showCommands =
+		allowCommands && (tasks.data != null || tasks.isError || !!runs.data?.length);
 	const [commands, setCommands] = useState(false);
 	return (
 		<aside className="workspace" aria-label={tr("目录与命令")}>
@@ -143,7 +154,7 @@ export function Structure({ project, close }: { project: Project; close: () => v
 						<span className="filesHeading">{tr("文件")}</span>
 					)}
 					<div className="actions push">
-						{tasks.isPending && <Loader />}
+						{tasks.isLoading && <Loader />}
 						<Action
 							name="regenerate"
 							label={tr("刷新目录和命令")}

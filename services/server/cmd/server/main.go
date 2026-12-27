@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -153,10 +154,18 @@ func main() {
 	must(os.MkdirAll(home, 0700))
 	bin, err := os.Executable()
 	must(err)
-	os.Setenv("PATH", strings.Join([]string{filepath.Dir(bin), os.Getenv("PATH"), filepath.Join(os.Getenv("HOME"), ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin"}, string(os.PathListSeparator)))
+	paths := []string{filepath.Dir(bin), os.Getenv("PATH")}
+	if runtime.GOOS != "windows" {
+		paths = append(paths, filepath.Join(user, ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin")
+	}
+	os.Setenv("PATH", strings.Join(paths, string(os.PathListSeparator)))
+	dbPath := filepath.ToSlash(filepath.Join(home, "one-ide.db"))
+	if runtime.GOOS == "windows" && !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
 	dbURI := (&url.URL{
 		Scheme:   "file",
-		Opaque:   filepath.ToSlash(filepath.Join(home, "one-ide.db")),
+		Path:     dbPath,
 		RawQuery: "_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=on&_busy_timeout=5000&_txlock=immediate",
 	}).String()
 	db, err := sql.Open("sqlite3", dbURI)
@@ -572,6 +581,7 @@ func one(ctx context.Context, dir string, args ...string) (any, error) {
 
 func oneJSON(ctx context.Context, dir string, value any, args ...string) error {
 	cmd := exec.CommandContext(ctx, "one", append(args, "-o", "json")...)
+	isolate(cmd)
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

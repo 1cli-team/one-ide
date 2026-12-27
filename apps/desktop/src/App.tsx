@@ -4,6 +4,9 @@ import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, type State } from "./api";
+import { phone } from "./phone/bridge";
+import { ForgetComputer } from "./phone/Session";
+import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
@@ -15,7 +18,7 @@ import { Comments } from "./goals/Comments";
 import { Settings } from "./settings/Settings";
 import mark from "./one.svg";
 
-type Modal = "create" | "goal" | "edit" | "";
+type Modal = "open" | "create" | "goal" | "edit" | "";
 const compactWindow = matchMedia("(max-width: 1199px)");
 const sideWindow = matchMedia("(max-width: 939px)");
 const narrowWindow = matchMedia("(max-width: 680px)");
@@ -47,7 +50,8 @@ export default function App() {
 	const [narrowList, setList] = useState(true);
 	const state = useQuery({
 		queryKey: ["state", project],
-		queryFn: () => api<State>("/state?project=" + encodeURIComponent(project)),
+		queryFn: ({ signal }) =>
+			api<State>("/state?project=" + encodeURIComponent(project), undefined, signal),
 	});
 	// Empty projects have no goal list, leaving more room for a docked sidebar.
 	const overlay = useSyncExternalStore(subscribeLayout, () =>
@@ -96,11 +100,12 @@ export default function App() {
 		setList(true);
 	};
 	const pick = useMutation({
-		mutationFn: async () => {
-			const path = await open({ directory: true });
-			if (path) selectProject((await api("/projects/open", { path })).id);
+		mutationFn: async (remote?: string) => {
+			const path = remote ?? (await open({ directory: true }));
+			if (path !== null) selectProject((await api("/projects/open", { path })).id);
 		},
 	});
+	const openProject = () => (phone ? show("open") : pick.mutate());
 	const retryGoal = useMutation({
 		mutationFn: (id: string) => api("/goals/start", { id }),
 		onSuccess: () => setTurnId(""),
@@ -110,6 +115,31 @@ export default function App() {
 		setEditingGoalId("");
 	};
 	const d = state.data;
+	const root = d?.mobile?.root;
+	const mayAdd = !phone || !!root;
+	useEffect(() => {
+		if (!phone) return;
+		function back(event: Event) {
+			const popup = document.querySelector('[role="menu"], [role="listbox"]');
+			const dialogs = document.querySelectorAll<HTMLButtonElement>(
+				'.sheet [aria-label="' + tr("关闭") + '"]',
+			);
+			if (popup)
+				(document.activeElement ?? document).dispatchEvent(
+					new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+				);
+			else if (dialogs.length) dialogs[dialogs.length - 1].click();
+			else if (settings) setSettings(false);
+			else if (side) setSide(false);
+			else if (drawer) setPanel("closed");
+			else if (turnId && !narrowList) setTurnId("");
+			else if (!narrowList && narrowWindow.matches) setList(true);
+			else return;
+			event.preventDefault();
+		}
+		window.addEventListener("phoneback", back);
+		return () => window.removeEventListener("phoneback", back);
+	}, [settings, side, drawer, turnId, narrowList]);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -143,10 +173,11 @@ export default function App() {
 			<div className="empty" data-tauri-drag-region>
 				{state.error ? (
 					<>
-						<h1>{tr("无法连接本地服务")}</h1>
+						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
 						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
 							{tr("重试连接")}
 						</Button>
+						{phone && <ForgetComputer />}
 					</>
 				) : (
 					<Loader />
@@ -226,7 +257,7 @@ export default function App() {
 			{tr("设置")}
 		</button>
 	);
-	const projectButtons = (
+	const projectButtons = mayAdd && (
 		<>
 			<button className={!current ? "primary" : "nav"} onClick={() => show("create")}>
 				<Icon name="plus" />
@@ -235,7 +266,7 @@ export default function App() {
 			<Button
 				busy={pick.isPending}
 				className={!current ? "secondary" : "nav"}
-				onClick={() => pick.mutate()}
+				onClick={openProject}
 			>
 				<Icon name="folder" />
 				{tr("打开项目")}
@@ -305,31 +336,33 @@ export default function App() {
 						<div className="group projectGroup">
 							<span>{tr("项目")}</span>
 							<span className="actions push">
-								<Menu.Root>
-									<Tip label={tr("添加项目")}>
-										<Menu.Trigger
-											className="icon"
-											aria-label={tr("添加项目")}
-											disabled={pick.isPending}
-										>
-											<Icon name="plus" />
-										</Menu.Trigger>
-									</Tip>
-									<Menu.Portal>
-										<Menu.Positioner className="over" sideOffset={4} align="end">
-											<Menu.Popup className="menu goalMenu" aria-label={tr("添加项目")}>
-												<Menu.Item className="option" onClick={() => pick.mutate()}>
-													<Icon name="folder" />
-													{tr("打开项目")}
-												</Menu.Item>
-												<Menu.Item className="option" onClick={() => show("create")}>
-													<Icon name="plus" />
-													{tr("新建项目")}
-												</Menu.Item>
-											</Menu.Popup>
-										</Menu.Positioner>
-									</Menu.Portal>
-								</Menu.Root>
+								{mayAdd && (
+									<Menu.Root>
+										<Tip label={tr("添加项目")}>
+											<Menu.Trigger
+												className="icon"
+												aria-label={tr("添加项目")}
+												disabled={pick.isPending}
+											>
+												<Icon name="plus" />
+											</Menu.Trigger>
+										</Tip>
+										<Menu.Portal>
+											<Menu.Positioner className="over" sideOffset={4} align="end">
+												<Menu.Popup className="menu goalMenu" aria-label={tr("添加项目")}>
+													<Menu.Item className="option" onClick={openProject}>
+														<Icon name="folder" />
+														{tr("打开项目")}
+													</Menu.Item>
+													<Menu.Item className="option" onClick={() => show("create")}>
+														<Icon name="plus" />
+														{tr("新建项目")}
+													</Menu.Item>
+												</Menu.Popup>
+											</Menu.Positioner>
+										</Menu.Portal>
+									</Menu.Root>
+								)}
 							</span>
 						</div>
 						<nav className="scroll padded">
@@ -367,7 +400,13 @@ export default function App() {
 						<div className="welcome">
 							<img className="brand" src={mark} alt="" />
 							<h1>One IDE</h1>
-							<p>{tr("从本地打开项目，或用 One CLI 创建新项目。")}</p>
+							<p>
+								{!phone
+									? tr("从本地打开项目，或用 One CLI 创建新项目。")
+									: mayAdd
+										? tr("选择项目目录")
+										: tr("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。")}
+							</p>
 							<div className="actions">{projectButtons}</div>
 							{settingsButton}
 						</div>
@@ -485,10 +524,20 @@ export default function App() {
 				)}
 				{current && (
 					<Reveal open={filesOpen} className="rightPane toolsPane" id="projectTools">
-						<Structure key={current.id} project={current} close={closePanel} />
+						<Structure
+							key={current.id}
+							project={current}
+							close={closePanel}
+							allowCommands={!phone || !!d.mobile?.commands}
+						/>
 					</Reveal>
 				)}
-				{modal === "create" && <ProjectForm close={close} select={selectProject} />}
+				{modal === "open" && root && (
+					<FolderPicker root={root} close={close} choose={(path) => pick.mutate(path)} />
+				)}
+				{modal === "create" && mayAdd && (
+					<ProjectForm root={root} close={close} select={selectProject} />
+				)}
 
 				{current && (modal === "goal" || (modal === "edit" && editingGoal)) && (
 					<GoalForm
@@ -509,7 +558,7 @@ export default function App() {
 				)}
 				<Reveal open={state.isError} className="offlineLayer">
 					<Button busy={state.isFetching} className="offline" onClick={() => state.refetch()}>
-						{tr("本地服务连接中断，重试")}
+						{phone ? tr("连接中断，正在重连…") : tr("本地服务连接中断，重试")}
 					</Button>
 				</Reveal>
 			</main>

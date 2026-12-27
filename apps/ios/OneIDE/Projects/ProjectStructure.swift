@@ -37,7 +37,7 @@ struct ProjectStructure: View {
         if !old.isEmpty { Section(tr("最近运行")) { ForEach(old) { task in commandRow(task) } } }
       } else if files?.contains(where: { $0.name == "one.manifest.toml" }) == true {
         Section("One CLI") {
-          Text(tr("运行命令需在电脑端「iPhone 连接」中授权。")).font(.footnote).foregroundStyle(.inkSecondary)
+          Text(tr("运行命令需在电脑端「手机连接」中授权。")).font(.footnote).foregroundStyle(.inkSecondary)
         }
       }
       Section(tr("项目目录")) {

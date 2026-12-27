@@ -8,6 +8,8 @@ import { MemorySettings } from "./MemorySettings";
 import { Appearance } from "./Appearance";
 import { Usage } from "./Usage";
 import { MobileSettings } from "./MobileSettings";
+import { phone } from "../phone/bridge";
+import { ForgetComputer } from "../phone/Session";
 import { AgentMark, agentName, Button, Icon, Loader, Problem, Tip } from "../ui";
 
 export function Settings({
@@ -21,7 +23,7 @@ export function Settings({
 	close: () => void;
 	backLabel: string;
 }) {
-	const [tab, setTab] = useState<Tabs.Tab.Value>("agents");
+	const [tab, setTab] = useState<Tabs.Tab.Value>(phone ? "connection" : "agents");
 	return (
 		<main className="settingsPage">
 			<header data-tauri-drag-region="deep">
@@ -52,18 +54,27 @@ export function Settings({
 							</div>
 						</div>
 						<Tabs.List className="settingsNav" aria-label={tr("设置分类")} activateOnFocus>
-							<Tabs.Tab value="agents">
-								<Icon name="model" />
-								{tr("本地 Agent")}
-							</Tabs.Tab>
-							<Tabs.Tab value="memory">
-								<Icon name="history" />
-								{tr("记忆")}
-							</Tabs.Tab>
-							<Tabs.Tab value="mobile">
-								<Icon name="link" />
-								{tr("iPhone 连接")}
-							</Tabs.Tab>
+							{phone ? (
+								<Tabs.Tab value="connection">
+									<Icon name="link" />
+									{tr("连接设置")}
+								</Tabs.Tab>
+							) : (
+								<>
+									<Tabs.Tab value="agents">
+										<Icon name="model" />
+										{tr("本地 Agent")}
+									</Tabs.Tab>
+									<Tabs.Tab value="memory">
+										<Icon name="history" />
+										{tr("记忆")}
+									</Tabs.Tab>
+									<Tabs.Tab value="mobile">
+										<Icon name="link" />
+										{tr("手机连接")}
+									</Tabs.Tab>
+								</>
+							)}
 							<Tabs.Tab value="usage">
 								<Icon name="board" />
 								{tr("统计分析")}
@@ -72,25 +83,37 @@ export function Settings({
 						</Tabs.List>
 					</div>
 				</div>
-				<Tabs.Panel value="agents" className="scroll" keepMounted>
-					<div className="settingsContent">
-						<ul className="agentRows">
-							{agents.map((agent) => (
-								<AgentRow key={agent.name} agent={agent} />
-							))}
-						</ul>
-					</div>
-				</Tabs.Panel>
-				<Tabs.Panel value="memory" className="scroll" keepMounted>
-					<div className="settingsContent">
-						<MemorySettings active={tab === "memory"} />
-					</div>
-				</Tabs.Panel>
-				<Tabs.Panel value="mobile" className="scroll" keepMounted>
-					<div className="settingsContent">
-						<MobileSettings active={tab === "mobile"} />
-					</div>
-				</Tabs.Panel>
+				{phone ? (
+					<Tabs.Panel value="connection" className="scroll">
+						<div className="settingsContent phonePreferences">
+							<p>{tr("配对后可自动重连，电脑需保持唤醒并运行 One IDE。")}</p>
+							<p>{tr("请在电脑端安装和登录 Agent，并在「手机连接」中管理项目目录和命令权限。")}</p>
+							<ForgetComputer />
+						</div>
+					</Tabs.Panel>
+				) : (
+					<>
+						<Tabs.Panel value="agents" className="scroll" keepMounted>
+							<div className="settingsContent">
+								<ul className="agentRows">
+									{agents.map((agent) => (
+										<AgentRow key={agent.name} agent={agent} />
+									))}
+								</ul>
+							</div>
+						</Tabs.Panel>
+						<Tabs.Panel value="memory" className="scroll" keepMounted>
+							<div className="settingsContent">
+								<MemorySettings active={tab === "memory"} />
+							</div>
+						</Tabs.Panel>
+						<Tabs.Panel value="mobile" className="scroll" keepMounted>
+							<div className="settingsContent">
+								<MobileSettings active={tab === "mobile"} />
+							</div>
+						</Tabs.Panel>
+					</>
+				)}
 				<Tabs.Panel value="usage" className="scroll" keepMounted>
 					<div className="settingsContent">
 						<Usage projects={projects} active={tab === "usage"} />

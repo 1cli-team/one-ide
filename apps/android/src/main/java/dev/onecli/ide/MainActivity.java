@@ -261,14 +261,18 @@ public final class MainActivity extends ComponentActivity {
         Reply(long id, JavaScriptReplyProxy proxy) { this.id = id; this.proxy = proxy; }
 
         void pull() {
-            runOnUiThread(() -> {
-                if (!isDestroyed()) proxy.postMessage("{\"id\":" + id + ",\"pull\":true}");
-            });
+            post(null, null, true);
         }
 
         void send(Object value, String error) {
+            post(value, error, false);
+        }
+
+        private void post(Object value, String error, boolean pull) {
             try {
-                String data = new JSONObject().put("id", id).put("value", value).put("error", error).toString();
+                JSONObject message = new JSONObject().put("id", id).put("value", value).put("error", error);
+                if (pull) message.put("pull", true);
+                String data = message.toString();
                 runOnUiThread(() -> {
                     if (!isDestroyed() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                         proxy.postMessage(data);

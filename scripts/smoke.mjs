@@ -1174,7 +1174,20 @@ createInterface({input:process.stdin}).on('line',line=>{
     (await phoneAPI(mobileState + "&since=" + changed.mobile.revision)).goals[0].attachments.length,
     0,
   );
-  await request("/mobile/revoke", { id: deviceID });
+  // The desktop has accepted the headers. Revoke while the paired Android
+  // client is still sending the form and preserve the desktop's saved edit.
+  const replacement = attachmentForm({ ...draft, id: first }, [
+    upload("new.txt", "text/plain", spec),
+  ]);
+  const { type, chunks } = streamForm(replacement);
+  async function* revokeDuringUpload() {
+    yield (await chunks.next()).value;
+    await request("/mobile/revoke", { id: deviceID });
+    yield* chunks;
+  }
+  const edit = JSON.stringify({ path: "/goals/edit", type });
+  assert.equal(JSON.parse(await exchange(edit, revokeDuringUpload())).status, 401);
+  assert.deepEqual((await request(mobileState)).goals[0], saved);
   assert.equal((await androidRequest("/state")).status, 401);
   await restartWithBusyPort(() => request("/mobile/stop", {}));
   assert.equal((await request("/mobile")).retrying, false);

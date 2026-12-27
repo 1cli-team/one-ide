@@ -373,6 +373,18 @@ func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot
 	return &mobileSnapshot{workspaceSnapshot: state, Mobile: access}, nil
 }
 
+func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAccess {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	digest := sha256.Sum256([]byte(token))
+	var phone mobileAccess
+	const query = "SELECT root,commands FROM mobile_devices WHERE digest=?"
+	if !ok || a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.Root, &phone.Commands) != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil
+	}
+	return &phone
+}
+
 // This listener never accepts a desktop or MCP credential. Keep the route list explicit.
 func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
@@ -387,23 +399,20 @@ func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Req
 		a.pair(srv, w, r)
 		return
 	}
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	digest := sha256.Sum256([]byte(token))
-	var phone mobileAccess
-	if !ok || a.db.QueryRow("SELECT root,commands FROM mobile_devices WHERE digest=?", digest[:]).Scan(&phone.Root, &phone.Commands) != nil {
-		http.Error(w, "unauthorized", 401)
+	phone := a.authorizeMobile(w, r)
+	if phone == nil {
 		return
 	}
 	switch route {
 	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments", "GET /agents/options", "POST /agents/options", "POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause", "POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete", "POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen", "POST /permission",
 		"GET /projects/tree", "GET /projects/files", "GET /templates", "GET /projects/folders", "POST /projects/create", "POST /projects/open":
-		a.route(w, r, &phone)
+		a.route(w, r, phone)
 	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
 		if !phone.Commands {
 			http.Error(w, "forbidden", 403)
 			return
 		}
-		a.route(w, r, &phone)
+		a.route(w, r, phone)
 	default:
 		http.Error(w, "forbidden", 403)
 	}

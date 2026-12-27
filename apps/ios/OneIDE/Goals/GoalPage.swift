@@ -3,6 +3,23 @@ import SwiftUI
 private enum GoalSection: Hashable { case turns, comments }
 private enum TurnSection: Hashable { case body, tools, comments }
 
+// Keep each draft bound to its destination, including while an upload is in flight.
+@MainActor private final class CommentDrafts {
+  @MainActor @Observable final class Draft {
+    var text = ""
+    let attachments = AttachmentDrafts()
+  }
+
+  private var drafts: [String: Draft] = [:]
+
+  func draft(for key: String) -> Draft {
+    if let saved = drafts[key] { return saved }
+    let draft = Draft()
+    drafts[key] = draft
+    return draft
+  }
+}
+
 private struct DayGroup: Identifiable {
   let id: String
   let label: String
@@ -20,9 +37,12 @@ struct GoalPage: View {
   @State private var section: GoalSection = .turns
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
+  @State private var dayExpansion: [String: Bool] = [:]
+  @State private var showInfo = false
+  @State private var okrTarget: OKRTarget?
+  @State private var scrollTarget: String?
   @State private var replying = ""
-  @State private var commentText = ""
-  @State private var commentDrafts = AttachmentDrafts()
+  @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
   @State private var editing = false
   @State private var archiveConfirm = false
@@ -37,6 +57,7 @@ struct GoalPage: View {
     self.data = data
     self.thread = thread
     self.onDeleted = onDeleted
+    _showInfo = State(initialValue: !data.turns.contains { $0.goal == goal.id })
     _turnSection = State(initialValue: initialTools ? .tools : .body)
   }
 
@@ -94,6 +115,7 @@ struct GoalPage: View {
     {
       return last.replyHint
     }
+    if okrTarget != nil { return tr("评论现状…") }
     return thread == nil ? tr("添加评论…") : tr("评论本轮…")
   }
   private var recipient: String {
@@ -141,23 +163,30 @@ struct GoalPage: View {
 
   var body: some View {
     let currentTurn = thread.flatMap { id in data.turns.first { $0.id == id } }
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if let approval = goal.approval { authorization(approval) }
-        if thread != nil {
-          if let entry = currentTurn {
-            turnDetail(entry)
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 0) {
+          if let approval = goal.approval { authorization(approval) }
+          if thread != nil {
+            if let entry = currentTurn {
+              turnDetail(entry)
+            } else {
+              Text(tr("暂无执行记录"))
+                .font(.subheadline).foregroundStyle(.inkTertiary)
+                .padding(.vertical, Deernova.space6)
+            }
           } else {
-            Text(tr("暂无执行记录"))
-              .font(.subheadline).foregroundStyle(.inkTertiary)
-              .padding(.vertical, Deernova.space6)
+            goalRoot
           }
-        } else {
-          goalRoot
         }
+        .padding(.horizontal, Deernova.pageMargin)
+        .padding(.bottom, Deernova.space6)
       }
-      .padding(.horizontal, Deernova.pageMargin)
-      .padding(.bottom, Deernova.space6)
+      .onChange(of: scrollTarget) { _, target in
+        guard let target else { return }
+        proxy.scrollTo(target, anchor: .center)
+        scrollTarget = nil
+      }
     }
     .scrollDismissesKeyboard(.interactively)
     .background(.surface)
@@ -269,16 +298,19 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
+        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? activeReplying)
         CommentComposer(
           board: board,
           goal: goal,
           thread: thread,
-          text: $commentText,
-          drafts: commentDrafts,
+          text: $draft.text,
+          drafts: draft.attachments,
+          okrTarget: $okrTarget,
           replying: Binding(get: { activeReplying }, set: { replying = $0 }),
-          replySource: data.comments.first(where: { $0.id == activeReplying }).map {
-            $0.quote ?? $0.body
-          },
+          replySource: okrTarget?.citation
+            ?? data.comments.first(where: { $0.id == activeReplying }).map {
+              $0.quote ?? $0.body
+            },
           commentHint: commentHint,
           recipient: recipient,
           focusTick: focusTick
@@ -302,7 +334,6 @@ struct GoalPage: View {
   }
 
   @ViewBuilder private var goalRoot: some View {
-    goalSummary
     if !goal.error.isEmpty {
       HStack(alignment: .top, spacing: Deernova.space2) {
         Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
@@ -330,14 +361,24 @@ struct GoalPage: View {
         .font(.footnote).foregroundStyle(.inkSecondary)
         .padding(.bottom, Deernova.space3)
     }
+    goalSummary
+    if section == .turns {
+      OKRBoard(goal: goal, turns: allGoalTurns) { target in
+        replying = ""
+        okrTarget = target
+        section = .comments
+        focusTick += 1
+        scrollTarget = "goal-tabs"
+      }
+    }
     UnderlineTabBar(
       items: [
-        UnderlineTab(.turns, title: tr("执行记录"), count: visibleTurns.count),
+        UnderlineTab(.turns, title: tr("执行历史"), count: visibleTurns.count),
         UnderlineTab(.comments, title: tr("评论"), count: openDiscussions.count),
       ],
       selection: $section
-    )
-    .padding(.bottom, Deernova.space2)
+    ).id("goal-tabs")
+      .padding(.bottom, Deernova.space2)
 
     if section == .turns {
       turnsList
@@ -349,12 +390,6 @@ struct GoalPage: View {
   private var goalSummary: some View {
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     return VStack(alignment: .leading, spacing: Deernova.space2) {
-      if !promptText.isEmpty {
-        CollapsibleText(text: promptText, lineLimit: 2)
-      }
-      if let atts = goal.attachments, !atts.isEmpty {
-        SavedAttachmentStrip(api: board.api, items: atts)
-      }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Deernova.space2) {
           summaryAgentMeta
@@ -366,6 +401,18 @@ struct GoalPage: View {
           summaryReminder
         }
       }
+      DisclosureGroup(isExpanded: $showInfo) {
+        if !promptText.isEmpty {
+          Text(promptText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let atts = goal.attachments, !atts.isEmpty {
+          SavedAttachmentStrip(api: board.api, items: atts)
+        }
+      } label: {
+        Text(tr("目标信息")).font(.subheadline).foregroundStyle(.inkSecondary)
+      }
+      .tint(.inkSecondary)
+      Divider()
     }
     .padding(.top, Deernova.space3)
     .padding(.bottom, Deernova.space2)
@@ -443,14 +490,26 @@ struct GoalPage: View {
       }
       .padding(.vertical, Deernova.space4)
     } else {
-      ForEach(groupedByDay(visibleTurns)) { group in
-        Text(group.label)
-          .font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
-          .padding(.top, Deernova.space3).padding(.bottom, Deernova.space1)
+      let groups = groupedByDay(visibleTurns)
+      ForEach(groups) { group in
+        let expanded = dayExpansion[group.id] ?? (groups.first?.id == group.id)
+        Button {
+          dayExpansion[group.id] = !expanded
+        } label: {
+          HStack(spacing: Deernova.space2) {
+            Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
+            Text(group.label)
+            Spacer()
+            Text(tr("%@ 轮", group.turns.count))
+          }.font(.footnote).foregroundStyle(.inkSecondary).frame(minHeight: Deernova.hitMin)
+            .contentShape(.rect)
+        }.buttonStyle(.plain)
         Divider()
-        ForEach(group.turns) { item in
-          TurnRow(item: item, goal: goal, count: linked[item.id]?.count ?? 0)
-          if item.id != group.turns.last?.id { Divider() }
+        if expanded {
+          ForEach(group.turns) { item in
+            TurnRow(item: item, goal: goal, count: linked[item.id]?.count ?? 0)
+            if item.id != group.turns.last?.id { Divider() }
+          }
         }
       }
     }
@@ -489,7 +548,12 @@ struct GoalPage: View {
     CommentThread(
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: replies, turnsByComment: byComment,
+      reveal: { target in
+        section = .turns
+        scrollTarget = target.id
+      },
       reply: {
+        okrTarget = nil
         replying = item.id
         focusTick += 1
       }
@@ -586,6 +650,7 @@ private struct CommentComposer: View {
   let thread: String?
   @Binding var text: String
   @Bindable var drafts: AttachmentDrafts
+  @Binding var okrTarget: OKRTarget?
   @Binding var replying: String
   let replySource: String?
   let commentHint: String
@@ -639,6 +704,7 @@ private struct CommentComposer: View {
           Spacer()
           Button {
             replying = ""
+            okrTarget = nil
           } label: {
             Image(systemName: "xmark").font(.caption).foregroundStyle(.inkTertiary)
               .frame(width: 32, height: 32)
@@ -730,7 +796,9 @@ private struct CommentComposer: View {
     .padding(.horizontal, Deernova.space3).padding(.vertical, Deernova.space2)
     .background(.surface)
     .overlay(alignment: .top) { Divider() }
+    .onAppear { if okrTarget != nil { composing = true } }
     .onChange(of: focusTick) { _, _ in
+      dismissedMentionAt = nil
       composing = true
     }
     .onChange(of: text) { _, newValue in
@@ -746,6 +814,7 @@ private struct CommentComposer: View {
   private func comment() {
     let content = text
     let targetReply = replying
+    let citation = okrTarget
     let pendingItems = drafts.items
     let sentIds = Set(pendingItems.map(\.id))
     Task {
@@ -753,10 +822,12 @@ private struct CommentComposer: View {
         let uploads = await encodeDraftUploads(pendingItems)
         let fields = Comment(
           id: goal.id, body: content, turnId: thread ?? "", thread: targetReply,
+          okrTarget: citation,
           attachments: uploads.isEmpty ? nil : uploads)
         let reply: Reply = try await board.api.post("/comments", body: fields)
         if text == content { text = "" }
         if replying == targetReply { replying = "" }
+        if okrTarget == citation { okrTarget = nil }
         drafts.remove(ids: sentIds)
         board.notice = reply.warning.map(Preferences.shared.language.diagnostic)
       }
@@ -766,6 +837,7 @@ private struct CommentComposer: View {
   private struct Comment: Encodable, Sendable {
     let id, body, turnId: String
     let thread: String
+    let okrTarget: OKRTarget?
     let attachments: [FileUpload]?
     let send = true
   }

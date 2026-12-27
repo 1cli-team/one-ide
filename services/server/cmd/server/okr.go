@@ -1,0 +1,298 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const okrSchema = `
+CREATE TABLE goal_key_results(
+ goal TEXT NOT NULL REFERENCES goals(id) ON DELETE CASCADE, key TEXT NOT NULL,
+ description TEXT NOT NULL, progress TEXT NOT NULL, target TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('in_progress','at_risk','achieved')),
+ version INTEGER NOT NULL, turn INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+ PRIMARY KEY(goal,key), FOREIGN KEY(goal,turn) REFERENCES turns(goal,turn));
+CREATE TABLE goal_summaries(
+ goal TEXT PRIMARY KEY REFERENCES goals(id) ON DELETE CASCADE,
+ progress TEXT NOT NULL, decision TEXT NOT NULL, nextFocus TEXT NOT NULL,
+ version INTEGER NOT NULL, turn INTEGER NOT NULL, updatedAt INTEGER NOT NULL,
+ FOREIGN KEY(goal,turn) REFERENCES turns(goal,turn));
+CREATE TABLE comment_okr_targets(
+ comment TEXT PRIMARY KEY REFERENCES comments(id) ON DELETE CASCADE,
+ snapshot TEXT NOT NULL);
+`
+
+const okrGuide = "先读当前 OKR，必要时用 get_goal 核对。根据目标和证据维护少量关键结果，沿用已有 key，不按轮次新增。" +
+	"有实质进展时用 upsert_key_result 更新相关实测结果，无实测写待验证。用 set_goal_summary 刷新进展、已确认取舍和下一步。" +
+	"新建 expectedVersion 为 0，更新用对应条目的 version。全部达标后继续复测、发现新问题并迭代。暂停提醒、归档或删除目标由用户决定。"
+
+type okrBoard struct {
+	Results []object `json:"keyResults"`
+	Summary object   `json:"summary"`
+}
+
+// Use the caller's read transaction so summaries, measurements and sources agree.
+func attachOKR(tx *sql.Tx, goals []object, where, arg string) error {
+	boards := make(map[string]*okrBoard, len(goals))
+	for _, g := range goals {
+		board := &okrBoard{Results: []object{}}
+		g["okr"] = board
+		boards[g["id"].(string)] = board
+	}
+	results, err := queryRows(tx, "SELECT * FROM goal_key_results WHERE "+where+
+		" ORDER BY CASE status WHEN 'at_risk' THEN 0 WHEN 'in_progress' THEN 1 ELSE 2 END, rowid", arg)
+	if err != nil {
+		return err
+	}
+	for _, row := range results {
+		board := boards[row["goal"].(string)]
+		delete(row, "goal")
+		board.Results = append(board.Results, row)
+	}
+	summaries, err := queryRows(tx, "SELECT * FROM goal_summaries WHERE "+where, arg)
+	if err != nil {
+		return err
+	}
+	for _, row := range summaries {
+		board := boards[row["goal"].(string)]
+		delete(row, "goal")
+		board.Summary = row
+	}
+	return nil
+}
+
+func (a *app) goalWithOKR(id string) ([]object, error) {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	goals, err := queryRows(tx, "SELECT id,title,prompt,status,minutes,reminder FROM goals WHERE id=?", id)
+	if err != nil {
+		return nil, err
+	}
+	if len(goals) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return goals, attachOKR(tx, goals, "goal=?", id)
+}
+
+const keyPattern = "^[a-z0-9][a-z0-9_-]{0,47}$"
+
+var validResultKey = regexp.MustCompile(keyPattern)
+
+func okrTool(name, description string, fields map[string]object, required ...string) object {
+	return object{"name": name, "description": description, "annotations": toolAnnotations(false),
+		"inputSchema": object{"type": "object", "additionalProperties": false, "properties": fields, "required": append(required, "expectedVersion")}}
+}
+
+func okrText(limit int, description string) object {
+	return object{"type": "string", "maxLength": limit, "description": description}
+}
+
+// The schema and runtime share the exact field allowlist, including case.
+var versionField = object{"type": "integer", "minimum": 0, "description": "0 to create, otherwise this item's version from get_goal."}
+var resultFields = map[string]object{
+	"expectedVersion": versionField,
+	"key":             object{"type": "string", "pattern": keyPattern, "description": "Stable goal-local key. Reuse the existing key across turns."},
+	"description":     okrText(60, "One verifiable outcome."),
+	"progress":        okrText(60, "Measured value or observed progress, including units or blocker."),
+	"target":          okrText(30, "Optional target with units. Omit to retain, empty to clear."),
+	"status":          object{"type": "string", "enum": []string{"in_progress", "at_risk", "achieved"}, "description": "Only the key result's status. Never changes goal scheduling."},
+}
+var summaryFields = map[string]object{
+	"expectedVersion": versionField,
+	"progress":        okrText(60, "Current progress and blockers."),
+	"decision":        okrText(60, "Confirmed trade-off. Empty string if none."),
+	"nextFocus":       okrText(60, "Next concrete check or action, even when all results are achieved."),
+}
+
+func parseOKR(name string, raw json.RawMessage) (object, int64, error) {
+	fields := resultFields
+	if name == "set_goal_summary" {
+		fields = summaryFields
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, 0, err
+	}
+	for k := range args {
+		if _, ok := fields[k]; !ok {
+			return nil, 0, fmt.Errorf("unsupported field: %s", k)
+		}
+	}
+	var version *int64
+	if json.Unmarshal(args["expectedVersion"], &version) != nil || version == nil || *version < 0 {
+		return nil, 0, errors.New("expectedVersion must be a non-negative integer")
+	}
+	out := object{}
+	for k, field := range fields {
+		if k == "expectedVersion" || k == "target" && args[k] == nil {
+			continue
+		}
+		var v *string
+		if json.Unmarshal(args[k], &v) != nil || v == nil {
+			return nil, 0, fmt.Errorf("%s must be a string", k)
+		}
+		value := strings.TrimSpace(*v)
+		if value == "" && k != "decision" && k != "target" {
+			return nil, 0, fmt.Errorf("%s is required", k)
+		}
+		if strings.ContainsAny(value, "\r\n\x00\u2028\u2029") {
+			return nil, 0, fmt.Errorf("%s must be a single line", k)
+		}
+		if max, ok := field["maxLength"].(int); ok && utf8.RuneCountInString(value) > max {
+			return nil, 0, fmt.Errorf("%s exceeds %d characters", k, max)
+		}
+		out[k] = value
+	}
+	if name == "upsert_key_result" {
+		if !validResultKey.MatchString(out["key"].(string)) {
+			return nil, 0, errors.New("invalid key: " + keyPattern)
+		}
+		switch out["status"] {
+		case "at_risk", "in_progress", "achieved":
+		default:
+			return nil, 0, errors.New("invalid key result status")
+		}
+	}
+	return out, *version, nil
+}
+
+func (a *app) writeOKR(snap toolSessionSnapshot, name string, raw json.RawMessage) (object, error) {
+	fields, expected, err := parseOKR(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	// Serialize against halt and finishTurn. Never trust an earlier active snapshot alone.
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := snap.s
+	if !snap.active || a.sessions[snap.goal] != s || s.turn != snap.turn || s.started.IsZero() || !s.busy || s.halted.Load() || s.ctx.Err() != nil {
+		return nil, errors.New("no active execution turn")
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var rows []object
+	if name == "upsert_key_result" {
+		rows, err = queryRows(tx, "SELECT * FROM goal_key_results WHERE goal=? AND key=?", snap.goal, fields["key"])
+	} else {
+		rows, err = queryRows(tx, "SELECT * FROM goal_summaries WHERE goal=?", snap.goal)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var version int64
+	if len(rows) > 0 {
+		old := rows[0]
+		version = old["version"].(int64)
+		same := true
+		for k, v := range fields {
+			if old[k] != v {
+				same = false
+				break
+			}
+		}
+		if same {
+			delete(old, "goal")
+			return old, nil
+		}
+		if name == "upsert_key_result" && fields["target"] == nil {
+			fields["target"] = old["target"]
+		}
+	}
+	if expected != version {
+		return nil, fmt.Errorf("version conflict (current %d), read get_goal and retry", version)
+	}
+	fields["version"] = version + 1
+	fields["turn"] = snap.turn
+	fields["updatedAt"] = time.Now().UnixMilli()
+	if name == "upsert_key_result" {
+		if fields["target"] == nil {
+			fields["target"] = ""
+		}
+		_, err = tx.Exec(`INSERT INTO goal_key_results(goal,key,description,progress,target,status,version,turn,updatedAt)
+   VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(goal,key) DO UPDATE SET description=excluded.description,
+   progress=excluded.progress,target=excluded.target,status=excluded.status,version=excluded.version,
+   turn=excluded.turn,updatedAt=excluded.updatedAt`, snap.goal, fields["key"], fields["description"], fields["progress"], fields["target"], fields["status"], version+1, snap.turn, fields["updatedAt"])
+	} else {
+		_, err = tx.Exec(`INSERT INTO goal_summaries(goal,progress,decision,nextFocus,version,turn,updatedAt)
+   VALUES(?,?,?,?,?,?,?) ON CONFLICT(goal) DO UPDATE SET progress=excluded.progress,
+   decision=excluded.decision,nextFocus=excluded.nextFocus,version=excluded.version,
+   turn=excluded.turn,updatedAt=excluded.updatedAt`, snap.goal, fields["progress"], fields["decision"], fields["nextFocus"], version+1, snap.turn, fields["updatedAt"])
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return fields, nil
+}
+
+// Only the root stores a snapshot. Replies always follow the original citation.
+type okrTarget struct {
+	Kind    string `json:"kind"`
+	Key     string `json:"key"`
+	Version int64  `json:"version"`
+	Text    string `json:"text"`
+	Status  string `json:"status,omitempty"`
+}
+
+func saveOKRTarget(tx *sql.Tx, comment, goal string, target okrTarget) error {
+	stale := errors.New("现状已更新，请重新选择评论对象")
+	target.Text, target.Status = "", ""
+	var err error
+	switch target.Kind {
+	case "keyResult":
+		var description, progress, threshold string
+		err = tx.QueryRow("SELECT description,progress,target,status FROM goal_key_results WHERE goal=? AND key=? AND version=?", goal, target.Key, target.Version).Scan(&description, &progress, &threshold, &target.Status)
+		target.Text = description + " — " + progress
+		if threshold != "" {
+			target.Text += " / " + threshold
+		}
+	case "summary":
+		var progress, decision, next string
+		err = tx.QueryRow("SELECT progress,decision,nextFocus FROM goal_summaries WHERE goal=? AND version=?", goal, target.Version).Scan(&progress, &decision, &next)
+		target.Text = map[string]string{"progress": progress, "decision": decision, "nextFocus": next}[target.Key]
+	default:
+		return stale
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return stale
+	}
+	if err != nil {
+		return err
+	}
+	if target.Text == "" {
+		return stale
+	}
+	data, err := json.Marshal(target)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT INTO comment_okr_targets(comment,snapshot) VALUES(?,?)", comment, string(data))
+	return err
+}
+
+func readComments(q rowQuerier, where, arg string) ([]object, error) {
+	rows, err := queryRows(q, `SELECT c.*,o.snapshot AS okrTarget FROM comments c
+ LEFT JOIN comment_okr_targets o ON c.id=o.comment WHERE `+where+" ORDER BY c.rowid", arg)
+	for _, c := range rows {
+		if s, ok := c["okrTarget"].(string); ok {
+			c["okrTarget"] = json.RawMessage(s)
+		} else {
+			delete(c, "okrTarget")
+		}
+	}
+	return rows, err
+}

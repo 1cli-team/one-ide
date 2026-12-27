@@ -495,6 +495,12 @@ func summarizeTool(name, title, kind string, rawInput json.RawMessage, locations
 	lowName := strings.ToLower(firstNonEmpty(name, title))
 
 	// 1. One IDE / MemoryH built-in MCP tools
+	if strings.Contains(lowName, "upsert_key_result") && args != nil {
+		return singleLine(stringField(args, "description")+" "+stringField(args, "progress"), 140)
+	}
+	if strings.Contains(lowName, "set_goal_summary") && args != nil {
+		return singleLine(stringField(args, "progress"), 60)
+	}
 	if strings.Contains(lowName, "record_event") && args != nil {
 		if t := singleLine(stringField(args, "text"), 140); t != "" {
 			return t

@@ -264,9 +264,14 @@ func (a *app) postComment(p input) (any, error) {
 }
 
 func (a *app) addCommentWithAttachments(p input, author, delivery string, atts []attachment) (string, error) {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
 	if delivery != "" {
 		var status string
-		if err := a.db.QueryRow("SELECT status FROM goals WHERE id=?", p.ID).Scan(&status); err != nil {
+		if err := tx.QueryRow("SELECT status FROM goals WHERE id=?", p.ID).Scan(&status); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return "", errors.New("目标不存在")
 			}
@@ -277,7 +282,7 @@ func (a *app) addCommentWithAttachments(p input, author, delivery string, atts [
 		}
 	}
 	if p.Thread != "" {
-		if err := a.db.QueryRow("SELECT coalesce(turnId,'') FROM comments WHERE goal=? AND id=? AND thread IS NULL AND (resolved=0 OR ?='')", p.ID, p.Thread, delivery).Scan(&p.TurnID); err != nil {
+		if err := tx.QueryRow("SELECT coalesce(turnId,'') FROM comments WHERE goal=? AND id=? AND thread IS NULL AND (resolved=0 OR ?='')", p.ID, p.Thread, delivery).Scan(&p.TurnID); err != nil {
 			return "", errors.New("讨论已关闭或不存在")
 		}
 		p.Quote, p.QuoteStart = "", nil
@@ -294,14 +299,25 @@ func (a *app) addCommentWithAttachments(p input, author, delivery string, atts [
 		encoded = string(b)
 	}
 	id := rand.Text()
-	err := a.db.QueryRow(`INSERT INTO comments(id,goal,turnId,body,author,quote,quoteStart,thread,delivery,attachments)
+	err = tx.QueryRow(`INSERT INTO comments(id,goal,turnId,body,author,quote,quoteStart,thread,delivery,attachments)
    SELECT ?,?,NULLIF(?,''),?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),?
    WHERE ?='' OR EXISTS(SELECT 1 FROM turns WHERE id=? AND goal=?) RETURNING id`,
 		id, p.ID, p.TurnID, p.Body, author, p.Quote, p.QuoteStart, p.Thread, delivery, encoded, p.TurnID, p.TurnID, p.ID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", errors.New("讨论已关闭或不存在")
 	}
-	return id, err
+	if err != nil {
+		return "", err
+	}
+	if p.OKRTarget != nil {
+		if p.TurnID != "" || p.Thread != "" || p.Quote != "" {
+			return "", errors.New("请选择一个评论对象")
+		}
+		if err = saveOKRTarget(tx, id, p.ID, *p.OKRTarget); err != nil {
+			return "", err
+		}
+	}
+	return id, tx.Commit()
 }
 
 func (a *app) changeComment(path string, p input) (any, error) {
@@ -347,10 +363,11 @@ func (a *app) dispatchComment(goal string) {
 	if s := a.sessions[goal]; s != nil && s.busy {
 		return
 	}
-	var id, root, body, turnId, quote, opening, rawAtts string
-	err := a.db.QueryRow(`SELECT c.id,r.id,c.body,coalesce(r.turnId,''),coalesce(r.quote,''),r.body,c.attachments
+	var id, root, body, turnId, quote, opening, rawAtts, anchor string
+	err := a.db.QueryRow(`SELECT c.id,r.id,c.body,coalesce(r.turnId,''),coalesce(r.quote,''),r.body,c.attachments,coalesce(o.snapshot,'')
  FROM comments c JOIN comments r ON r.id=coalesce(c.thread,c.id)
- WHERE c.goal=? AND c.delivery='queued' AND r.resolved=0 ORDER BY c.rowid LIMIT 1`, goal).Scan(&id, &root, &body, &turnId, &quote, &opening, &rawAtts)
+ LEFT JOIN comment_okr_targets o ON o.comment=r.id
+ WHERE c.goal=? AND c.delivery='queued' AND r.resolved=0 ORDER BY c.rowid LIMIT 1`, goal).Scan(&id, &root, &body, &turnId, &quote, &opening, &rawAtts, &anchor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return
 	}
@@ -363,6 +380,10 @@ func (a *app) dispatchComment(goal string) {
 	if quote != "" {
 		msg += "\n用户引用的轮次原文：" + quote
 	}
+	if anchor != "" {
+		msg += "\n用户引用的 OKR 快照（以 get_goal 核对现值）：" + anchor
+	}
+	msg += "\n仅答复时用 add_comment 回复讨论。若继续推进，" + okrGuide
 	if root != id && strings.TrimSpace(opening) != "" {
 		msg += "\n讨论原文：" + opening
 	}

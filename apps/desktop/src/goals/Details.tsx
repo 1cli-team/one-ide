@@ -1,7 +1,8 @@
 import { tr, useLanguage } from "../i18n";
 import { useMemo, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
-import { turnPreview, turnSnippet, turnStatus } from "./Turn";
+import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
+import { OkrBoard } from "./OkrBoard";
 import { goalStateOf } from "./goalState";
 import { useMutation } from "@tanstack/react-query";
 import { api, type Entry, type Goal, type ExecutionTurn } from "../api";
@@ -10,10 +11,8 @@ import {
 	AgentMark,
 	agentName,
 	Button,
-	Clamp,
 	date,
 	dayHeading,
-	formatDuration,
 	Icon,
 	Loader,
 	Problem,
@@ -63,6 +62,7 @@ export function Details({
 	manage,
 	edit,
 	comments,
+	comment,
 	turns,
 	showComments,
 	onShowCommentsChange,
@@ -76,13 +76,17 @@ export function Details({
 	manage: () => void;
 	edit: () => void;
 	comments: Entry[];
+	comment: (target: CommentTarget) => void;
 	turns: ExecutionTurn[];
 	showComments: boolean;
 	onShowCommentsChange: (next: boolean) => void;
-	view: (id: string) => void;
+	view: (id: string, sourceId?: string) => void;
 	onDeleted: () => void;
 }) {
 	const lang = useLanguage();
+	const [showInfo, setShowInfo] = useState(
+		!turns.length && !g.okr?.summary && !g.okr?.keyResults.length,
+	);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	const counts = useMemo(() => {
 		const map = new Map<string, number>();
@@ -244,37 +248,6 @@ export function Details({
 			</header>
 			<article className="scroll" aria-label={tr("目标详情")}>
 				<div className="paper">
-					<section className="goalSummary">
-						<Clamp
-							watch={g.prompt}
-							wrapperClassName="goalPromptWrap"
-							contentClassName="goalPrompt"
-							toggleClassName="inlineToggle"
-							showChevron={false}
-						>
-							<Text body={g.prompt} />
-						</Clamp>
-						{!!g.attachments?.length && <AttachmentList items={g.attachments} />}
-						<div className="goalFootnote">
-							<span className="metaItem">
-								<AgentMark name={g.agent} />
-								<span>{model ? agentName(g.agent) + " / " + model : agentName(g.agent)}</span>
-							</span>
-							{!archived && g.minutes > 0 && (
-								<button
-									type="button"
-									className={"metaLink" + (scheduled ? "" : " muted")}
-									title={tr("编辑目标")}
-									onClick={edit}
-								>
-									<Icon name="bell" />
-									{tr("每 %@ 分钟", g.minutes)}
-									{lang === "en" ? ", " : "，"}
-									{reminder}
-								</button>
-							)}
-						</div>
-					</section>
 					{errorMessage && (
 						<section className="errorNotice" role="alert">
 							<Icon name="error" />
@@ -328,10 +301,49 @@ export function Details({
 						</section>
 					)}
 
-					<section className="records" aria-label={tr("执行记录")}>
-						{commentTurns.length > 0 && (
-							<div className="recordsBar">
-								<span className="recordsTitle">{tr("执行记录")}</span>
+					<section className="goalSummary">
+						<div className="goalFootnote">
+							<button
+								type="button"
+								className="goalInfoToggle"
+								aria-expanded={showInfo}
+								onClick={() => setShowInfo(!showInfo)}
+							>
+								<Icon name="chevron-down" />
+								{tr("目标信息")}
+							</button>
+							<span className="metaItem">
+								<AgentMark name={g.agent} />
+								<span>{model ? agentName(g.agent) + " / " + model : agentName(g.agent)}</span>
+							</span>
+							{!archived && g.minutes > 0 && (
+								<button
+									type="button"
+									className={"metaLink" + (scheduled ? "" : " muted")}
+									title={tr("编辑目标")}
+									onClick={edit}
+								>
+									<Icon name="bell" />
+									{tr("每 %@ 分钟", g.minutes)}
+									{lang === "en" ? ", " : "，"}
+									{reminder}
+								</button>
+							)}
+						</div>
+						{showInfo && (
+							<>
+								<div className="goalPrompt">
+									<Text body={g.prompt} />
+								</div>
+								{!!g.attachments?.length && <AttachmentList items={g.attachments} />}
+							</>
+						)}
+					</section>
+					<OkrBoard goal={g} turns={turns} comments={comments} comment={comment} view={view} />
+					<section className="records" aria-label={tr("执行历史")}>
+						<div className="recordsBar">
+							<h2 className="recordsTitle">{tr("执行历史")}</h2>
+							{commentTurns.length > 0 && (
 								<button
 									type="button"
 									className="recordsFilter push"
@@ -341,8 +353,8 @@ export function Details({
 									<Icon name="comment" />
 									{tr("含评论")} ({commentTurns.length})
 								</button>
-							</div>
-						)}
+							)}
+						</div>
 						{!visibleTurns.length && (
 							<p className="recordsQuiet muted">
 								{commentTurns.length > 0 ? (
@@ -361,19 +373,19 @@ export function Details({
 								)}
 							</p>
 						)}
-						{groupedDays.map(([day, rows]) => (
-							<section key={day} className="turnDay" aria-label={day}>
-								<h2>{day}</h2>
+						{groupedDays.map(([day, rows], i) => (
+							<details key={day} className="turnDay" open={i === 0}>
+								<summary>
+									<Icon name="chevron-down" />
+									{day}
+									<span>{tr("%@ 轮", rows.length)}</span>
+								</summary>
 								{rows.map(({ turn: p, at, time }) => {
 									const count = counts.get(p.id) ?? 0;
 									const title = turnPreview(p);
-									const snippet = turnSnippet(p, title);
 									const waiting = p.status === "in_progress" && !!g.approval;
 									const showState = p.status !== "completed";
-									const elapsed =
-										p.ended != null && p.ended > p.started
-											? formatDuration(p.ended - p.started)
-											: "";
+
 									return (
 										<button
 											key={p.id}
@@ -407,8 +419,6 @@ export function Details({
 																{waiting ? tr("等待授权") : turnStatus(p)}
 															</span>
 														)}
-														{p.callCount > 0 && <span>{tr("%@ 次调用", p.callCount)}</span>}
-														{elapsed && <span>{elapsed}</span>}
 														{count > 0 && (
 															<span className="turnComments" aria-label={tr("%@ 条评论", count)}>
 																<Icon name="comment" />
@@ -418,19 +428,11 @@ export function Details({
 														<time dateTime={at.toISOString()}>{time}</time>
 													</span>
 												</span>
-												{snippet && (
-													<span
-														className="clip turnSnippet"
-														data-error={snippet.error || undefined}
-													>
-														{snippet.text}
-													</span>
-												)}
 											</span>
 										</button>
 									);
 								})}
-							</section>
+							</details>
 						))}
 					</section>
 				</div>

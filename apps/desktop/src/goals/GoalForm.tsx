@@ -44,7 +44,7 @@ export function GoalForm({
 	const reminder =
 		customReminder ??
 		tr(
-			"请回顾当前目标进展，自主判断并推进；过程中每有关键判断、选择、行为或总结，用 record_event 记录一句话。",
+			"先核对当前 OKR，按证据继续推进。用 record_event 记录关键过程，用 upsert_key_result 更新实测结果，用 set_goal_summary 刷新现状和下一步。全部达标后继续复测和发现问题。",
 		);
 	const selected = agents.find((a) => a.name === agent);
 	const installed = selected?.version && !selected.installing && !selected.loggingIn;

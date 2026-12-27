@@ -10,7 +10,7 @@
 
 服务端在发送 ACP Prompt 前事务性地分配轮号并写入 `turns`。`turn_events` 保存 Agent 追加的关键记录，`turn_steps` 保存按序号排列的执行步骤。桌面和已配对手机通过 `GET /turns/trace?turn=<id>` 查询当前轮次，也可用 `GET /turns/trace?goal=<id>` 查询整个目标。两个参数只能选一个。
 
-首次启动时创建 SQLite 数据库，当前 `user_version` 为 10。服务拒绝打开其他非零版本的库，不执行旧版迁移。重启时把上次运行中断的轮次与步骤标为中断，把未送达的评论标为失败，并为已建立会话且启用提醒的活跃目标恢复计时。
+首次启动时创建 SQLite 版本 11 数据库。打开版本 10 时，服务先用 `VACUUM INTO` 在数据目录生成私有备份 `one-ide-v10-*.db`，再在同一事务内创建现状表、升级 `user_version` 并恢复运行状态。备份失败时不升级。其他非零旧版本仍拒绝打开。旧版程序无法直接打开版本 11，备份包含升级前的敏感数据，应按原库保护。重启时把上次运行中断的轮次与步骤标为中断，把未送达的评论标为失败，并为已建立会话且启用提醒的活跃目标恢复计时。
 
 用户通过 `POST /comments` 发送评论。回复携带根评论的 `thread`，服务端从同一目标的根评论继承关联的 `turnId`。每个目标用现有会话依次处理用户评论，`delivery` 记录 queued、running、sent 或 failed。Agent 的 add_comment 直接归入当前讨论，未使用此工具时以本轮最终文字回复。Agent 回复不会触发执行。中断的评论可用 `/comments/retry` 手动发送，`/comments/resolve` 和 `/comments/reopen` 控制讨论的收起与恢复。
 
@@ -45,6 +45,15 @@ GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /project
 设置页按需请求 GET /agents/status?agent=Codex，读取受管 CLI 版本和认证命令退出状态。POST /agents/login 在后台运行厂商的浏览器登录命令，POST /agents/login/cancel 可取消等待。服务不转发登录输出，也不存储账号令牌。
 
 同一个可执行文件以 `mcp` 参数运行时提供 stdio 工具。每个 ACP 会话分配单独的临时凭据。`get_project` 和 `list_goals` 读取所属项目，`get_goal`、`list_comments` 和 `add_comment` 仅作用于绑定目标。`record_event` 为当前轮次追加一条判断、选择、行为或总结。MCP 工具不提供目标状态变更操作。操作系统文件访问由厂商 Agent 和本机权限决定。
+
+### 目标现状
+
+`get_goal` 的 `goal[0].okr` 与项目快照中各目标的 `okr` 共用数据结构。空目标返回 `{"keyResults":[],"summary":null}`。读取现状不受最近 20 轮记录的限制。手机总览和 `list_goals` 省略现状。手动执行和定时提醒都附带当前快照，用户自定义提醒保持原文。
+
+- `upsert_key_result(key, description, progress, status, expectedVersion, target?)` 按目标内稳定的 `key` 创建或更新一条结果。键为 1–48 个小写字母、数字、下划线或连字符，以字母或数字开头。结果和实测各限 60 字，目标值限 30 字，省略时保留，空字符串清除。状态为 `at_risk`、`in_progress` 或 `achieved`，按此顺序展示。
+- `set_goal_summary(progress, decision, nextFocus, expectedVersion)` 整体刷新现状。每项为 60 字以内的单行文本，无已确认的取舍时传空字符串。
+- 两者只允许当前会话在本轮内写入，返回该条记录及 `version`、来源轮号 `turn` 和毫秒时间戳 `updatedAt`。新建用版本 0，更新传原版本，相同内容重试不递增版本。冲突时先重读。所有结果已达标也不改变提醒和目标状态。
+- `POST /comments` 可给根评论传 `okrTarget`，例如 `{"kind":"summary","key":"nextFocus","version":2}` 或 `{"kind":"keyResult","key":"offline","version":1}`。与轮次引用互斥。服务端按目标和版本核实引用，与评论一起保存原文。引用已更新时需重新选择。回复和重试沿用根评论的快照。
 
 从工作区根目录运行 `one run smoke`。全仓固定的 10 条冒烟用例覆盖本地访问、工作区模板、ACP 和 MCP、定时提醒、评论转交、重启恢复、项目隔离、草稿编辑、并行目标和 Agent 卸载。冒烟不会登录厂商账号。
 

@@ -32,7 +32,42 @@ struct Approval: Decodable, Equatable {
   let options: [Option]
 }
 
+struct GoalOKR: Decodable, Equatable {
+  struct Summary: Decodable, Equatable {
+    let progress, decision, nextFocus: String
+    let version, turn, updatedAt: Int
+  }
+  struct Result: Decodable, Equatable, Identifiable {
+    let key, description, progress, target, status: String
+    let version, turn, updatedAt: Int
+    var id: String { key }
+    var measurement: String { target.isEmpty ? progress : "\(progress) / \(target)" }
+  }
+  let summary: Summary?
+  let keyResults: [Result]
+}
+
+struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
+  let kind, key: String
+  let version: Int
+  let text: String
+  var status: String?
+  var id: String { "okr-\(kind)-\(key)" }
+  @MainActor var label: String {
+    switch status ?? key {
+    case "progress": tr("进展")
+    case "decision": tr("取舍")
+    case "nextFocus": tr("下一步")
+    case "at_risk": tr("有风险")
+    case "achieved": tr("已达标")
+    default: tr("推进中")
+    }
+  }
+  @MainActor var citation: String { label + "　" + text }
+}
+
 struct Goal: Decodable, Identifiable, Equatable {
+  var okr: GoalOKR?
   enum StateKind { case waiting, running, active, resting, archived, failed }
   let id, project, title, agent, status, error: String
   let created: TimeInterval
@@ -228,20 +263,6 @@ struct ExecutionTurn: Decodable, Identifiable, Equatable {
     }
     return sourceLabel
   }
-  @MainActor var snippet: (text: String, isError: Bool)? {
-    let head = preview
-    let localizedError = Preferences.shared.language.diagnostic(error)
-    if let err = cleanSummaryLine(localizedError), err != head { return (err, true) }
-    if let list = events, !list.isEmpty {
-      if let other = list.last(where: {
-        let trimmed = $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && trimmed != head
-      }) {
-        return (other.text.trimmingCharacters(in: .whitespacesAndNewlines), false)
-      }
-    }
-    return nil
-  }
   var tone: Color {
     switch status {
     case "failed": .danger
@@ -320,6 +341,7 @@ func formatByteCount(_ bytes: Int) -> String {
 }
 
 struct Entry: Decodable, Identifiable, Equatable {
+  var okrTarget: OKRTarget?
   let id, goal, author, body: String
   let created: TimeInterval
   let turnId: String?

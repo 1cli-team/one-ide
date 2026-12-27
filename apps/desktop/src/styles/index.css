@@ -785,10 +785,13 @@ header small {
 	overflow-wrap: anywhere;
 }
 .detailActions,
-.goalContext,
-.goalControls {
+.goalContext {
 	flex: none;
 	gap: var(--space-1);
+}
+.goalControls {
+	flex: none;
+	gap: var(--gap-stack);
 }
 .toolbarDivider {
 	width: var(--stroke-line);
@@ -853,6 +856,19 @@ header small {
 	margin-bottom: var(--space-3);
 	border-bottom: var(--edge);
 }
+.goalInfoToggle {
+	height: var(--hit-min);
+	padding: 0;
+	color: var(--ink-secondary);
+	font: var(--type-caption);
+}
+.goalInfoToggle[aria-expanded="false"] .glyph,
+.turnDay:not([open]) > summary .glyph {
+	transform: rotate(-90deg);
+}
+.goalFootnote .metaItem {
+	margin-right: auto;
+}
 .goalFootnote {
 	display: flex;
 	align-items: center;
@@ -912,6 +928,7 @@ header small {
 }
 .metaLink {
 	height: auto;
+	min-height: var(--hit-min);
 	padding: 0;
 	font: inherit;
 	color: var(--ink-tertiary);
@@ -926,10 +943,7 @@ header small {
 	width: var(--icon-size-sm);
 	height: var(--icon-size-sm);
 }
-.goalPromptWrap {
-	display: grid;
-	gap: var(--gap-tight);
-}
+
 .goalPrompt {
 	font: var(--type-callout);
 	color: var(--ink-secondary);
@@ -937,12 +951,7 @@ header small {
 .goalPrompt .markdown > * + * {
 	margin-top: var(--space-2);
 }
-.goalPrompt[data-expanded="false"] {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	overflow: hidden;
-}
+
 .inlineToggle,
 .inlineLink {
 	height: auto;
@@ -1054,9 +1063,136 @@ header small {
 	min-width: 0;
 	overflow: hidden;
 }
-.records {
-	margin-top: 0;
+
+.okrBoard {
+	padding: 0 var(--space-2) var(--space-4);
+	margin-bottom: var(--space-4);
+	border-bottom: var(--edge);
+	font: var(--type-body);
+	overflow-wrap: anywhere;
 }
+.okrHeading,
+.turnDay > summary {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-height: var(--row-height);
+	font: var(--type-caption);
+	color: var(--ink-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.okrHeading h2,
+.recordsBar .recordsTitle {
+	font: var(--type-headline);
+	color: var(--ink);
+	margin-right: auto;
+}
+.okrFact + .okrHeading {
+	margin-top: var(--space-4);
+}
+.okrFact,
+.okrResult {
+	display: grid;
+	gap: var(--space-2) var(--space-3);
+	align-items: center;
+	min-height: var(--row-height);
+	padding-block: var(--space-1);
+	scroll-margin: var(--space-4);
+}
+.okrFact {
+	grid-template-columns: 5.5em minmax(0, 1fr) auto;
+}
+.okrLabel,
+.okrStatus {
+	font: var(--type-footnote);
+	color: var(--ink-secondary);
+}
+.okrFact:focus,
+.okrResult:focus {
+	background: var(--fill-hover);
+}
+.okrResult {
+	border-top: var(--edge);
+	grid-template-columns: 5.5em minmax(0, 1.1fr) minmax(0, 1fr) auto auto;
+}
+.okrStatus[data-result="at_risk"] {
+	color: var(--ink);
+	font-weight: var(--weight-medium);
+}
+.okrStatus[data-result="achieved"] {
+	color: var(--ink-tertiary);
+}
+.okrMeasure {
+	font: var(--type-callout);
+	color: var(--ink-secondary);
+	font-variant-numeric: tabular-nums;
+}
+.okrSource {
+	font: var(--type-caption);
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-secondary);
+	height: var(--hit-min);
+	padding: 0 var(--space-1);
+}
+.okrDiscuss.icon {
+	color: var(--ink-tertiary);
+	width: var(--hit-min);
+	height: var(--hit-min);
+	padding: 0;
+}
+.okrDiscuss.linked,
+.okrDiscuss.icon:hover,
+.okrSource:hover {
+	color: var(--ink);
+}
+.okrDiscuss.linked .glyph {
+	border-bottom: var(--edge);
+}
+.okrDiscuss .glyph,
+.okrDiscuss .glyph svg,
+.turnDay > summary .glyph,
+.turnDay > summary .glyph svg,
+.goalInfoToggle .glyph,
+.goalInfoToggle .glyph svg {
+	width: var(--icon-size-sm);
+	height: var(--icon-size-sm);
+}
+@container (max-width:620px) {
+	.okrBoard {
+		padding-inline: 0;
+	}
+	.okrFact,
+	.okrResult {
+		gap: var(--space-1) var(--space-2);
+	}
+	.okrResult {
+		grid-template-columns: 5em minmax(0, 1fr) auto auto;
+	}
+	.okrMeasure {
+		grid-row: 2;
+		grid-column: 2/-1;
+	}
+	.okrHeading {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+	.okrHeading h2 {
+		width: auto;
+	}
+	.goalFootnote {
+		gap: var(--space-2);
+	}
+}
+@media (pointer: coarse) {
+	.okrDiscuss.icon,
+	.okrSource,
+	.goalInfoToggle,
+	.turnDay > summary {
+		min-height: 44px;
+		min-width: 44px;
+	}
+}
+
 .recordsBar {
 	display: flex;
 	align-items: center;
@@ -1092,21 +1228,28 @@ header small {
 	align-items: center;
 	color: var(--ink-tertiary);
 }
-.turnDay + .turnDay {
-	margin-top: var(--space-4);
-}
-.turnDay > h2 {
-	padding: 0 var(--space-2) 6px;
-	font: var(--type-caption);
-	letter-spacing: 0.02em;
-	color: var(--ink-tertiary);
+.turnDay > summary {
+	list-style: none;
+	cursor: pointer;
+	padding: 0 var(--space-2);
 	border-bottom: var(--edge);
+	gap: var(--space-2);
+}
+.turnDay > summary::-webkit-details-marker {
+	display: none;
+}
+.turnDay > summary > span:last-child {
+	margin-left: auto;
+}
+.turnDay > summary:hover {
+	color: var(--ink);
 }
 .turnRow {
 	width: 100%;
 	height: auto;
+	min-height: var(--row-height);
 	justify-content: flex-start;
-	align-items: flex-start;
+	align-items: center;
 	border-radius: var(--radius-sm);
 	padding: var(--space-2);
 	gap: 10px;
@@ -1169,13 +1312,6 @@ header small {
 .turnState {
 	font-weight: var(--weight-medium);
 	color: var(--ink-secondary);
-}
-.turnSnippet {
-	font: var(--type-footnote);
-	color: var(--ink-secondary);
-}
-.turnSnippet[data-error="true"] {
-	color: var(--danger);
 }
 .turnRow .glyph,
 .turnRow .glyph svg {

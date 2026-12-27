@@ -27,6 +27,10 @@ async function boot() {
   server.stderr.pipe(process.stderr);
   ({ url, token } = JSON.parse((await once(server.stdout, "data"))[0]));
 }
+async function stopServer() {
+  // The service closes SQLite and its child processes after receiving SIGTERM.
+  if (server?.kill()) await once(server, "exit");
+}
 async function request(path, input) {
   const response = await fetch(url + path, {
     method: input ? "POST" : "GET",
@@ -36,14 +40,14 @@ async function request(path, input) {
   if (!response.ok) throw Error(await response.text());
   return response.json();
 }
-async function waitFor(predicate) {
+async function waitFor(predicate, path = "/state") {
   for (let i = 0; i < 100; i++) {
-    const state = await request("/state");
-    if (state.goals[0].error) throw Error(state.goals[0].error);
+    const state = await request(path);
+    if (state.goals?.[0]?.error) throw Error(state.goals[0].error);
     if (predicate(state)) return state;
     await sleep(100);
   }
-  throw Error("Timeout waiting for goal");
+  throw Error("Timeout waiting for " + path);
 }
 
 try {
@@ -353,7 +357,11 @@ createInterface({input:process.stdin}).on('line',line=>{
       ["summary", "Completed setup and verified memory write"],
     ],
   );
-  const trace = await request("/turns/trace?turn=" + active.turns[0].id);
+  // MCP events and ACP messages arrive independently. Wait for the trace itself.
+  const trace = await waitFor(
+    (t) => t.turns[0]?.steps.length >= 4,
+    "/turns/trace?turn=" + active.turns[0].id,
+  );
   const [{ steps, number }] = trace.turns;
   assert.equal(number, 1);
   assert.deepEqual(
@@ -544,8 +552,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     models.close();
   }
   await request("/goals/archive", { id });
-  server.kill();
-  await once(server, "exit");
+  await stopServer();
   await boot();
   const persisted = await request("/state");
   assert.equal(JSON.parse((await phone("/state", device)).data).goals[0].id, id);
@@ -763,6 +770,6 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(count, 10, "One IDE 固定保留 10 条关键冒烟用例");
 } finally {
   db?.close();
-  server?.kill();
-  rmSync(home, { recursive: true, force: true });
+  await stopServer();
+  rmSync(home, { recursive: true, force: true, maxRetries: 3 });
 }

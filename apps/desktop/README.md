@@ -24,6 +24,6 @@ macOS 窗口使用覆盖式标题栏。原生窗口按钮位于最左侧工具�
 
 欢迎页和应用图标共用透明的 `src/one.svg`。修改后在仓库根目录运行 `one run icons`，同步 Icon Composer 前景、传统桌面图标和 iOS 资源。
 
-macOS 打包需要 Xcode 26 或更新版本。`one run package` 在打包前用 `actool` 将 `src-tauri/icons/OneIDE.icon` 编译为 `Assets.car`。图标的白底由 Icon Composer 定义，橙色前景不带底板和圆角。保留 `icon.icns` 供旧系统使用。
+桌面安装包面向 Apple Silicon Mac，最低系统版本为 macOS 13.0，与随包分发的 One CLI 对齐。打包需要 Xcode 26 或更新版本。`one run package` 在打包前用 `actool` 将 `src-tauri/icons/OneIDE.icon` 编译为 `Assets.car`。图标的白底由 Icon Composer 定义，橙色前景不带底板和圆角。保留 `icon.icns` 供旧系统使用。
 
 在仓库根目录运行 `one run dev` 启动开发版，运行 `one run prod` 构建并打开正式版。两个版本使用独立的数据目录和应用标识。独立打开 Vite 地址不包含桌面握手，不作为浏览器产品提供。

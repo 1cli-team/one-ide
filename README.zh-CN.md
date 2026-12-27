@@ -8,7 +8,7 @@
 
 [English](README.md) · **简体中文**
 
-[![macOS · Apple Silicon](https://img.shields.io/badge/macOS-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.1)
+[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.2)
 [![iPhone · iOS 17+](https://img.shields.io/badge/iPhone-iOS_17%2B-2563EB)](apps/ios/README.md)
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
@@ -26,13 +26,13 @@ One IDE 把一个**目标**、对应的 Agent 会话和每轮决策放在一起�
 
 ## 下载
 
-[**0.6.0 预览版 · 构建 17**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.1) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.1/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
+[**0.6.0 预览版 · 构建 18**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.2) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
 
 | 平台 | 下载 | 安装方式 |
 | --- | --- | --- |
-| Apple Silicon Mac | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.1/One-IDE-0.6.0-17-macOS-arm64.dmg) | 打开磁盘映像，将 One IDE 拖入「应用程序」。预览版仅有本地临时签名，未经 Apple 公证，macOS 可能阻止打开。 |
-| iOS 模拟器 | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.1/One-IDE-0.6.0-17-iOS-simulator.zip) | 解压后将 `OneIDE.app` 拖入 Xcode 已启动的 iPhone 模拟器。 |
-| iPhone · iOS 17 及以上 | [未签名 IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.1/One-IDE-0.6.0-17-iOS-unsigned.ipa) | 需签名并配置描述文件后才能安装。个人真机推荐使用自己的开发团队[从源码构建](#从源码构建)。 |
+| Apple Silicon Mac · macOS 13 及以上 | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-macOS-arm64.dmg) | 打开磁盘映像，将 One IDE 拖入「应用程序」。预览版仅有本地临时签名，未经 Apple 公证，macOS 可能阻止打开。 |
+| iOS 模拟器 | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-iOS-simulator.zip) | 解压后将 `OneIDE.app` 拖入 Xcode 已启动的 iPhone 模拟器。 |
+| iPhone · iOS 17 及以上 | [未签名 IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-iOS-unsigned.ipa) | 需签名并配置描述文件后才能安装。个人真机推荐使用自己的开发团队[从源码构建](#从源码构建)。 |
 
 下载后运行 `shasum -a 256 文件名`，与 `SHA256SUMS` 中对应文件的值比对。升级前请退出应用并备份 `~/.one-ide/`，当前版本不会自动迁移旧版数据库。
 

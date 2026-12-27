@@ -17,7 +17,7 @@
   projectRoot = "";
   targets = (AA0000000000000000000005);
  };
- AA0000000000000000000002 = {isa = PBXGroup;children = (AA0000000000000000000003,AA0000000000000000000016,AA0000000000000000000017,AA0000000000000000000019,AA0000000000000000000004);sourceTree = "<group>";};
+ AA0000000000000000000002 = {isa = PBXGroup;children = (AA0000000000000000000003,AA0000000000000000000016,AA0000000000000000000017,AA0000000000000000000019,AA000000000000000000001B,AA0000000000000000000004);sourceTree = "<group>";};
  AA0000000000000000000003 = {isa = PBXFileSystemSynchronizedRootGroup;path = OneIDE;sourceTree = "<group>";};
  AA0000000000000000000004 = {isa = PBXGroup;children = (AA0000000000000000000006);name = Products;sourceTree = "<group>";};
  AA0000000000000000000005 = {
@@ -35,7 +35,7 @@
  AA0000000000000000000006 = {isa = PBXFileReference;explicitFileType = wrapper.application;includeInIndex = 0;path = OneIDE.app;sourceTree = BUILT_PRODUCTS_DIR;};
  AA0000000000000000000007 = {isa = PBXSourcesBuildPhase;buildActionMask = 2147483647;files = ();runOnlyForDeploymentPostprocessing = 0;};
  AA0000000000000000000008 = {isa = PBXFrameworksBuildPhase;buildActionMask = 2147483647;files = ();runOnlyForDeploymentPostprocessing = 0;};
- AA0000000000000000000009 = {isa = PBXResourcesBuildPhase;buildActionMask = 2147483647;files = (AA0000000000000000000018,AA000000000000000000001A);runOnlyForDeploymentPostprocessing = 0;};
+ AA0000000000000000000009 = {isa = PBXResourcesBuildPhase;buildActionMask = 2147483647;files = (AA0000000000000000000018,AA000000000000000000001A,AA000000000000000000001C);runOnlyForDeploymentPostprocessing = 0;};
  AA0000000000000000000010 = {isa = XCConfigurationList;buildConfigurations = (AA0000000000000000000012,AA0000000000000000000013);defaultConfigurationIsVisible = 0;defaultConfigurationName = Release;};
  AA0000000000000000000011 = {isa = XCConfigurationList;buildConfigurations = (AA0000000000000000000014,AA0000000000000000000015);defaultConfigurationIsVisible = 0;defaultConfigurationName = Release;};
  AA0000000000000000000012 = {isa = XCBuildConfiguration;buildSettings = {SDKROOT = iphoneos; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;};name = Debug;};
@@ -44,6 +44,8 @@
  AA0000000000000000000018 = {isa = PBXBuildFile;fileRef = AA0000000000000000000017;};
  AA0000000000000000000019 = {isa = PBXFileReference;lastKnownFileType = text.json;path = "../../shared/file-formats.json";sourceTree = SOURCE_ROOT;};
  AA000000000000000000001A = {isa = PBXBuildFile;fileRef = AA0000000000000000000019;};
+ AA000000000000000000001B = {isa = PBXFileReference;lastKnownFileType = folder;path = "../../shared/licenses";sourceTree = SOURCE_ROOT;};
+ AA000000000000000000001C = {isa = PBXBuildFile;fileRef = AA000000000000000000001B;};
  AA0000000000000000000016 = {isa = PBXFileReference;lastKnownFileType = text.xcconfig;path = OneIDE.xcconfig;sourceTree = SOURCE_ROOT;};
  AA0000000000000000000014 = {isa = XCBuildConfiguration;baseConfigurationReference = AA0000000000000000000016;buildSettings = {};name = Debug;};
  AA0000000000000000000015 = {isa = XCBuildConfiguration;baseConfigurationReference = AA0000000000000000000016;buildSettings = {};name = Release;};

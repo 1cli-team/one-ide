@@ -40,8 +40,11 @@
 	},
 	"bundle": {
 		"active": true,
-		"macOS": { "bundleVersion": "17" },
-		"resources": ["licenses/*"],
+		"macOS": { "bundleVersion": "18", "minimumSystemVersion": "13.0" },
+		"resources": {
+			"licenses/*": "licenses/",
+			"../../../shared/licenses/*": "licenses/"
+		},
 		"externalBin": [
 			"binaries/one-ide-server",
 			"binaries/one",

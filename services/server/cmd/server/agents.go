@@ -131,13 +131,15 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 
 	if len(stopped) > 0 {
 		deadline := time.NewTimer(2 * time.Second)
+		defer deadline.Stop()
+	wait:
 		for _, ch := range stopped {
 			select {
 			case <-ch:
 			case <-deadline.C:
+				break wait
 			}
 		}
-		deadline.Stop()
 	}
 
 	defer func() {

@@ -620,11 +620,17 @@ createInterface({input:process.stdin}).on('line',line=>{
   if(body.includes('用户评论：review KR')){
    const poll=setInterval(()=>{if(fs.existsSync('focus-queued')){clearInterval(poll);runTurn()}},50)
   }else if(body.endsWith('start')&&!fs.existsSync('ready')){
-   pending.set('perm-1',res=>{
-    if(res.result?.outcome?.optionId!=='allow')process.exit(1)
-    runTurn()
+   const ask=(id,toolCall,next)=>{
+    pending.set(id,res=>{
+     if(res.result?.outcome?.optionId!=='allow')process.exit(1)
+     next()
+    })
+    const options=[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]
+    console.log(JSON.stringify({jsonrpc:'2.0',id,method:'session/request_permission',params:{sessionId:params.sessionId,toolCall,options}}))
+   }
+   ask('perm-1',{toolCallId:'mcp1',name:'call_mcp_tool',title:'call_mcp_tool',rawInput:{ServerName:'one-ide',ToolName:'record_event',Arguments:{}}},()=>{
+    ask('read-workspace',{toolCallId:'read',name:'read_file',title:'Read workspace',rawInput:{path:'one.manifest.toml'}},runTurn)
    })
-   console.log(JSON.stringify({jsonrpc:'2.0',id:'perm-1',method:'session/request_permission',params:{sessionId:params.sessionId,toolCall:{toolCallId:'mcp1',name:'call_mcp_tool',title:'call_mcp_tool',rawInput:{ServerName:'one-ide',ToolName:'record_event',Arguments:{}}},options:[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}}))
   }else runTurn()
  }
 })
@@ -680,6 +686,11 @@ createInterface({input:process.stdin}).on('line',line=>{
     reminder: "tick",
     send: true,
   });
+  // Only the workspace read needs the user's approval on the paired phone.
+  const waiting = await waitFor((s) => s.goals[0].approval);
+  const approval = waiting.goals[0].approval;
+  assert.match(approval.title, /Read workspace.*one\.manifest\.toml/s);
+  await phoneAPI("/permission", { id, request: approval.id, option: "allow" });
   const active = await waitFor(
     (s) => s.goals[0].busy && s.turns.length === 1 && s.turns[0].events?.length === 4,
   );

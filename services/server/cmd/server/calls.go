@@ -22,13 +22,14 @@ const (
 )
 
 type activeStream struct {
-	seq       int64
-	kind      string // "thought" or "message"
-	started   int64
-	buf       strings.Builder
-	runes     int
-	truncated bool
-	lastFlush time.Time
+	seq              int64
+	kind             string // "thought" or "message"
+	started          int64
+	buf              strings.Builder
+	runes            int
+	truncated        bool
+	truncatedFlushed bool
+	lastFlush        time.Time
 }
 
 type streamClose struct {
@@ -39,16 +40,22 @@ type streamClose struct {
 }
 
 type callSnapshot struct {
-	seq      int64
-	name     string
-	title    string
-	toolKind string
-	status   string
-	summary  string
-	input    string
-	output   string
-	started  int64
-	ended    bool
+	seq       int64
+	name      string
+	mcpServer string
+	title     string
+	toolKind  string
+	status    string
+	summary   string
+	input     string
+	output    string
+	started   int64
+	ended     bool
+}
+
+func hasRawJSON(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && string(trimmed) != "null" && string(trimmed) != "{}"
 }
 
 type toolDiff struct {
@@ -81,12 +88,13 @@ func (s *session) upsertStreamStep(goal string, turn, seq int64, kind, status, o
 		endVal = ended
 	}
 	if _, err := s.a.db.Exec(`INSERT INTO turn_steps(goal,turn,seq,kind,status,output,started,ended)
-		VALUES(?,?,?,?,?,?,?,?)
+		SELECT ?,?,?,?,CASE WHEN t.ended IS NOT NULL AND ? IS NULL THEN 'interrupted' ELSE ? END,?,?,coalesce(?,t.ended)
+		FROM turns t WHERE t.goal=? AND t.turn=?
 		ON CONFLICT(goal,turn,seq) DO UPDATE SET
 			output=CASE WHEN length(excluded.output)>=length(turn_steps.output) THEN excluded.output ELSE turn_steps.output END,
 			status=CASE WHEN turn_steps.ended IS NOT NULL THEN turn_steps.status ELSE excluded.status END,
 			ended=coalesce(turn_steps.ended,excluded.ended)`,
-		goal, turn, seq, kind, status, output, started, endVal); err != nil {
+		goal, turn, seq, kind, endVal, status, output, started, endVal, goal, turn); err != nil {
 		log.Print("保存执行步骤失败: ", err)
 	}
 }
@@ -105,7 +113,30 @@ func (s *session) popStreamLocked() *streamClose {
 	return closed
 }
 
-func (s *session) trackStream(sid acp.SessionId, kind, text string) error {
+func (s *session) appendStreamLocked(kind, text string, nowTime time.Time, now int64) (closed *streamClose, flushSeq int64, flushOut string, flushStart int64, opened bool) {
+	if s.stream != nil && s.stream.kind != kind {
+		closed = s.popStreamLocked()
+	}
+	if s.stream == nil {
+		s.stepSeq++
+		s.stream = &activeStream{seq: s.stepSeq, kind: kind, started: now}
+		opened = true
+	}
+	s.stream.appendText(text)
+	if (!s.stream.truncated || !s.stream.truncatedFlushed) &&
+		(s.stream.lastFlush.IsZero() || nowTime.Sub(s.stream.lastFlush) >= time.Second) {
+		s.stream.lastFlush = nowTime
+		if s.stream.truncated {
+			s.stream.truncatedFlushed = true
+		}
+		flushSeq = s.stream.seq
+		flushOut = s.stream.buf.String()
+		flushStart = s.stream.started
+	}
+	return
+}
+
+func (s *session) trackThought(sid acp.SessionId, text string) error {
 	if text == "" {
 		return nil
 	}
@@ -115,29 +146,14 @@ func (s *session) trackStream(sid acp.SessionId, kind, text string) error {
 	var goal string
 	var turn int64
 	var closed *streamClose
-	var flushSeq int64
+	var flushSeq, flushStart int64
 	var flushOut string
-	var flushStart int64
 	var notify bool
 
 	s.a.mu.Lock()
 	if !s.started.IsZero() && s.sid == sid && s.a.sessions[s.goal] == s {
 		goal, turn = s.goal, s.turn
-		if s.stream != nil && s.stream.kind != kind {
-			closed = s.popStreamLocked()
-		}
-		if s.stream == nil {
-			s.stepSeq++
-			s.stream = &activeStream{seq: s.stepSeq, kind: kind, started: now}
-			notify = true
-		}
-		s.stream.appendText(text)
-		if s.stream.lastFlush.IsZero() || nowTime.Sub(s.stream.lastFlush) >= time.Second {
-			s.stream.lastFlush = nowTime
-			flushSeq = s.stream.seq
-			flushOut = s.stream.buf.String()
-			flushStart = s.stream.started
-		}
+		closed, flushSeq, flushOut, flushStart, notify = s.appendStreamLocked("thought", text, nowTime, now)
 	}
 	s.a.mu.Unlock()
 
@@ -148,7 +164,7 @@ func (s *session) trackStream(sid acp.SessionId, kind, text string) error {
 		s.upsertStreamStep(goal, turn, closed.seq, closed.kind, "completed", closed.output, closed.started, now)
 	}
 	if flushSeq > 0 {
-		s.upsertStreamStep(goal, turn, flushSeq, kind, "in_progress", flushOut, flushStart, 0)
+		s.upsertStreamStep(goal, turn, flushSeq, "thought", "in_progress", flushOut, flushStart, 0)
 	}
 	if notify {
 		s.a.notify()
@@ -166,11 +182,10 @@ func (s *session) trackMessage(sid acp.SessionId, text string) error {
 	var goal string
 	var turn int64
 	var closed *streamClose
-	var flushSeq int64
+	var flushSeq, flushStart int64
 	var flushOut string
-	var flushStart int64
 	var flushBody string
-	var flushReply bool
+	var flushReply, notify bool
 
 	s.a.mu.Lock()
 	if !s.started.IsZero() && s.sid == sid && s.a.sessions[s.goal] == s {
@@ -189,20 +204,7 @@ func (s *session) trackMessage(sid acp.SessionId, text string) error {
 			}
 		}
 		s.reply.WriteString(text)
-		if s.stream != nil && s.stream.kind != "message" {
-			closed = s.popStreamLocked()
-		}
-		if s.stream == nil {
-			s.stepSeq++
-			s.stream = &activeStream{seq: s.stepSeq, kind: "message", started: now}
-		}
-		s.stream.appendText(text)
-		if s.stream.lastFlush.IsZero() || nowTime.Sub(s.stream.lastFlush) >= time.Second {
-			s.stream.lastFlush = nowTime
-			flushSeq = s.stream.seq
-			flushOut = s.stream.buf.String()
-			flushStart = s.stream.started
-		}
+		closed, flushSeq, flushOut, flushStart, notify = s.appendStreamLocked("message", text, nowTime, now)
 		if s.lastFlush.IsZero() || nowTime.Sub(s.lastFlush) >= time.Second {
 			s.lastFlush = nowTime
 			flushBody = s.reply.String()
@@ -221,9 +223,12 @@ func (s *session) trackMessage(sid acp.SessionId, text string) error {
 		s.upsertStreamStep(goal, turn, flushSeq, "message", "in_progress", flushOut, flushStart, 0)
 	}
 	if flushReply {
-		if _, err := s.a.db.Exec("UPDATE turns SET firstReply=coalesce(firstReply,?),body=? WHERE goal=? AND turn=?", now, flushBody, goal, turn); err != nil {
+		if _, err := s.a.db.Exec("UPDATE turns SET firstReply=coalesce(firstReply,?),body=? WHERE goal=? AND turn=? AND ended IS NULL", now, flushBody, goal, turn); err != nil {
 			log.Print("保存轮次回复失败: ", err)
 		}
+		notify = true
+	}
+	if notify {
 		s.a.notify()
 	}
 	return nil
@@ -266,7 +271,8 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 		return nil
 	}
 
-	name, rawInput = unwrapMCPWrapper(name, rawInput)
+	var mcpServer string
+	name, mcpServer, rawInput = unwrapMCPWrapper(name, rawInput)
 	title, _, _ = strings.Cut(strings.TrimSpace(title), "\n")
 	title = truncateRunes(title, 160)
 	name = truncateRunes(name, 120)
@@ -286,7 +292,7 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 	if s.callState == nil {
 		s.callState = make(map[string]callSnapshot)
 	}
-	prev, exists := s.callState[key]
+	prev := s.callState[key]
 	s.a.mu.Unlock()
 
 	// Do JSON normalization and summary extraction outside a.mu.
@@ -320,8 +326,10 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 		next := cur
 		if name != "" {
 			next.name = name
+			// A named update replaces the previous identity, including its server.
+			next.mcpServer = mcpServer
 		}
-		if title != "" && (next.title == "" || next.title == next.name) {
+		if title != "" && (cur.title == "" || cur.title == cur.name) {
 			next.title = title
 		}
 		if kindStr != "" {
@@ -336,7 +344,7 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 		if outputStr != "" {
 			next.output = outputStr
 		}
-		if summaryStr != "" && (next.summary == "" || len(rawInput) > 0 || len(locations) > 0) {
+		if summaryStr != "" && (next.summary == "" || hasRawJSON(rawInput) || len(locations) > 0) {
 			next.summary = summaryStr
 		}
 		next.ended = cur.ended || isEnded
@@ -358,19 +366,20 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 			initialStatus = "pending"
 		}
 		snap = callSnapshot{
-			seq:      s.stepSeq,
-			name:     name,
-			title:    title,
-			toolKind: kindStr,
-			status:   initialStatus,
-			summary:  summaryStr,
-			input:    inputStr,
-			output:   outputStr,
-			started:  now,
-			ended:    isEnded,
+			seq:       s.stepSeq,
+			name:      name,
+			mcpServer: mcpServer,
+			title:     title,
+			toolKind:  kindStr,
+			status:    initialStatus,
+			summary:   summaryStr,
+			input:     inputStr,
+			output:    outputStr,
+			started:   now,
+			ended:     isEnded,
 		}
 		s.callState[key] = snap
-		notify = !exists
+		notify = true
 	}
 	s.a.mu.Unlock()
 
@@ -382,7 +391,8 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 		endedVal = now
 	}
 	_, err := s.a.db.Exec(`INSERT INTO turn_steps(goal,turn,seq,kind,call,name,title,toolKind,status,summary,input,output,started,ended)
-		VALUES(?,?,?,'tool',?,?,?,?,?,?,?,?,?,?)
+		SELECT ?,?,?,'tool',?,?,?,?,CASE WHEN t.ended IS NOT NULL AND ? IS NULL THEN 'interrupted' ELSE ? END,?,?,?,?,coalesce(?,t.ended)
+		FROM turns t WHERE t.goal=? AND t.turn=?
 		ON CONFLICT(goal,turn,seq) DO UPDATE SET
 			name=coalesce(nullif(excluded.name,''),turn_steps.name),
 			title=coalesce(nullif(excluded.title,''),turn_steps.title),
@@ -392,16 +402,22 @@ func (s *session) trackCall(n acp.SessionNotification) error {
 			input=coalesce(nullif(excluded.input,''),turn_steps.input),
 			output=coalesce(nullif(excluded.output,''),turn_steps.output),
 			ended=coalesce(turn_steps.ended,excluded.ended)`,
-		goal, turn, snap.seq, string(id), snap.name, snap.title, snap.toolKind, snap.status, snap.summary, snap.input, snap.output, snap.started, endedVal)
+		goal, turn, snap.seq, string(id), snap.name, snap.title, snap.toolKind, endedVal, snap.status, snap.summary, snap.input, snap.output, snap.started, endedVal, goal, turn)
 	if err == nil && notify {
 		s.a.notify()
 	}
 	return err
 }
 
-func unwrapMCPWrapper(name string, raw json.RawMessage) (string, json.RawMessage) {
+func unwrapMCPWrapper(name string, raw json.RawMessage) (string, string, json.RawMessage) {
+	var mcpServer string
+	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
+		if server, _, split := strings.Cut(rest, "__"); split {
+			mcpServer = server
+		}
+	}
 	if name != "call_mcp_tool" || len(bytes.TrimSpace(raw)) == 0 {
-		return name, raw
+		return name, mcpServer, raw
 	}
 	var wrap struct {
 		ServerName string          `json:"ServerName"`
@@ -412,10 +428,13 @@ func unwrapMCPWrapper(name string, raw json.RawMessage) (string, json.RawMessage
 		Args       json.RawMessage `json:"arguments"`
 	}
 	if json.Unmarshal(raw, &wrap) != nil {
-		return name, raw
+		return name, mcpServer, raw
 	}
 	server := firstNonEmpty(wrap.ServerName, wrap.Server)
 	tool := firstNonEmpty(wrap.ToolName, wrap.Tool)
+	if server != "" {
+		mcpServer = server
+	}
 	if server != "" && tool != "" {
 		name = server + "/" + tool
 	} else if tool != "" {
@@ -426,7 +445,7 @@ func unwrapMCPWrapper(name string, raw json.RawMessage) (string, json.RawMessage
 	} else if len(bytes.TrimSpace(wrap.Args)) > 0 && string(bytes.TrimSpace(wrap.Args)) != "null" {
 		raw = wrap.Args
 	}
-	return name, raw
+	return name, mcpServer, raw
 }
 
 func isExecuteTool(name, title, kind string) bool {
@@ -608,9 +627,8 @@ func firstNonEmpty(values ...string) string {
 }
 
 func extractToolInput(raw json.RawMessage, locations []acp.ToolCallLocation, dir string) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) > 0 && string(trimmed) != "null" && string(trimmed) != "{}" {
-		return compactJSON(trimmed, maxInputBytes, false)
+	if hasRawJSON(raw) {
+		return compactJSON(bytes.TrimSpace(raw), maxInputBytes, false)
 	}
 	if len(locations) > 0 {
 		locs := make([]string, 0, len(locations))
@@ -653,9 +671,8 @@ func extractToolOutput(raw json.RawMessage, content []acp.ToolCallContent, dir s
 		}
 	}
 
-	trimmed := bytes.TrimSpace(raw)
-	hasRaw := len(trimmed) > 0 && string(trimmed) != "null" && string(trimmed) != "{}"
-	if hasRaw {
+	if hasRawJSON(raw) {
+		trimmed := bytes.TrimSpace(raw)
 		if len(diffs) == 0 {
 			return compactJSON(trimmed, maxOutputBytes, isExec)
 		}

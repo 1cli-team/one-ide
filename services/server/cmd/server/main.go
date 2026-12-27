@@ -33,6 +33,7 @@ type app struct {
 	memory           memoryService
 	mobile           mobileServer
 	db               *sql.DB
+	rdb              *sql.DB
 	home, url, token string
 	ctx              context.Context
 	cancel           context.CancelFunc
@@ -196,11 +197,21 @@ func main() {
 	db.SetMaxOpenConns(4)
 	defer db.Close()
 	must(initDB(db, home))
+	roURI := (&url.URL{
+		Scheme:   "file",
+		Path:     dbPath,
+		RawQuery: "_busy_timeout=5000&_txlock=deferred&mode=ro",
+	}).String()
+	rdb, err := sql.Open("sqlite3", roURI)
+	must(err)
+	rdb.SetMaxOpenConns(4)
+	defer rdb.Close()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(err)
 	appCtx, appCancel := context.WithCancel(context.Background())
 	a := &app{
 		db:           db,
+		rdb:          rdb,
 		home:         home,
 		url:          "http://" + ln.Addr().String(),
 		token:        rand.Text() + rand.Text(),
@@ -240,25 +251,24 @@ func main() {
 	a.stopMobile()
 	a.shutdownTasks()
 	a.mu.Lock()
-	a.closing = true
 	for _, cancel := range a.logins {
 		cancel()
 	}
 	var sessionDone []<-chan struct{}
-	var activeSessions []*session
+	var stoppedGoals []string
 	for id, s := range a.sessions {
 		delete(a.sessions, id)
-		activeSessions = append(activeSessions, s)
+		stoppedGoals = append(stoppedGoals, s.goal)
 		if s.done != nil {
 			sessionDone = append(sessionDone, s.done)
 		}
 		s.halted.Store(true)
+		s.finishTurnLocked(nil, "interrupted", nil)
 		s.stop()
 	}
 	a.mu.Unlock()
-	for _, s := range activeSessions {
-		s.finishTurn(nil, "interrupted", nil)
-		_, _ = a.db.Exec("UPDATE goals SET next=unixepoch()+minutes*60 WHERE id=? AND status='active' AND session<>'' AND minutes>0 AND next=0", s.goal)
+	for _, goal := range stoppedGoals {
+		_, _ = a.db.Exec("UPDATE goals SET next=unixepoch()+minutes*60 WHERE id=? AND status='active' AND session<>'' AND minutes>0 AND next=0", goal)
 	}
 	if len(sessionDone) > 0 {
 		deadline := time.NewTimer(2 * time.Second)
@@ -332,7 +342,7 @@ type workspaceSnapshot struct {
 }
 
 func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceSnapshot, error) {
-	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := a.rdb.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -830,8 +840,36 @@ func (a *app) editGoal(p input) (any, error) {
 		return nil, err
 	}
 
-	// Re-check session busy/existence state right before committing.
+	// Re-read authoritative state under a.mu and commit atomically against runLocked.
 	a.mu.Lock()
+	if err := a.db.QueryRow("SELECT execution,agent,session,status,attachments FROM goals WHERE id=? AND project=?", p.ID, p.Project).Scan(&original, &agent, &sid, &status, &rawAtts); err != nil {
+		a.mu.Unlock()
+		a.removeAttachments(attachmentIDs(newAtts))
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, errors.New("目标不存在")
+		}
+		return nil, err
+	}
+	if status == "archived" {
+		a.mu.Unlock()
+		a.removeAttachments(attachmentIDs(newAtts))
+		return nil, errors.New("目标已归档，请先取消归档")
+	}
+	previous = execution{}
+	if err := json.Unmarshal([]byte(original), &previous); err != nil {
+		a.mu.Unlock()
+		a.removeAttachments(attachmentIDs(newAtts))
+		return nil, err
+	}
+	previous.Cwd = filepath.FromSlash(previous.Cwd)
+	existingAtts = nil
+	_ = json.Unmarshal([]byte(rawAtts), &existingAtts)
+	kept, dropped = partitionAttachments(existingAtts, p.KeepAttachments)
+	if len(kept)+len(newAtts) > maxAttachments {
+		a.mu.Unlock()
+		a.removeAttachments(attachmentIDs(newAtts))
+		return nil, errors.New("最多上传 6 个附件")
+	}
 	s = a.sessions[p.ID]
 	busy = s != nil && s.busy
 	if (sid != "" || s != nil) && (agent != p.Agent || previous.Cwd != p.Execution.Cwd) {
@@ -844,7 +882,6 @@ func (a *app) editGoal(p input) (any, error) {
 		a.removeAttachments(attachmentIDs(newAtts))
 		return nil, errors.New("请在本轮结束后修改执行配置")
 	}
-	a.mu.Unlock()
 
 	mergedAtts := append(kept, newAtts...)
 	attJSON := "[]"
@@ -858,6 +895,7 @@ func (a *app) editGoal(p input) (any, error) {
  next=CASE WHEN ?=0 OR status!='active' OR session='' OR ? THEN 0
  WHEN minutes=? THEN next ELSE unixepoch()+?*60 END WHERE id=? AND status!='archived'`,
 		p.Agent, string(config), attJSON, p.Title, p.Prompt, p.Minutes, p.Reminder, p.Minutes, busy, p.Minutes, p.Minutes, p.ID)
+	a.mu.Unlock()
 	if err != nil {
 		a.removeAttachments(attachmentIDs(newAtts))
 		return nil, err

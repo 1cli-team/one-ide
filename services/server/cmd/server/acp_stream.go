@@ -18,6 +18,7 @@ const (
 	acpLargeStringCap  = 64 * 1024
 	acpFallbackStrCap  = 4 * 1024
 	acpFallbackListCap = 64
+	acpFallbackMapCap  = 64
 )
 
 type acpLineReader struct {
@@ -51,8 +52,11 @@ func (r *acpLineReader) Read(p []byte) (int, error) {
 	}
 	n := copy(p, r.pending)
 	r.pending = r.pending[n:]
-	if len(r.pending) == 0 && r.eofErr != nil {
-		return n, r.eofErr
+	if len(r.pending) == 0 {
+		r.pending = nil
+		if r.eofErr != nil {
+			return n, r.eofErr
+		}
 	}
 	return n, nil
 }
@@ -69,12 +73,14 @@ func compactACPLine(line []byte) []byte {
 		log.Printf("忽略超大无效 ACP 消息 (%d bytes): %v", len(trimmed), err)
 		return nil
 	}
-	for _, pass := range [][2]int{{acpLargeStringCap, 0}, {acpFallbackStrCap, acpFallbackListCap}} {
-		if params, ok := msg["params"]; ok {
-			msg["params"] = shrinkACPValue(params, pass[0], pass[1])
-		}
-		if result, ok := msg["result"]; ok {
-			msg["result"] = shrinkACPValue(result, pass[0], pass[1])
+	for _, pass := range [][3]int{
+		{acpLargeStringCap, 0, 0},
+		{acpFallbackStrCap, acpFallbackListCap, acpFallbackMapCap},
+	} {
+		for _, field := range []string{"params", "result", "error"} {
+			if val, ok := msg[field]; ok {
+				msg[field] = shrinkACPValue(val, pass[0], pass[1], pass[2])
+			}
 		}
 		out, err := json.Marshal(msg)
 		if err == nil && len(out)+1 <= acpHardLineLimit {
@@ -85,16 +91,35 @@ func compactACPLine(line []byte) []byte {
 		log.Printf("忽略无法压缩的超大 ACP 通知 (%d bytes, method=%v)", len(trimmed), msg["method"])
 		return nil
 	}
-	// Preserve JSON-RPC request/response framing even if payload was extreme.
-	msg["result"] = map[string]any{"_truncated": true}
-	out, err := json.Marshal(msg)
-	if err != nil {
+	// Preserve strict JSON-RPC 2.0 framing without mixing params/error/result.
+	minimal := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      msg["id"],
+	}
+	if method, ok := msg["method"].(string); ok && method != "" {
+		minimal["method"] = method
+		minimal["params"] = map[string]any{"_truncated": true}
+	} else if errObj, ok := msg["error"].(map[string]any); ok {
+		code := any(-32603)
+		if c, exists := errObj["code"]; exists {
+			code = c
+		}
+		message := "error payload truncated"
+		if m, ok := errObj["message"].(string); ok && len(m) > 0 && len(m) <= 512 {
+			message = m
+		}
+		minimal["error"] = map[string]any{"code": code, "message": message}
+	} else {
+		minimal["result"] = map[string]any{"_truncated": true}
+	}
+	out, err := json.Marshal(minimal)
+	if err != nil || len(out)+1 > acpHardLineLimit {
 		return nil
 	}
 	return append(out, '\n')
 }
 
-func shrinkACPValue(v any, maxStr, maxList int) any {
+func shrinkACPValue(v any, maxStr, maxList, maxMap int) any {
 	switch x := v.(type) {
 	case string:
 		if len(x) <= maxStr {
@@ -108,13 +133,23 @@ func shrinkACPValue(v any, maxStr, maxList int) any {
 		}
 		out := make([]any, limit)
 		for i := 0; i < limit; i++ {
-			out[i] = shrinkACPValue(x[i], maxStr, maxList)
+			out[i] = shrinkACPValue(x[i], maxStr, maxList, maxMap)
 		}
 		return out
 	case map[string]any:
-		out := make(map[string]any, len(x))
+		limit := len(x)
+		if maxMap > 0 && limit > maxMap {
+			limit = maxMap
+		}
+		out := make(map[string]any, limit)
+		n := 0
 		for k, val := range x {
-			out[k] = shrinkACPValue(val, maxStr, maxList)
+			if maxMap > 0 && n >= maxMap {
+				out["_truncatedKeys"] = len(x) - n
+				break
+			}
+			out[k] = shrinkACPValue(val, maxStr, maxList, maxMap)
+			n++
 		}
 		return out
 	default:

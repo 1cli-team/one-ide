@@ -239,8 +239,18 @@ func (a *app) agentOptions(parent context.Context, p input, forceRefresh bool) (
 		break
 	}
 	ctx, stop := context.WithTimeout(parent, 30*time.Second)
-	defer stop()
 	probe := &session{a: a, agent: p.Agent, ctx: ctx, stop: stop}
+	defer func() {
+		stop()
+		if probe.done != nil {
+			timer := time.NewTimer(2 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-probe.done:
+			case <-timer.C:
+			}
+		}
+	}()
 	init, err := probe.initialize(dir)
 	if err != nil {
 		return nil, err
@@ -348,11 +358,6 @@ func (s *session) configure(values map[string]string) error {
 			return fmt.Errorf("Agent 不再提供配置 %s，请编辑目标", id)
 		}
 		o := options[i]
-		if s.agent == antigravityID && (o.Category == "mode" || o.ID == "mode") && value == antigravityFullAccess {
-			options[i].Current = value
-			s.setOptions(options)
-			continue
-		}
 		if o.Current == value {
 			continue
 		}

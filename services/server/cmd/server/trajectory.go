@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"time"
 )
@@ -15,12 +17,21 @@ func (a *app) trajectory(goal, turnID string) (object, error) {
 	if turnID != "" {
 		filter, arg = "id=?", turnID
 	}
-	turnRows, err := a.rows(`SELECT id, goal, turn, source, status, started, ended
+	tx, err := a.rdb.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	turnRows, err := queryRows(tx, `SELECT id, turn, source, status, started, ended
 		FROM turns WHERE `+filter+` ORDER BY turn ASC`, arg)
 	if err != nil {
 		return nil, err
 	}
-	stepRows, err := a.rows(`WITH selected AS (SELECT goal, turn FROM turns WHERE `+filter+`)
+	if len(turnRows) == 0 {
+		return object{"now": time.Now().UnixMilli(), "turns": []object{}}, nil
+	}
+	stepRows, err := queryRows(tx, `WITH selected AS (SELECT goal, turn FROM turns WHERE `+filter+`)
 		SELECT s.id, s.turn, s.seq, s.kind, coalesce(s.call,'') AS call, s.name, s.title, s.toolKind,
 			s.status, s.summary, s.input, s.output, s.started, s.ended
 		FROM turn_steps s JOIN selected t ON t.goal=s.goal AND t.turn=s.turn

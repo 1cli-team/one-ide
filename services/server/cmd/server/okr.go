@@ -68,7 +68,7 @@ func attachOKR(tx *sql.Tx, goals []object, where, arg string) error {
 }
 
 func (a *app) goalWithOKR(id string) ([]object, error) {
-	tx, err := a.db.Begin()
+	tx, err := a.rdb.Begin()
 	if err != nil {
 		return nil, err
 	}

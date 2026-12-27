@@ -150,6 +150,8 @@ run = 'task vet --'
 
 
 
+[tasks.toolchain]
+run = "one mise install"
 [tasks.setup]
 run = "pnpm install && cd services/server && go mod download all"
 [tasks.native]

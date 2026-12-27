@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
 import { phone, phoneRequest } from "./phone/bridge";
+import { attachmentForm, legacySubmission, type Upload } from "./uploads";
 
 export interface Project {
 	id: string;
@@ -92,7 +93,7 @@ export interface Entry {
 	attachments?: Attachment[];
 }
 export interface State {
-	mobile?: { root: string; commands: boolean; revision?: string };
+	mobile?: { root: string; commands: boolean; revision?: string; multipart?: boolean };
 	projects: Project[];
 	project: string;
 	goals: Goal[];
@@ -134,9 +135,9 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
 		method: body ? "POST" : "GET",
 		headers: {
 			Authorization: "Bearer " + token,
-			...(body ? { "Content-Type": "application/json" } : {}),
+			...(body && !(body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
 		},
-		body: body ? JSON.stringify(body) : undefined,
+		body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
 		signal,
 	});
 }
@@ -165,12 +166,30 @@ export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blo
 	if (!res.ok) throw Error("操作失败");
 	return res.blob();
 }
+// One phone session connects to one desktop. Its first snapshot advertises
+// whether it understands binary uploads, before the workspace can be edited.
+let multipartUploads = !phone;
+export async function submitWithAttachments(
+	path: "/goals" | "/goals/edit" | "/comments",
+	fields: object,
+	files: Upload[],
+) {
+	if (!files.length) return api(path, fields);
+	const body = multipartUploads
+		? attachmentForm(fields, files)
+		: await legacySubmission(fields, files);
+	return api(path, body);
+}
+
 export async function workspaceState(project: string, signal: AbortSignal): Promise<State> {
 	const cached = phone ? client.getQueryData<State>(["state", project]) : undefined;
 	const query = new URLSearchParams({ project });
 	if (cached?.mobile?.revision) query.set("since", cached.mobile.revision);
 	const state = await api<State | null>("/state?" + query, undefined, signal);
-	if (state) return state;
+	if (state) {
+		if (phone) multipartUploads = !!state.mobile?.multipart;
+		return state;
+	}
 	if (cached?.mobile?.revision) return cached;
 	throw Error("操作失败");
 }

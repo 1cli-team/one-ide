@@ -1,11 +1,16 @@
 import { tr } from "../i18n";
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { api, type Agent, type Attachment, type Goal, type Project } from "../api";
+import {
+	submitWithAttachments,
+	type Agent,
+	type Attachment,
+	type Goal,
+	type Project,
+} from "../api";
 import { SessionControls, useSessionOptions } from "./SessionControls";
 import {
 	DraftAttachmentList,
-	encodeDraftAttachments,
 	isImageMime,
 	maxAttachments,
 	useDraftAttachments,
@@ -72,16 +77,12 @@ export function GoalForm({
 	}, [existingFiles, attachments.drafts]);
 
 	const save = useMutation({
-		mutationFn: async (values: Record<string, unknown> & { send: boolean }) => {
-			const encoded = attachments.draftsRef.current.length
-				? await encodeDraftAttachments(attachments.draftsRef.current)
-				: undefined;
-			return api(goal ? "/goals/edit" : "/goals", {
-				...values,
-				attachments: encoded,
-				keepAttachments: goal ? existingFiles.map((a) => a.id) : undefined,
-			});
-		},
+		mutationFn: (values: Record<string, unknown> & { send: boolean }) =>
+			submitWithAttachments(
+				goal ? "/goals/edit" : "/goals",
+				{ ...values, keepAttachments: goal ? existingFiles.map((a) => a.id) : undefined },
+				attachments.draftsRef.current,
+			),
 	});
 
 	const canSubmit = !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());

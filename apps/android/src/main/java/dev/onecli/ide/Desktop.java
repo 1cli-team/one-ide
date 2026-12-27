@@ -60,7 +60,7 @@ final class Desktop implements AutoCloseable {
         JSONObject saved = new JSONObject().put("address", parts[2] + ":" + parts[3]).put("pin", parts[4]);
         JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim());
         try (Desktop candidate = new Desktop(saved);
-             Response response = candidate.execute("/pair", body.toString())) {
+             Response response = candidate.execute("/pair", RequestBody.create(body.toString(), JSON))) {
             if (response.code() == 401) throw new IOException("expired");
             if (!response.isSuccessful()) throw new IOException();
             String token = new JSONObject(response.body().string()).getString("token");
@@ -80,14 +80,14 @@ final class Desktop implements AutoCloseable {
                 || (a == 172 && b >= 16 && b <= 31) || (a == 100 && b >= 64 && b <= 127);
     }
 
-    private Response execute(String path, String body) throws IOException {
+    private Response execute(String path, RequestBody body) throws IOException {
         if (closed) throw new IOException();
         // Never resolve a caller-supplied URL against a base with a bearer token.
         if (!path.matches("/[a-z/]+(\\?[^#\\r\\n]*)?")) throw new IllegalArgumentException();
         HttpUrl url = HttpUrl.get(endpoint.toString() + path.substring(1));
         Request.Builder request = new Request.Builder().url(url);
         if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
-        if (body != null) request.post(RequestBody.create(body, JSON));
+        if (body != null) request.post(body);
         return (body == null ? reads : writes).newCall(request.build()).execute();
     }
 
@@ -104,6 +104,10 @@ final class Desktop implements AutoCloseable {
     }
 
     JSONObject request(String path, String body) throws Exception {
+        return send(path, body == null ? null : RequestBody.create(body, JSON));
+    }
+
+    JSONObject send(String path, RequestBody body) throws Exception {
         if (path.startsWith("/pair") || path.startsWith("/attachments")) throw new IllegalArgumentException();
         try (Response response = execute(path, body)) {
             return new JSONObject().put("status", response.code()).put("data", response.body().string());

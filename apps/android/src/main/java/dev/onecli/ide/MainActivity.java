@@ -19,6 +19,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.SSLException;
@@ -37,6 +38,7 @@ public final class MainActivity extends ComponentActivity {
     private volatile Desktop desktop;
     private Reply scanReply;
     private ValueCallback<Uri[]> upload;
+    private final ConcurrentHashMap<Long, UploadBody> uploads = new ConcurrentHashMap<>();
     private record Download(Desktop source, String attachment, Reply reply) {}
     private Download download;
 
@@ -172,6 +174,11 @@ public final class MainActivity extends ComponentActivity {
 
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
         String action = input.getString("action");
+        if ("chunk".equals(action)) {
+            UploadBody body = uploads.get(reply.id);
+            if (body != null) body.accept(input.isNull("data") ? null : input.getString("data"));
+            return;
+        }
         if ("scan".equals(action)) {
             if (scanReply != null) { reply.send(null, "camera"); return; }
             scanReply = reply;
@@ -211,17 +218,32 @@ public final class MainActivity extends ComponentActivity {
                     }
                     case "forget" -> {
                         if (source != null) source.close();
+                        uploads.values().forEach(body -> body.accept(null));
                         desktop = null;
                         store.forget();
                         reply.send(true, null);
                     }
-                    case "request" -> {
-                        JSONObject result = source.request(input.getString("path"), input.optString("body", null));
+                    case "request", "upload" -> {
+                        String path = input.getString("path");
+                        JSONObject result;
+                        if ("upload".equals(action)) {
+                            UploadBody body = new UploadBody(input.getString("type"), ignored -> reply.pull());
+                            uploads.put(reply.id, body);
+                            try {
+                                result = source.send(path, body);
+                            } finally {
+                                uploads.remove(reply.id);
+                            }
+                        } else {
+                            result = source.request(path, input.optString("body", null));
+                        }
                         if (source != desktop) throw new IllegalStateException();
                         reply.send(result, null);
                     }
                     default -> reply.send(null, "invalid");
                 }
+            } catch (UploadBody.ReadFailure e) {
+                reply.send(null, "upload");
             } catch (SSLException e) {
                 reply.send(null, "certificate");
             } catch (IllegalArgumentException e) {
@@ -237,6 +259,12 @@ public final class MainActivity extends ComponentActivity {
         final long id;
         final JavaScriptReplyProxy proxy;
         Reply(long id, JavaScriptReplyProxy proxy) { this.id = id; this.proxy = proxy; }
+
+        void pull() {
+            runOnUiThread(() -> {
+                if (!isDestroyed()) proxy.postMessage("{\"id\":" + id + ",\"pull\":true}");
+            });
+        }
 
         void send(Object value, String error) {
             try {

@@ -1,13 +1,12 @@
 import { tr, useLanguage } from "../i18n";
 import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { api, type Entry, type Goal, type ExecutionTurn } from "../api";
+import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
 import {
 	AttachmentList,
 	AttachmentPreview,
 	DraftAttachmentList,
-	encodeDraftAttachments,
 	isImageMime,
 	maxAttachments,
 	revokeDraftPreviews,
@@ -118,21 +117,8 @@ function CommentComposer({
 		onAttachFiles(draftKey, dropped);
 	}
 	const save = useMutation({
-		mutationFn: async (payload: SubmitPayload) => {
-			const encoded = payload.attachments.length
-				? await encodeDraftAttachments(payload.attachments)
-				: undefined;
-			return api<{ id: string }>("/comments", {
-				id: goal.id,
-				thread: payload.thread,
-				turnId: payload.turnId,
-				quote: payload.quote,
-				quoteStart: payload.quoteStart,
-				body: payload.body,
-				attachments: encoded,
-				send: true,
-			});
-		},
+		mutationFn: ({ key: _key, attachments, ...comment }: SubmitPayload) =>
+			submitWithAttachments("/comments", { id: goal.id, ...comment, send: true }, attachments),
 		onSuccess: ({ id }, payload) => {
 			onSubmitted(payload.key);
 			choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });

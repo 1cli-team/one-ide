@@ -9,9 +9,10 @@ import (
 
 // Only the loopback desktop endpoint can change these grants.
 type mobileAccess struct {
-	Root     string `json:"root"`
-	Commands bool   `json:"commands"`
-	Revision string `json:"revision,omitempty"`
+	Root      string `json:"root"`
+	Commands  bool   `json:"commands"`
+	Revision  string `json:"revision,omitempty"`
+	Multipart bool   `json:"multipart,omitempty"`
 }
 
 func (a *app) setMobileAccess(p input) error {

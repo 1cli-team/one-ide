@@ -23,6 +23,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { stageSidecars } from "./sidecars.mjs";
+import { attachmentForm, streamForm } from "../apps/desktop/src/uploads.ts";
 
 let count = 0;
 function passed(name) {
@@ -41,7 +42,8 @@ function prepareAndroid() {
   const dir = join(work, "phone");
   const src = join(dir, "src/main/java/dev/onecli/ide");
   mkdirSync(src, { recursive: true });
-  copyFileSync("apps/android/src/main/java/dev/onecli/ide/Desktop.java", join(src, "Desktop.java"));
+  for (const file of ["Desktop.java", "UploadBody.java"])
+    copyFileSync(join("apps/android/src/main/java/dev/onecli/ide", file), join(src, file));
   copyFileSync("apps/android/transport.gradle", join(dir, "transport.gradle"));
   writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'phone'");
   writeFileSync(
@@ -93,6 +95,15 @@ function prepareAndroid() {
           out.println("paired");
           for (String line; (line = in.readLine()) != null;) {
             var msg = new JSONObject(line);
+            if (msg.has("type")) {
+              var upload = new UploadBody(msg.getString("type"), body -> {
+                out.println("pull");
+                try { body.accept(in.readLine()); }
+                catch (IOException failure) { body.accept(null); }
+              });
+              out.println(desktop.send(msg.getString("path"), upload));
+              continue;
+            }
             if (msg.has("attachment")) {
               try (var body = desktop.openAttachment(msg.getString("attachment"), msg.getBoolean("download"))) {
                 var hash = MessageDigest.getInstance("SHA-256");
@@ -130,9 +141,14 @@ function prepareAndroid() {
     },
   );
   const replies = createInterface({ input: android.stdout })[Symbol.asyncIterator]();
-  return async (line) => {
+  return async (line, chunks) => {
     android.stdin.write(line + "\n");
-    const reply = await replies.next();
+    let reply = await replies.next();
+    while (reply.value === "pull") {
+      const part = await chunks.next();
+      android.stdin.write((part.done ? "" : part.value) + "\n");
+      reply = await replies.next();
+    }
     if (reply.done) throw Error("Android transport stopped unexpectedly");
     if (reply.value === "offline") throw Error("Desktop offline");
     return reply.value;
@@ -185,7 +201,7 @@ async function stopServer() {
 async function request(path, input) {
   const response = await fetch(url + path, {
     method: input ? "POST" : "GET",
-    body: JSON.stringify(input),
+    body: input instanceof FormData ? input : JSON.stringify(input),
     headers: { Authorization: "Bearer " + token },
   });
   if (!response.ok) throw Error(await response.text());
@@ -270,8 +286,13 @@ try {
     });
   }
   assert.equal(await exchange(invitation.png), "paired");
-  const androidRequest = async (path, body) =>
-    JSON.parse(await exchange(JSON.stringify({ path, body: JSON.stringify(body) })));
+  const androidRequest = async (path, body) => {
+    if (body instanceof FormData) {
+      const { type, chunks } = streamForm(body);
+      return JSON.parse(await exchange(JSON.stringify({ path, type }), chunks));
+    }
+    return JSON.parse(await exchange(JSON.stringify({ path, body: JSON.stringify(body) })));
+  };
   assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
   assert.equal((await phone("/state", token)).status, 401);
   assert.equal((await androidRequest("/projects/run", {})).status, 403);
@@ -294,6 +315,7 @@ try {
     return JSON.parse(result.data);
   };
   const initial = await phoneAPI("/state");
+  assert.equal(initial.mobile.multipart, true);
   const polling = "/state?since=" + initial.mobile.revision;
   assert.equal(await phoneAPI(polling), null);
   assert.equal(
@@ -809,32 +831,35 @@ createInterface({input:process.stdin}).on('line',line=>{
   // Delete a sibling goal with goal + comment attachments and confirm cascade + disk cleanup.
   const dotPng =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-  const noteMd = Buffer.from("# hello world\n").toString("base64");
+  const noteMd = Buffer.from("# hello world\n");
   const spec = Buffer.alloc(6 * 1024 * 1024 + 17, "release specification\n");
-  const disposable = (
-    await request("/goals", {
-      project,
-      title: "Disposable",
-      agent: "AGY",
-      prompt: "cleanup @notes.md",
-      minutes: 0,
-      reminder: "",
-      attachments: [{ name: "notes.md", mime: "text/markdown", data: noteMd }],
-    })
-  ).id;
-  await request("/comments", {
-    id: disposable,
-    body: "with image and file",
-    attachments: [
-      { name: "dot.png", mime: "image/png", data: dotPng },
-      { name: "spec.txt", mime: "text/plain", data: spec.toString("base64") },
-    ],
+  const upload = (name, mime, bytes) => ({
+    name,
+    mime,
+    file: new File([bytes], name, { type: mime }),
   });
+  const disposable = (
+    await request(
+      "/goals",
+      attachmentForm(
+        { project, title: "Disposable", agent: "AGY", prompt: "cleanup @notes.md", minutes: 0 },
+        [upload("notes.md", "text/markdown", noteMd)],
+      ),
+    )
+  ).id;
+  await phoneAPI(
+    "/comments",
+    attachmentForm({ id: disposable, body: "with image and file" }, [
+      upload("dot.png", "image/png", Buffer.from(dotPng, "base64")),
+      upload("规格 说明.txt", "text/plain", spec),
+    ]),
+  );
   const beforeDelete = await request("/state?project=" + project);
   const goalAtt = beforeDelete.goals.find((g) => g.id === disposable).attachments[0];
   const commentAtts = beforeDelete.comments.find((c) => c.goal === disposable).attachments;
   assert.equal(goalAtt.name, "notes.md");
   assert.equal(commentAtts.length, 2);
+  assert.equal(commentAtts[1].name, "规格 说明.txt");
   const goalAttPath = join(home, "attachments", goalAtt.id);
   const attPath = join(home, "attachments", commentAtts[0].id);
   const fileAttPath = join(home, "attachments", commentAtts[1].id);
@@ -955,6 +980,28 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(savedWithAtt.attachments.length, 1);
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
+  // Replace the legacy JSON attachment with a full set on the phone. The
+  // original base64 request exceeded the service limit at six 20 MiB files.
+  const sample = new File([Buffer.alloc(20 * 1024 * 1024, "design")], "sample.bin");
+  const files = Array.from({ length: 6 }, (_, i) => ({
+    name: `设计 ${i}.bin`,
+    mime: "application/octet-stream",
+    file: sample,
+  }));
+  await phoneAPI(
+    "/goals/edit",
+    attachmentForm(
+      { ...draft, id: first, execution: { cwd: remoteCwd }, keepAttachments: [] },
+      files,
+    ),
+  );
+  assert.ok(!existsSync(briefPath));
+  const uploaded = (await request("/state?project=" + local)).goals[0].attachments;
+  assert.deepEqual(
+    uploaded.map((a) => a.name),
+    files.map((f) => f.name),
+  );
+  assert.ok(uploaded.every((a) => a.size === sample.size));
   await request("/goals/edit", {
     ...draft,
     id: first,
@@ -964,7 +1011,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     reminder: "check",
     keepAttachments: [],
   });
-  assert.ok(!existsSync(briefPath));
+  assert.ok(uploaded.every((a) => !existsSync(join(home, "attachments", a.id))));
   const saved = (await request("/state?project=" + local)).goals[0];
   assert.equal(saved.attachments.length, 0);
   assert.equal(saved.title, "Review");

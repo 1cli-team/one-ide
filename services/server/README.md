@@ -28,6 +28,10 @@
 
 手机端的 `GET /attachments` 每次请求都校验设备授权，并对预览和下载返回 `Cache-Control: no-store`。服务只在附件目录内打开文件。删除目标时，已经打开的下载流可以读完，后续请求无法再打开该附件。
 
+`POST /goals`、`POST /goals/edit` 和 `POST /comments` 接受普通 JSON 或 `multipart/form-data`。新桌面在手机快照中声明 `mobile.multipart: true`。表单的 `payload` 是 JSON，其中 `attachments` 按顺序提供文件名和 MIME 类型，每项对应一个同序的 `file` 文件部分。每次最多 6 个附件，每个不超过 20 MiB。旧版仍可把 Base64 放在 JSON 的 `attachments[].data` 中。
+
+`uploads.go` 让 Go 的 HTTP 服务暂存表单文件，处理完请求后由 HTTP 服务清理。两种格式都按流读取，按文件内容识别图片，使用服务生成的文件名写入附件目录。任一附件保存失败时，会先关闭文件再清理本次新增的文件。附件过大或传输失败不会替换原有附件。
+
 在手机协议中，项目路径、授权根目录和目标工作目录统一以 `/` 分隔。Windows 的盘符与共享路径前缀保留。手机选项目时提交相对授权根目录的路径，指定目标工作目录时提交项目内的绝对路径。服务负责按电脑系统转换分隔符、校验目录和保存执行配置。
 
 POST /mobile/access 按设备 id 独立更新 root 或 commands，省略的项保持原值。新增设备默认为空目录和关闭命令。手机 GET /state 返回当前设备的 mobile 权限。GET /projects/folders 和 POST /projects/{create,open} 的 path 相对 root，拒绝越界和符号链接。创建前校验模板 ID。commands 控制已打开项目的 tasks、run、stop 和 runs 接口，输出在内存中每条命令保留最后 32 KiB。这两项权限不限制 Agent 自身的工作区权限。

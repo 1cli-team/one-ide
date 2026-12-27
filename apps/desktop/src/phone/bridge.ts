@@ -1,4 +1,5 @@
 import { tr } from "../i18n";
+import { streamForm } from "../uploads";
 
 type Bridge = {
 	postMessage: (message: string) => void;
@@ -11,6 +12,7 @@ type Message =
 	| { action: "scan"; prompt: string }
 	| { action: "pair"; name: string; code: string }
 	| { action: "request"; path: string; body?: string }
+	| { action: "upload"; path: string; form: FormData }
 	| { action: "download"; attachment: string; name: string };
 
 const errors = {
@@ -21,8 +23,9 @@ const errors = {
 	network: "电脑未响应，请确认手机连接已开启，且两端在同一局域网或 Tailscale 网络。",
 	storage: "无法访问保存的连接，请重新配对。",
 	download: "下载附件失败",
+	upload: "无法读取附件文件",
 } as const;
-type Reply = { id: number; value: unknown; error?: keyof typeof errors };
+type Reply = { id: number; value: unknown; error?: keyof typeof errors; pull?: boolean };
 const pending = new Map<number, (reply: Reply) => void>();
 let serial = 0;
 if (bridge) {
@@ -37,22 +40,45 @@ export function send<T>(message: Message, signal?: AbortSignal) {
 		if (!bridge) throw Error(tr("操作失败"));
 		signal?.throwIfAborted();
 		const id = ++serial;
+		const upload = message.action === "upload" ? streamForm(message.form) : undefined;
+		const chunk = (data: string | null) =>
+			bridge.postMessage(JSON.stringify({ action: "chunk", id, data }));
 		const abort = () => {
 			pending.delete(id);
 			reject(signal?.reason);
+			if (upload) {
+				void upload.chunks.return();
+				chunk(null);
+			}
 		};
 		signal?.addEventListener("abort", abort, { once: true });
-		pending.set(id, ({ value, error }) => {
+		pending.set(id, ({ value, error, pull }) => {
+			if (pull && upload) {
+				// An empty chunk is EOF. A failed read must abort the HTTP write.
+				void upload.chunks.next().then(
+					(part) => {
+						if (pending.has(id)) chunk(part.done ? "" : part.value);
+					},
+					() => chunk(null),
+				);
+				return;
+			}
 			signal?.removeEventListener("abort", abort);
 			pending.delete(id);
+			void upload?.chunks.return();
 			if (error) reject(Error(tr(errors[error] ?? errors.network)));
 			else resolve(value as T);
 		});
 		try {
-			bridge.postMessage(JSON.stringify({ id, ...message }));
+			const packet =
+				message.action === "upload"
+					? { id, action: message.action, path: message.path, type: upload?.type }
+					: { id, ...message };
+			bridge.postMessage(JSON.stringify(packet));
 		} catch (err) {
 			signal?.removeEventListener("abort", abort);
 			pending.delete(id);
+			void upload?.chunks.return();
 			reject(err);
 		}
 	});
@@ -63,7 +89,9 @@ export const phonePreview = (id: string) => "/preview/" + encodeURIComponent(id)
 
 export async function phoneRequest(path: string, body?: unknown, signal?: AbortSignal) {
 	const result = await send<{ status: number; data: string }>(
-		{ action: "request", path, body: JSON.stringify(body) },
+		body instanceof FormData
+			? { action: "upload", path, form: body }
+			: { action: "request", path, body: JSON.stringify(body) },
 		signal,
 	);
 	if (result.status === 401) {

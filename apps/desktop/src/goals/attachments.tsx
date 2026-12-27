@@ -20,12 +20,6 @@ export type DraftAttachment = {
 	preview?: string;
 };
 
-type EncodedAttachment = {
-	name: string;
-	mime: string;
-	data: string;
-};
-
 export function isImageMime(mime: string) {
 	return imageMimes.has(mime);
 }
@@ -65,35 +59,6 @@ export function revokeDraftPreviews(items: DraftAttachment[]) {
 	for (const item of items) {
 		if (item.preview) URL.revokeObjectURL(item.preview);
 	}
-}
-
-function fileToBase64(file: File): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onerror = () => reject(Error(tr("文件数据无效，请重新选择")));
-		reader.onload = () => {
-			const url = typeof reader.result === "string" ? reader.result : "";
-			const comma = url.indexOf(",");
-			if (!url || comma < 0) {
-				reject(Error(tr("文件数据无效，请重新选择")));
-				return;
-			}
-			resolve(url.slice(comma + 1));
-		};
-		reader.readAsDataURL(file);
-	});
-}
-
-export async function encodeDraftAttachments(
-	items: DraftAttachment[],
-): Promise<EncodedAttachment[]> {
-	return Promise.all(
-		items.map(async ({ name, mime, file }) => ({
-			name,
-			mime,
-			data: await fileToBase64(file),
-		})),
-	);
 }
 
 export function useDraftAttachments(existingCount = 0) {

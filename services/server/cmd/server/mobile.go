@@ -342,6 +342,7 @@ func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot
 	view := fmt.Sprintf("%s:%q:%t:%q:%t", revision, project, overview, access.Root, access.Commands)
 	digest := sha256.Sum256([]byte(view))
 	access.Revision = base64.RawURLEncoding.EncodeToString(digest[:])
+	access.Multipart = true
 	if q.Get("since") == access.Revision {
 		return nil, nil // JSON null keeps the phone's matching in-memory snapshot.
 	}

@@ -438,13 +438,6 @@ func (a *app) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func requestBodyLimit(r *http.Request) int64 {
-	if r.Method == "POST" && (r.URL.Path == "/comments" || r.URL.Path == "/goals" || r.URL.Path == "/goals/edit") {
-		return 160 << 20
-	}
-	return 2 << 20
-}
-
 func (a *app) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Host != strings.TrimPrefix(a.url, "http://") {
 		http.Error(w, "invalid host", 403)
@@ -548,15 +541,7 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 			http.Error(w, "无效请求", 405)
 			return
 		}
-		if decErr := json.NewDecoder(r.Body).Decode(&req); decErr != nil {
-			var maxErr *http.MaxBytesError
-			if errors.As(decErr, &maxErr) {
-				err = errors.New("单个文件不能超过 20 MB")
-			} else {
-				http.Error(w, "无效请求", 400)
-				return
-			}
-		} else {
+		if err = decodeInput(r, &req); err == nil {
 			if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
 				req.Path, err = phone.projectPath(req.Path)
 			}

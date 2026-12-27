@@ -4,23 +4,12 @@ import {
   copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
+import release from "./one-cli.json" with { type: "json" };
 
 const root = join(import.meta.dirname, "..");
 export const windowsTarget = "x86_64-pc-windows-msvc";
-const tag = "v0.1.28";
-// From the release's checksums.txt. Pin the archive, including its mise license.
-const archives = {
-  "darwin-arm64": {
-    name: "one-cli_darwin_arm64.tar.gz",
-    sha256: "188917fe7b6ce4de63a553d3ea93432b8c30f40a900cae3ee002fe271679a92f",
-    executable: "one",
-  },
-  "windows-x64": {
-    name: "one-cli_windows_amd64.zip",
-    sha256: "45b5a1052c150221359e032ed1b5b5cf72c7012c7fbc03aa6e547c2b3f818540",
-    executable: "one.exe",
-  },
-};
+// CI bootstraps One from the same verified archive that ships in the installer.
+const { tag, archives } = release;
 
 export function installOneCLI(platform, binary, license) {
   const { name, sha256, executable } = archives[platform];

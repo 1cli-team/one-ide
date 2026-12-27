@@ -37,7 +37,9 @@ one run dev
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 Mac DMG、未签名真机 IPA、模拟器 ZIP 和 SHA256SUMS。无需 Apple 开发团队，不自动上传。 |
 | `one run release` | 在 `dist/<版本>-<构建号>/` 生成本机试用 DMG、iPhone 开发版 IPA 和 SHA256SUMS。校验两端版本、签名以及磁盘映像，不上传。 |
 
-应用位于 `apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app`。Rust 构建时将本机 PATH 中的 one 和工作区的 Go 服务一起打包。
+应用位于 `apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app`。`one run package` 和本地试用版会将 PATH 中的 `one` 与工作区的 Go 服务一起打包。
+
+GitHub 预览版使用 `one run release-preview`。它在临时副本中将本机 CLI 替换为 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的 Apple Silicon 发行版，解压前核对 SHA-256，并带上归档中的 mise 许可。三个应用包都会检查是否残留打包者的用户目录或仓库路径。只发布 `preview/` 中的三个归档和校验清单，开发签名 IPA 留在本机。
 
 本地试用版需要 Xcode 已配置 Apple Development 签名。发版前同步桌面 package.json、Cargo.toml 和 tauri.conf.json 的版本，并将 macOS bundleVersion 与 iOS OneIDE.xcconfig 的构建号对齐。DMG 使用临时本地签名，未做 Developer ID 公证。IPA 只适用于开发描述文件包含的设备。
 

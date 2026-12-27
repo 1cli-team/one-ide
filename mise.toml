@@ -164,7 +164,7 @@ run = "node ../../scripts/icons.mjs"
 [tasks.fmt]
 run = "cd apps/desktop/src-tauri && cargo fmt && cd ../../../services/server && gofmt -w cmd/server && go mod edit -fmt && cd ../.. && rustfmt --edition 2024 scripts/memoryh-migrate.rs && apps/desktop/node_modules/.bin/oxfmt --write scripts/memoryh.mjs scripts/smoke.mjs apps/desktop/src-tauri/tauri.conf.json && cd apps/desktop && pnpm run format:fix"
 [tasks.package]
-run = "cd apps/desktop && pnpm exec tauri build --bundles app"
+run = "node scripts/package.mjs"
 
 [tasks.release]
 depends = ["//:package", "//:ios-package"]

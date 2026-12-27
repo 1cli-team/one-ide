@@ -3,6 +3,7 @@ import { execFileSync as run } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, cpSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { releaseEnv } from "./release-env.mjs";
 process.chdir(fileURLToPath(new URL("../", import.meta.url)));
 const commit = "29191305913460cf2e7f6065b5276ba7e8cf8e70";
 const dir = ".one/memoryh-" + commit;
@@ -50,7 +51,7 @@ run(
     "--example",
     "one_migrate",
   ],
-  { ...opts, cwd: dir },
+  { ...opts, cwd: dir, env: releaseEnv() },
 );
 const bin = "services/server/bin";
 mkdirSync(bin, { recursive: true });
@@ -109,6 +110,8 @@ cmake(
   // uv can recreate its tool environment at a different path between builds.
   "-UCMAKE_MAKE_PROGRAM",
   "-DCMAKE_BUILD_TYPE=Release",
+  `-DCMAKE_C_FLAGS=-ffile-prefix-map="${process.cwd()}"=.`,
+  `-DCMAKE_CXX_FLAGS=-ffile-prefix-map="${process.cwd()}"=.`,
   "-DBUILD_SHARED_LIBS=OFF",
   "-DGGML_METAL=ON",
   "-DGGML_METAL_EMBED_LIBRARY=ON",

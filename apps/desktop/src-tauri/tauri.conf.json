@@ -40,7 +40,7 @@
 	},
 	"bundle": {
 		"active": true,
-		"macOS": { "bundleVersion": "18", "minimumSystemVersion": "13.0" },
+		"macOS": { "bundleVersion": "19", "minimumSystemVersion": "13.0" },
 		"resources": {
 			"licenses/*": "licenses/",
 			"../../../shared/licenses/*": "licenses/"

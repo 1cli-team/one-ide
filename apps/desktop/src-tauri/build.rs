@@ -10,6 +10,7 @@ fn main() {
     assert!(Command::new("go")
         .current_dir("../../../services/server")
         .arg("build")
+        .arg("-trimpath")
         .arg("-o")
         .arg(out)
         .arg("./cmd/server")
@@ -22,7 +23,7 @@ fn main() {
         .expect("Install One CLI");
     println!("cargo:rerun-if-changed={}", one.display());
     fs::copy(one, dest.join(format!("one-{target}{ext}"))).unwrap();
-    for file in ["memoryh.mjs", "memoryh-migrate.rs"] {
+    for file in ["memoryh.mjs", "memoryh-migrate.rs", "release-env.mjs"] {
         println!("cargo:rerun-if-changed=../../../scripts/{file}");
     }
     assert!(Command::new("node")

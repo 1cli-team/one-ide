@@ -6,7 +6,7 @@ import {
   symlinkSync, writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 
 const run = (tool, ...args) => execFileSync(tool, args, { stdio: "inherit" });
 const config = JSON.parse(readFileSync("apps/desktop/src-tauri/tauri.conf.json", "utf8"));
@@ -21,6 +21,25 @@ const ipa = preview ? join(work, "unsigned.ipa") : "apps/ios/.build/OneIDE.ipa";
 const phone = join(work, "Payload/OneIDE.app");
 const macSource = "apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app";
 
+// A preview must not redistribute whichever local "one" happens to be on PATH.
+function installPreviewCLI(bin) {
+  if (process.platform !== "darwin" || process.arch !== "arm64") {
+    throw Error("Preview packaging requires an Apple Silicon Mac");
+  }
+  const tag = "v0.1.28";
+  const archive = join(work, "one-cli.tar.gz");
+  run("curl", "-fsSL", "--retry", "3",
+    `https://github.com/1cli-team/one-cli/releases/download/${tag}/one-cli_darwin_arm64.tar.gz`,
+    "-o", archive);
+  const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
+  if (digest !== "188917fe7b6ce4de63a553d3ea93432b8c30f40a900cae3ee002fe271679a92f") {
+    throw Error("One CLI archive checksum mismatch for " + tag);
+  }
+  run("tar", "-xzf", archive, "-C", work, "one", "third_party/mise/LICENSE");
+  copyFileSync(join(work, "one"), join(bin, "one"));
+  copyFileSync(join(work, "third_party/mise/LICENSE"), join(app, "Contents/Resources/licenses/mise.txt"));
+}
+
 function verify(bundle, plist, signed = true) {
   for (const [key, expected] of Object.entries({
     CFBundleShortVersionString: version, CFBundleVersion: build,
@@ -29,6 +48,15 @@ function verify(bundle, plist, signed = true) {
     if (value.trim() !== expected) throw Error(bundle + " has mismatched " + key);
   }
   if (signed) run("codesign", "--verify", "--strict", "--deep", bundle);
+  if (preview) {
+    for (const file of readdirSync(bundle, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      const data = readFileSync(join(file.parentPath, file.name));
+      if (data.includes(homedir() + "/") || data.includes(resolve(".") + "/")) {
+        throw Error("Local build path in preview file " + file.name);
+      }
+    }
+  }
 }
 
 function packagePreview(prefix) {
@@ -65,6 +93,7 @@ try {
   mkdirSync(stage);
   run("ditto", macSource, app);
   const bin = join(app, "Contents/MacOS");
+  if (preview) installPreviewCLI(bin);
   for (const name of readdirSync(bin)) {
     if (name !== "one-ide") run("codesign", "--force", "--sign", "-", join(bin, name));
   }

@@ -8,7 +8,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.2)
+[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3)
 [![iPhone · iOS 17+](https://img.shields.io/badge/iPhone-iOS_17%2B-2563EB)](apps/ios/README.md)
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
@@ -26,13 +26,13 @@ One IDE keeps a **goal**, its agent session, and the decisions behind each chang
 
 ## Download
 
-[**0.6.0 preview · build 18**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.2) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
+[**0.6.0 preview · build 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
 
 | Platform | Download | How to use it |
 | --- | --- | --- |
-| Apple Silicon Mac · macOS 13+ | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-macOS-arm64.dmg) | Open the disk image and drag One IDE to Applications. This preview is ad hoc signed and has not been notarized. macOS may block it. |
-| iOS Simulator | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-iOS-simulator.zip) | Unzip and drag `OneIDE.app` onto a running iPhone simulator in Xcode. |
-| iPhone · iOS 17+ | [Unsigned IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.2/One-IDE-0.6.0-18-iOS-unsigned.ipa) | Requires signing and provisioning before installation. For your own phone, [build with Xcode](#build-from-source) using your team. |
+| Apple Silicon Mac · macOS 13+ | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-macOS-arm64.dmg) | Open the disk image and drag One IDE to Applications. This preview is ad hoc signed and has not been notarized. macOS may block it. |
+| iOS Simulator | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-simulator.zip) | Unzip and drag `OneIDE.app` onto a running iPhone simulator in Xcode. |
+| iPhone · iOS 17+ | [Unsigned IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-unsigned.ipa) | Requires signing and provisioning before installation. For your own phone, [build with Xcode](#build-from-source) using your team. |
 
 To check a download, run `shasum -a 256 <filename>` and compare the result with the matching line in `SHA256SUMS`. Before upgrading, quit One IDE and back up `~/.one-ide/`. This build does not migrate older database schemas.
 
@@ -89,7 +89,7 @@ The first desktop build compiles MemoryH and llama.cpp. Development data lives i
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |
 
-Both packaging commands produce local files. Keep the development IPA private because it contains a provisioning profile.
+Both commands produce local files. The preview DMG includes the checksum-verified [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) for Apple Silicon. Keep the development IPA private because it contains a provisioning profile.
 
 </details>
 

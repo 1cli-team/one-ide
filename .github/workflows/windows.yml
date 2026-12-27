@@ -61,4 +61,6 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'One IDE 桌面'
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
-          one run smoke --ui stream -- --installed "$dest"
+          if (!(Test-Path -LiteralPath "$dest\one-ide-server.exe")) { throw 'Service missing from installation' }
+          $env:ONE_IDE_SMOKE_INSTALL_DIR = $dest
+          one run smoke --ui stream

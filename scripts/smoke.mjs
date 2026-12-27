@@ -20,7 +20,6 @@ import {
 import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { parseArgs } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
@@ -33,7 +32,8 @@ function passed(name) {
 }
 
 const windows = process.platform === "win32";
-const { installed } = parseArgs({ options: { installed: { type: "string" } } }).values;
+// One's Windows cmd.exe tasks cannot forward arbitrary command-line arguments.
+const installed = process.env.ONE_IDE_SMOKE_INSTALL_DIR;
 const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
 const profile = join(work, "User 测试");
 const home = join(profile, ".one-ide-test");
@@ -223,7 +223,9 @@ async function waitFor(predicate, path = "/state") {
 try {
   if (installed !== undefined) {
     // Do not let a missing bundled CLI silently fall back to the developer's PATH.
+    assert.ok(installed, "Missing One IDE installation directory");
     const dir = realpathSync(installed);
+    console.log("Using installed One IDE from", dir);
     const ext = windows ? ".exe" : "";
     for (const name of ["one-ide", "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
       assert.ok(existsSync(join(dir, name + ext)), "Missing installed binary: " + name);

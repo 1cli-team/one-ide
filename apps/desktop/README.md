@@ -34,7 +34,7 @@ Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/o
 
 检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run toolchain` 安装指定版本的工具，再运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
 
-[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。手动复现时可用 `one run smoke -- --installed "C:\One IDE 桌面"`，将路径替换为实际安装目录。该模式直接使用安装包中的服务、One CLI 和 MemoryH。安卓网络层在 JVM 上运行，WebView2 交互和手机真机扫码仍需另行验收。
+[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。手动复现时，通过 One 将工作区变量 `ONE_IDE_SMOKE_INSTALL_DIR` 指向实际安装目录，运行 `one run smoke`，验收后移除该变量。该模式直接使用安装包中的服务、One CLI 和 MemoryH。安卓网络层在 JVM 上运行，WebView2 交互和手机真机扫码仍需另行验收。
 
 Windows 使用系统标题栏，关闭主窗口会退出应用。正式数据位于 `%USERPROFILE%\.one-ide`，开发数据位于 `%USERPROFILE%\.one-ide-test`。MemoryH 支持基础关键词检索和使用外部 API 的完整记忆，密钥由当前 Windows 用户的 DPAPI 保护。内置 Metal 推理组件仅随 macOS 构建。
 

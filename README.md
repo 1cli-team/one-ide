@@ -93,6 +93,7 @@ Install [One CLI](https://github.com/1cli-team/one-cli) and review `mise.toml` b
 
 ```sh
 one mise trust ./mise.toml
+one run toolchain
 one run setup
 one run dev
 ```

@@ -114,6 +114,44 @@ private func cleanSummaryLine(_ text: String) -> String? {
   }
 }
 
+private func format24Hour(_ date: Date, includeSeconds: Bool) -> String {
+  let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+  if includeSeconds {
+    return String(
+      format: "%02d:%02d:%02d", comps.hour ?? 0, comps.minute ?? 0, comps.second ?? 0)
+  }
+  return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+}
+
+@MainActor func formatDayHeading(_ date: Date) -> String {
+  let calendar = Calendar.current
+  if calendar.isDateInToday(date) { return tr("今天") }
+  if calendar.isDateInYesterday(date) { return tr("昨天") }
+  let locale = Preferences.shared.locale
+  let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+  return sameYear
+    ? date.formatted(.dateTime.month().day().locale(locale))
+    : date.formatted(.dateTime.year().month().day().locale(locale))
+}
+
+@MainActor func formatTimestamp(_ date: Date, future: Bool = false) -> String {
+  let calendar = Calendar.current
+  if calendar.isDateInToday(date) {
+    return format24Hour(date, includeSeconds: !future)
+  }
+  let hhmm = format24Hour(date, includeSeconds: false)
+  if calendar.isDateInYesterday(date) {
+    return tr("昨天 %@", hhmm)
+  }
+  let locale = Preferences.shared.locale
+  let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+  let dayPart =
+    sameYear
+    ? date.formatted(.dateTime.month().day().locale(locale))
+    : date.formatted(.dateTime.year().month().day().locale(locale))
+  return "\(dayPart) \(hhmm)"
+}
+
 struct TurnEvent: Decodable, Identifiable, Equatable {
   let id, goal, kind, text: String
   let turn: Int
@@ -131,8 +169,7 @@ struct TurnEvent: Decodable, Identifiable, Equatable {
   var isSummary: Bool { kind == "summary" }
 
   @MainActor var clockText: String {
-    Date(timeIntervalSince1970: Double(created) / 1000).formatted(
-      .dateTime.hour().minute().locale(Preferences.shared.locale))
+    formatTimestamp(Date(timeIntervalSince1970: Double(created) / 1000))
   }
 }
 

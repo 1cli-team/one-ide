@@ -46,15 +46,22 @@ struct ProjectStructure: View {
         } else if let files {
           if files.isEmpty { Text(tr("空目录")).foregroundStyle(.inkSecondary) }
           ForEach(files) { item in
-            if item.folder && !item.link {
-              NavigationLink {
-                Directory(api: board.api, project: project, root: project.path, relative: item.name)
-              } label: {
+            let fullPath =
+              project.path.hasSuffix("/")
+              ? project.path + item.name : project.path + "/" + item.name
+            Group {
+              if item.folder && !item.link {
+                NavigationLink {
+                  Directory(
+                    api: board.api, project: project, root: project.path, relative: item.name)
+                } label: {
+                  FileLabel(item: item)
+                }
+              } else {
                 FileLabel(item: item)
               }
-            } else {
-              FileLabel(item: item)
             }
+            .filePathContextMenu(fullPath: fullPath, relativePath: item.name)
           }
         } else {
           LoadingRows()

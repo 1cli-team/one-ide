@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ExecutionTurn } from "../api";
-import { language, tr } from "../i18n";
-import { formatDuration, Icon, Loader, Problem, Text } from "../ui";
+import { tr } from "../i18n";
+import { date, formatDuration, Icon, Loader, Problem, Text } from "../ui";
 import {
 	buildToolPreview,
 	classifyTool,
@@ -53,15 +53,6 @@ function formatStepMeta(step: TraceStep, now: number): string {
 	if (ms == null) return "";
 	if (ms === 0 && step.ended != null) return "";
 	return formatDuration(ms);
-}
-
-function formatStepClock(ms: number): string {
-	return new Date(ms).toLocaleTimeString(language, {
-		hour: "2-digit",
-		minute: "2-digit",
-		second: "2-digit",
-		hour12: false,
-	});
 }
 
 function liveActionLabel(step: TraceStep | undefined): {
@@ -282,7 +273,7 @@ function ToolDetail({
 	return (
 		<div className="dn-tool">
 			<div className="dn-tool-head">
-				<span className="dn-tool-name" title={`${rawName}  ${formatStepClock(step.started)}`}>
+				<span className="dn-tool-name" title={`${rawName}  ${date(step.started)}`}>
 					{rawName || tr("工具")}
 				</span>
 				<div className="dn-tool-view" role="group" aria-label={tr("显示方式")}>

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct FileItem: Decodable, Identifiable {
   let name: String
@@ -36,17 +37,23 @@ struct Directory: View {
           Text(choose == nil ? tr("空目录") : tr("没有子目录")).foregroundStyle(.inkSecondary)
         }
         ForEach(entries) { item in
-          if item.folder && !item.link {
-            NavigationLink {
-              Directory(
-                api: api, project: project, root: root,
-                relative: relative.isEmpty ? item.name : relative + "/" + item.name, choose: choose)
-            } label: {
+          let nextRelative = relative.isEmpty ? item.name : relative + "/" + item.name
+          let fullPath =
+            root.hasSuffix("/") ? root + nextRelative : root + "/" + nextRelative
+          Group {
+            if item.folder && !item.link {
+              NavigationLink {
+                Directory(
+                  api: api, project: project, root: root,
+                  relative: nextRelative, choose: choose)
+              } label: {
+                FileLabel(item: item)
+              }
+            } else {
               FileLabel(item: item)
             }
-          } else {
-            FileLabel(item: item)
           }
+          .filePathContextMenu(fullPath: fullPath, relativePath: nextRelative)
         }.workRow()
       } else {
         LoadingRows()
@@ -74,6 +81,25 @@ struct Directory: View {
       }
       error = nil
     } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+  }
+}
+
+extension View {
+  func filePathContextMenu(fullPath: String, relativePath: String) -> some View {
+    contextMenu {
+      Button {
+        UIPasteboard.general.string = fullPath
+      } label: {
+        Label(tr("复制路径"), systemImage: "doc.on.doc")
+      }
+      if !relativePath.isEmpty {
+        Button {
+          UIPasteboard.general.string = relativePath
+        } label: {
+          Label(tr("复制相对路径"), systemImage: "link")
+        }
+      }
+    }
   }
 }
 

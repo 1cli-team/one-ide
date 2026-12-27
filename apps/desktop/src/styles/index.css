@@ -451,6 +451,10 @@ header small {
 	border-right: var(--edge);
 }
 .rightPane {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
 	width: var(--right-width);
 	flex: none;
 	position: relative;
@@ -1302,6 +1306,7 @@ header small {
 	font: var(--type-caption);
 	font-variant-numeric: tabular-nums;
 	color: var(--ink-tertiary);
+	white-space: nowrap;
 }
 .eventKind {
 	font: var(--type-caption);
@@ -3175,6 +3180,20 @@ footer {
 	height: 26px;
 	gap: var(--gap-inline);
 	font: var(--type-footnote);
+	user-select: none;
+	-webkit-user-select: none;
+}
+.treeRoot,
+.fileLine {
+	border-radius: var(--radius-sm);
+}
+@media (hover: hover) {
+	:is(.treeRoot, .fileLine):hover {
+		background: var(--fill-hover);
+	}
+}
+:is(.treeRoot, .fileLine, .folderLine)[data-popup-open] {
+	background: var(--fill-selected);
 }
 .treeRoot {
 	font-weight: var(--weight-medium);
@@ -3201,6 +3220,8 @@ footer {
 	padding-inline: var(--space-1);
 	margin: 0;
 	font: var(--type-footnote);
+	user-select: none;
+	-webkit-user-select: none;
 }
 .folderLine > .glyph:first-child {
 	transition: transform var(--duration-base) var(--ease-standard);

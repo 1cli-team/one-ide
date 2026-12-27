@@ -436,16 +436,55 @@ export const Text = memo(function Text({ body }: { body: string }) {
 	);
 });
 
-export function date(t: number, compact = false) {
-	const d = new Date(t * 1000);
-	const time = d.toLocaleTimeString(language, {
+function isSameDay(a: Date, b: Date) {
+	return (
+		a.getFullYear() === b.getFullYear() &&
+		a.getMonth() === b.getMonth() &&
+		a.getDate() === b.getDate()
+	);
+}
+
+export function dayHeading(at: Date) {
+	const now = new Date();
+	if (isSameDay(at, now)) return tr("今天");
+	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+	if (isSameDay(at, yesterday)) return tr("昨天");
+	return at.toLocaleDateString(
+		language,
+		at.getFullYear() === now.getFullYear()
+			? { month: "short", day: "numeric" }
+			: { year: "numeric", month: "short", day: "numeric" },
+	);
+}
+
+export function date(t: number, future = false) {
+	const d = new Date(t >= 1e12 ? t : t * 1000);
+	const now = new Date();
+	const hhmm = d.toLocaleTimeString(language, {
 		hour: "2-digit",
 		minute: "2-digit",
 		hour12: false,
 	});
-	if (d.toDateString() === new Date().toDateString())
-		return compact ? time : tr("今天") + " " + time;
-	return d.toLocaleDateString(language, { month: "short", day: "numeric" }) + " " + time;
+	if (isSameDay(d, now)) {
+		if (future) return hhmm;
+		return d.toLocaleTimeString(language, {
+			hour: "2-digit",
+			minute: "2-digit",
+			second: "2-digit",
+			hour12: false,
+		});
+	}
+	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+	if (isSameDay(d, yesterday)) {
+		return tr("昨天 %@", hhmm);
+	}
+	const dayPart = d.toLocaleDateString(
+		language,
+		d.getFullYear() === now.getFullYear()
+			? { month: "short", day: "numeric" }
+			: { year: "numeric", month: "short", day: "numeric" },
+	);
+	return dayPart + " " + hhmm;
 }
 
 export function formatDuration(ms: number, compact = false) {

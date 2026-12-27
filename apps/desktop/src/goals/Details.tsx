@@ -12,6 +12,7 @@ import {
 	Button,
 	Clamp,
 	date,
+	dayHeading,
 	formatDuration,
 	Icon,
 	Loader,
@@ -21,40 +22,15 @@ import {
 	Tip,
 } from "../ui";
 
-let cachedLocale = "";
-let cachedClock: Intl.DateTimeFormat;
-let cachedDay: Intl.DateTimeFormat;
-let cachedFullDate: Intl.DateTimeFormat;
-
-function dayFormatters(locale: string) {
-	if (cachedLocale !== locale) {
-		cachedLocale = locale;
-		cachedClock = new Intl.DateTimeFormat(locale, {
-			hour: "2-digit",
-			minute: "2-digit",
-			hourCycle: "h23",
-		});
-		cachedDay = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
-		cachedFullDate = new Intl.DateTimeFormat(locale, {
-			year: "numeric",
-			month: "short",
-			day: "numeric",
-		});
-	}
-	return { clock: cachedClock, day: cachedDay, fullDate: cachedFullDate };
-}
-
-function groupByDay(turns: ExecutionTurn[], locale: string) {
-	const currentYear = new Date().getFullYear();
-	const { clock, day, fullDate } = dayFormatters(locale);
+function groupByDay(turns: ExecutionTurn[]) {
 	const records = turns.map((turn) => {
 		const at = new Date(turn.started);
-		return { turn, at, time: clock.format(at) };
+		return { turn, at, time: date(turn.started) };
 	});
 	records.sort((a, b) => b.at.getTime() - a.at.getTime() || b.turn.turn - a.turn.turn);
 	const days = new Map<string, typeof records>();
 	for (const record of records) {
-		const label = (record.at.getFullYear() === currentYear ? day : fullDate).format(record.at);
+		const label = dayHeading(record.at);
 		const group = days.get(label);
 		if (group) group.push(record);
 		else days.set(label, [record]);
@@ -120,10 +96,10 @@ export function Details({
 		() => (showComments ? turns : turns.filter((t) => t.source !== "comment")),
 		[turns, showComments],
 	);
-	const groupedDays = useMemo(
-		() => Array.from(groupByDay(visibleTurns, lang)),
-		[visibleTurns, lang],
-	);
+	const groupedDays = useMemo(() => {
+		void lang;
+		return Array.from(groupByDay(visibleTurns));
+	}, [visibleTurns, lang]);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
 		onSuccess: (_, action) => {

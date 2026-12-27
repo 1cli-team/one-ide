@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
 import { ToolTimeline, turnSources } from "./ToolTimeline";
 import type { Entry, ExecutionTurn, TurnEventKind } from "../api";
-import { errorText, language, tr } from "../i18n";
+import { errorText, tr } from "../i18n";
 import {
 	AgentMark,
 	agentName,
@@ -30,14 +30,6 @@ const eventKinds: Record<TurnEventKind, Parameters<typeof tr>[0]> = {
 	action: "行为",
 	summary: "总结",
 };
-
-function eventClock(ms: number) {
-	return new Date(ms).toLocaleTimeString(language, {
-		hour: "2-digit",
-		minute: "2-digit",
-		hour12: false,
-	});
-}
 
 const outcomes = {
 	in_progress: "运行中",
@@ -372,7 +364,7 @@ function TurnBody({ entry, agent, comments, comment, onOpenTools, onRetry, retry
 						>
 							{events.map((ev) => (
 								<li key={ev.id} className="eventRow" data-kind={ev.kind}>
-									<time data-quote-ignore>{eventClock(ev.created)}</time>
+									<time data-quote-ignore>{date(ev.created)}</time>
 									<span className="eventKind" data-quote-ignore>
 										{tr(eventKinds[ev.kind])}
 									</span>

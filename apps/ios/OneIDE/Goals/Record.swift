@@ -2,23 +2,10 @@ import SwiftUI
 
 struct EntryTime: View {
   let created: TimeInterval
-  var compact = false
   var body: some View {
-    let timestamp = Date(timeIntervalSince1970: created)
-    let locale = Preferences.shared.locale
-    let today = Calendar.current.isDateInToday(timestamp)
-    if compact {
-      Text(
-        today
-          ? timestamp.formatted(.dateTime.hour().minute().locale(locale))
-          : timestamp.formatted(.dateTime.month().day().hour().minute().locale(locale))
-      ).lineLimit(1).monospacedDigit()
-    } else {
-      Text(
-        timestamp.formatted(
-          Date.FormatStyle(date: today ? .omitted : .abbreviated, time: .shortened, locale: locale))
-      ).monospacedDigit().lineLimit(1)
-    }
+    Text(formatTimestamp(Date(timeIntervalSince1970: created)))
+      .monospacedDigit()
+      .lineLimit(1)
   }
 }
 
@@ -190,11 +177,11 @@ struct TurnBody: View {
               HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
                 Text(ev.clockText)
                   .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-                  .frame(width: 40, alignment: .leading)
+                  .fixedSize()
                 Text(ev.kindLabel)
                   .font(.caption.weight(ev.isSummary ? .medium : .regular))
                   .foregroundStyle(ev.isSummary ? .ink : .inkTertiary)
-                  .frame(width: 30, alignment: .leading)
+                  .fixedSize()
                 Text(ev.text)
                   .font(.callout.weight(ev.isSummary ? .medium : .regular))
                   .foregroundStyle(.ink)
@@ -324,11 +311,8 @@ struct TurnRow: View {
               .foregroundStyle(.ink)
               .lineLimit(1)
             Spacer(minLength: 0)
-            Text(
-              Date(timeIntervalSince1970: item.timestamp).formatted(
-                .dateTime.hour().minute().locale(Preferences.shared.locale))
-            )
-            .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary).fixedSize()
+            Text(formatTimestamp(Date(timeIntervalSince1970: item.timestamp)))
+              .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary).fixedSize()
             Image(systemName: "chevron.right")
               .font(.caption2.weight(.semibold)).foregroundStyle(.inkTertiary)
           }

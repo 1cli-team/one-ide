@@ -90,7 +90,7 @@ export function Navigator({
 				<span className="goalCopy">
 					<span className="goalRowTop">
 						<span className="clip goalName">{g.title}</span>
-						<time dateTime={new Date(g.created * 1000).toISOString()}>{date(g.created, true)}</time>
+						<time dateTime={new Date(g.created * 1000).toISOString()}>{date(g.created)}</time>
 					</span>
 					<span className="goalRowMeta">
 						<AgentMark name={g.agent} />

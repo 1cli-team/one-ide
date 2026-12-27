@@ -55,8 +55,23 @@ struct GoalPage: View {
     return map
   }
   private var discussions: [Entry] {
-    data.comments.filter {
+    var latestActivity: [String: (created: TimeInterval, index: Int)] = [:]
+    for (idx, c) in data.comments.enumerated() where c.goal == goal.id {
+      let rootId = c.thread ?? c.id
+      if let prev = latestActivity[rootId] {
+        if c.created > prev.created || (c.created == prev.created && idx > prev.index) {
+          latestActivity[rootId] = (c.created, idx)
+        }
+      } else {
+        latestActivity[rootId] = (c.created, idx)
+      }
+    }
+    return data.comments.filter {
       $0.goal == goal.id && $0.thread == nil && (thread == nil || $0.turnId == thread)
+    }.sorted { a, b in
+      let la = latestActivity[a.id] ?? (a.created, 0)
+      let lb = latestActivity[b.id] ?? (b.created, 0)
+      return la.created != lb.created ? la.created > lb.created : la.index > lb.index
     }
   }
   private var openDiscussions: [Entry] { discussions.filter { $0.resolved != 1 } }
@@ -99,8 +114,7 @@ struct GoalPage: View {
     if goal.isActive && goal.busy == true {
       detail = tr("本轮结束后计时")
     } else if goal.isActive, let next = goal.next, next > 0 {
-      let time = Date(timeIntervalSince1970: next).formatted(
-        .dateTime.hour().minute().locale(Preferences.shared.locale))
+      let time = formatTimestamp(Date(timeIntervalSince1970: next), future: true)
       detail = tr("下次 %@", time)
     } else if goal.isActive && !goal.hasSession {
       detail = tr("执行后开始提醒")
@@ -112,20 +126,13 @@ struct GoalPage: View {
   }
 
   private func groupedByDay(_ turns: [ExecutionTurn]) -> [DayGroup] {
-    let locale = Preferences.shared.locale
-    let currentYear = Calendar.current.component(.year, from: Date())
     let sorted = turns.sorted {
       $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp : $0.turn > $1.turn
     }
     var order: [String] = []
     var buckets: [String: [ExecutionTurn]] = [:]
     for turn in sorted {
-      let date = Date(timeIntervalSince1970: turn.timestamp)
-      let year = Calendar.current.component(.year, from: date)
-      let label =
-        year == currentYear
-        ? date.formatted(.dateTime.month().day().locale(locale))
-        : date.formatted(.dateTime.year().month().day().locale(locale))
+      let label = formatDayHeading(Date(timeIntervalSince1970: turn.timestamp))
       if buckets[label] == nil { order.append(label) }
       buckets[label, default: []].append(turn)
     }

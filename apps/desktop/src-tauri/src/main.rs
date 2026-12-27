@@ -41,6 +41,63 @@ fn connection(state: tauri::State<'_, serde_json::Value>) -> serde_json::Value {
     state.inner().clone()
 }
 
+#[tauri::command]
+fn reveal_path(path: String, folder: bool) -> Result<(), String> {
+    let target = std::path::Path::new(&path);
+    if !target.is_absolute() {
+        return Err("无效路径".into());
+    }
+    if !target.exists() {
+        return Err("文件或目录不存在".into());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = Command::new("open");
+        if !(folder && target.is_dir()) {
+            cmd.arg("-R");
+        }
+        cmd.arg(target)
+            .status()
+            .map_err(|e| e.to_string())
+            .and_then(|s| {
+                if s.success() {
+                    Ok(())
+                } else {
+                    Err("无法在访达中打开".into())
+                }
+            })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("explorer");
+        if folder && target.is_dir() {
+            cmd.arg(target);
+        } else {
+            cmd.arg(format!("/select,{}", target.display()));
+        }
+        cmd.spawn().map_err(|e| e.to_string()).map(|_| ())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let open_target = if folder && target.is_dir() {
+            target
+        } else {
+            target.parent().unwrap_or(target)
+        };
+        Command::new("xdg-open")
+            .arg(open_target)
+            .status()
+            .map_err(|e| e.to_string())
+            .and_then(|s| {
+                if s.success() {
+                    Ok(())
+                } else {
+                    Err("无法打开文件管理器".into())
+                }
+            })
+    }
+}
+
 fn show(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -118,7 +175,7 @@ fn main() {
                 let _ = _win.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![connection])
+        .invoke_handler(tauri::generate_handler![connection, reveal_path])
         .build(tauri::generate_context!())
         .expect("One IDE")
         .run(|app, event| match event {

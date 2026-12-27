@@ -170,11 +170,7 @@ private struct GoalRow: View {
   var body: some View {
     let muted = goal.isArchived || goal.isResting
     let created = Date(timeIntervalSince1970: goal.created)
-    let locale = Preferences.shared.locale
-    let time =
-      Calendar.current.isDateInToday(created)
-      ? created.formatted(.dateTime.hour().minute().locale(locale))
-      : created.formatted(.dateTime.month().day().locale(locale))
+    let time = formatTimestamp(created)
     let meta: [String] = {
       var parts = [goal.label]
       if let projectName { parts.append(projectName) }

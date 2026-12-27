@@ -355,15 +355,32 @@ export function Comments({
 	}
 
 	const { roots, resolved, threads, sources, turnsByComment } = useMemo(() => {
-		const rootList = items.filter((c) => !c.thread).reverse();
-		const resolvedList = rootList.filter((c) => c.resolved);
 		const threadMap = new Map<string, Entry[]>();
-		for (const item of items) {
-			if (!item.thread) continue;
-			const responses = threadMap.get(item.thread) ?? [];
-			responses.push(item);
-			threadMap.set(item.thread, responses);
-		}
+		const latestActivity = new Map<string, { created: number; index: number }>();
+		items.forEach((item, index) => {
+			const rootId = item.thread || item.id;
+			const prev = latestActivity.get(rootId);
+			if (
+				!prev ||
+				item.created > prev.created ||
+				(item.created === prev.created && index > prev.index)
+			) {
+				latestActivity.set(rootId, { created: item.created, index });
+			}
+			if (item.thread) {
+				const responses = threadMap.get(item.thread) ?? [];
+				responses.push(item);
+				threadMap.set(item.thread, responses);
+			}
+		});
+		const rootList = items
+			.filter((c) => !c.thread)
+			.sort((a, b) => {
+				const la = latestActivity.get(a.id) ?? { created: a.created, index: 0 };
+				const lb = latestActivity.get(b.id) ?? { created: b.created, index: 0 };
+				return lb.created - la.created || lb.index - la.index;
+			});
+		const resolvedList = rootList.filter((c) => c.resolved);
 		const sourceMap = new Map(turns.map((p) => [p.id, turnLabel(p)]));
 		const byComment = new Map<string, ExecutionTurn>();
 		for (const t of turns) {

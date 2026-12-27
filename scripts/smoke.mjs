@@ -160,7 +160,8 @@ async function boot() {
     } catch {
       throw Error("Invalid desktop startup message");
     }
-    if (!existsSync(join(home, "one-ide.db"))) throw Error("Expected an isolated development database");
+    if (!existsSync(join(home, "one-ide.db")))
+      throw Error("Expected an isolated development database");
   } finally {
     clearTimeout(timer);
   }
@@ -169,7 +170,8 @@ async function stopServer() {
   const child = server;
   server = undefined;
   if (!child) return;
-  if (child.exitCode !== null || child.signalCode) throw Error("Desktop service exited unexpectedly");
+  if (child.exitCode !== null || child.signalCode)
+    throw Error("Desktop service exited unexpectedly");
   const exited = once(child, "exit");
   const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
   try {
@@ -847,7 +849,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal((await attachment(commentAtts[0], true)).sha256, sha256(dotPng));
   assert.equal(await attachment(goalAtt), null);
   assert.equal((await attachment(commentAtts[1], true)).sha256, sha256(spec));
-  const notePath = "/attachments?id=" + encodeURIComponent(goalAtt.id) + "&name=notes.md&download=1";
+  const notePath =
+    "/attachments?id=" + encodeURIComponent(goalAtt.id) + "&name=notes.md&download=1";
   const note = await phone(notePath, iphone);
   assert.equal(note.data, "# hello world\n");
   assert.equal(note.cacheControl, "no-store");

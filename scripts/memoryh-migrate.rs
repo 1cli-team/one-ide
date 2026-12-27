@@ -51,6 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         replay(&history, |batch| target.apply(batch))?;
     }
     keys.save(dst)?;
+    #[cfg(not(windows))]
     std::fs::File::open(dst)?.sync_all()?;
     Ok(())
 }

@@ -9,7 +9,9 @@ const commit = "29191305913460cf2e7f6065b5276ba7e8cf8e70";
 const dir = ".one/memoryh-" + commit;
 const archive = dir + ".tgz";
 const opts = { stdio: "inherit" };
-if (!existsSync(dir + "/.ready")) {
+const patch = readFileSync("scripts/memoryh-windows.patch", "utf8").replaceAll("\r\n", "\n");
+const revision = commit + ":" + createHash("sha256").update(patch).digest("hex");
+if (!existsSync(dir + "/.ready") || readFileSync(dir + "/.ready", "utf8") !== revision) {
   mkdirSync(dir, { recursive: true });
   if (!existsSync(archive))
     run(
@@ -32,7 +34,8 @@ if (!existsSync(dir + "/.ready")) {
     throw Error("MemoryH source checksum mismatch");
   }
   run("tar", ["xzf", archive, "--strip-components", "1", "-C", dir], opts);
-  writeFileSync(dir + "/.ready", commit);
+  run("git", ["apply", "--directory=" + dir, "-"], { input: patch });
+  writeFileSync(dir + "/.ready", revision);
 }
 const migration = readFileSync("scripts/memoryh-migrate.rs", "utf8");
 const example = dir + "/examples/one_migrate.rs";

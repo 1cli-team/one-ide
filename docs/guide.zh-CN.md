@@ -10,7 +10,7 @@ Antigravity 直接使用 [Google 官方 CLI 的原生 ACP 服务](https://antigr
 
 桌面开发需要 [One CLI](https://github.com/1cli-team/one-cli) 和 Rust stable（含 rustfmt）。One CLI 通过 mise 管理 Go、Node.js 和 pnpm。首次安装和构建需要联网。
 
-- [Windows x64](../apps/desktop/README.md#windows-x64) 需要 MSVC、Windows SDK、WebView2 和用于 CGO 的 MinGW-w64 GCC。
+- [Windows x64](../apps/desktop/README.md#windows-x64) 需要 Git、MSVC、Windows SDK、WebView2 和用于 CGO 的 MinGW-w64 GCC。
 - Apple Silicon Mac 需要 uv 和 Xcode 命令行工具。打包 macOS 应用和编译 iPhone 客户端还需完整的 Xcode。
 - [Android](../apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。只构建手机端时，运行 `one run setup` 和 `one run android-build` 即可。
 
@@ -34,6 +34,7 @@ one run dev
 | `one run memoryh` | 构建 MemoryH 和迁移工具，macOS 还会构建本地 Metal 推理组件 |
 | `one run package` | Windows x64 生成 NSIS 安装包，macOS 使用 Xcode 26 或更新版本生成应用 |
 | `one run windows-server` | 生成 Windows x64 服务，macOS 上通过 Zig 交叉构建 |
+| `one run windows-cli` | 在 Windows 或 macOS 上为 Windows 桌面端准备官方 One CLI 和 mise 许可 |
 | `one run android-build` | 构建可安装的调试 APK |
 | `one run android-package` | 构建未签名发布 APK |
 | `one run android-check` | 检查 Android 原生代码与资源 |
@@ -45,9 +46,9 @@ one run dev
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 Mac DMG、未签名真机 IPA、模拟器 ZIP 和 SHA256SUMS。无需 Apple 开发团队，不自动上传。 |
 | `one run release` | 在 `dist/<版本>-<构建号>/` 生成本机试用 DMG、iPhone 开发版 IPA 和 SHA256SUMS。校验两端版本、签名以及磁盘映像，不上传。 |
 
-桌面打包会将 PATH 中的 One CLI 与工作区的 Go 服务一起打包。产物位于 `apps/desktop/src-tauri/target/release/bundle/` 下，Windows 安装包在 `nsis/` 目录，Mac 应用为 `macos/One IDE.app`。
+桌面端随包提供 One CLI 和工作区的 Go 服务。Windows 构建与 Mac 预览版通过 `scripts/one-cli.mjs` 下载各自平台的官方发行包，每次解压前都校验 SHA-256，并附带 mise 许可。Mac 本地开发包使用 PATH 中的 One CLI。产物位于 `apps/desktop/src-tauri/target/release/bundle/` 下，Windows 安装包在 `nsis/` 目录，Mac 应用为 `macos/One IDE.app`。
 
-GitHub 预览版使用 `one run release-preview`。它在临时副本中将本机 CLI 替换为 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的 Apple Silicon 发行版，解压前核对 SHA-256，并带上归档中的 mise 许可。三个应用包都会检查是否残留打包者的用户目录或仓库路径。只发布 `preview/` 中的三个归档和校验清单，开发签名 IPA 留在本机。
+GitHub 预览版使用 `one run release-preview`。它在临时副本中将本机 CLI 替换为 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的 Apple Silicon 发行版。三个应用包都会检查是否残留打包者的用户目录或仓库路径。只发布 `preview/` 中的三个归档和校验清单，开发签名 IPA 留在本机。
 
 本地试用版需要 Xcode 已配置 Apple Development 签名。发版前同步桌面 package.json、Cargo.toml 和 tauri.conf.json 的版本，并将 macOS bundleVersion 与 iOS OneIDE.xcconfig 的构建号对齐。DMG 使用临时本地签名，未做 Developer ID 公证。IPA 只适用于开发描述文件包含的设备。
 

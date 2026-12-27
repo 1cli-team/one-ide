@@ -201,6 +201,9 @@ dir = 'apps/android'
 depends = ['//:desktop:build']
 run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assembleRelease'
 
+[tasks.windows-cli]
+run = 'node scripts/one-cli.mjs'
+
 [tasks.windows-server]
 dir = 'services/server'
 run = 'one mise exec zig@0.14.1 -- env GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="zig cc -target x86_64-windows-gnu" go build -trimpath -o bin/one-ide-server.exe ./cmd/server'

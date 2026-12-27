@@ -22,7 +22,9 @@ Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React
 
 ## Windows x64
 
-在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。安装包会包含 PATH 中的 `one.exe`。
+在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Git、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。
+
+Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 的官方 x64 归档，校验 SHA-256 后提取 `one.exe` 和 `licenses/mise.txt`。归档缓存在 `.one/one-cli/`，再次使用前会重新校验。可在 Windows 或 Mac 上运行 `one run windows-cli` 单独准备这两个文件。开发机安装的 One CLI 仍用于启动仓库任务。
 
 检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
 

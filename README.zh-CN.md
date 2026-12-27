@@ -8,7 +8,7 @@
 
 [English](README.md) · **简体中文**
 
-[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3)
+[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4)
 [![iPhone · iOS 17+](https://img.shields.io/badge/iPhone-iOS_17%2B-2563EB)](apps/ios/README.md)
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
@@ -38,15 +38,15 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 下载
 
-[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。**配对安卓手机时，请用同一版本的源码[构建桌面端](#从源码构建)。** 下方 Mac 预览版尚未包含安卓配对证书修复。
+[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
 
-[**0.6.0 预览版 · 构建 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
+[**0.6.0 预览版 4 · 构建 20**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
 
 | 平台 | 下载 | 安装方式 |
 | --- | --- | --- |
-| Apple Silicon Mac · macOS 13 及以上 | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-macOS-arm64.dmg) | 打开磁盘映像，将 One IDE 拖入「应用程序」。预览版仅有本地临时签名，未经 Apple 公证，macOS 可能阻止打开。 |
-| iOS 模拟器 | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-simulator.zip) | 解压后将 `OneIDE.app` 拖入 Xcode 已启动的 iPhone 模拟器。 |
-| iPhone · iOS 17 及以上 | [未签名 IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-unsigned.ipa) | 需签名并配置描述文件后才能安装。个人真机推荐使用自己的开发团队[从源码构建](#从源码构建)。 |
+| Apple Silicon Mac · macOS 13 及以上 | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-macOS-arm64.dmg) | 打开磁盘映像，将 One IDE 拖入「应用程序」。预览版仅有本地临时签名，未经 Apple 公证，macOS 可能阻止打开。 |
+| iOS 模拟器 | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-simulator.zip) | 解压后将 `OneIDE.app` 拖入 Xcode 已启动的 iPhone 模拟器。 |
+| iPhone · iOS 17 及以上 | [未签名 IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-unsigned.ipa) | 需签名并配置描述文件后才能安装。个人真机推荐使用自己的开发团队[从源码构建](#从源码构建)。 |
 
 下载后运行 `shasum -a 256 文件名`，与 `SHA256SUMS` 中对应文件的值比对。升级前请退出应用并备份 `~/.one-ide/`，当前版本不会自动迁移旧版数据库。
 
@@ -83,7 +83,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 安装 [One CLI](https://github.com/1cli-team/one-cli) 并检查仓库根目录的 `mise.toml`。按平台准备以下工具，确认配置可信后运行下方命令。
 
-- [Windows x64](apps/desktop/README.md#windows-x64) 需要 Rust stable MSVC、Visual Studio C++ 桌面开发工具、Windows SDK、WebView2 和 MinGW-w64 GCC。运行 `one run package` 生成 NSIS 安装包。
+- [Windows x64](apps/desktop/README.md#windows-x64) 需要 Git、Rust stable MSVC、Visual Studio C++ 桌面开发工具、Windows SDK、WebView2 和 MinGW-w64 GCC。运行 `one run package` 生成 NSIS 安装包。
 - [Android](apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。运行 `one run setup` 后使用 `one run android-build` 生成调试 APK。
 - Apple Silicon Mac 需要 Rust stable、rustfmt、uv 和 Xcode 命令行工具。打包 macOS 应用需要 Xcode 26 或更新版本。
 
@@ -104,6 +104,7 @@ one run dev
 | `one run smoke` | 运行 10 条关键冒烟，含可控 ACP 对端与安卓网络层。mise 准备 JDK 17 和 Gradle 8.9，无需 Android SDK |
 | `one run build` | 桌面静态资源和独立 Go 服务 |
 | `one run windows-server` | 生成带 SQLite 的 Windows x64 服务，macOS 上使用 Zig 交叉编译 |
+| `one run windows-cli` | 在 Windows 或 macOS 上校验并提取 Windows x64 版 One CLI 和 mise 许可 |
 | `one run android-check` | Android Lint |
 | `one run android-package` | 安卓未签名发布包 |
 | `one run ios-build` | iOS 模拟器调试版 |

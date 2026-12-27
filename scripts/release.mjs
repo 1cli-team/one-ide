@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { installOneCLI } from "./one-cli.mjs";
 
 const run = (tool, ...args) => execFileSync(tool, args, { stdio: "inherit" });
 const config = JSON.parse(readFileSync("apps/desktop/src-tauri/tauri.conf.json", "utf8"));
@@ -26,18 +27,7 @@ function installPreviewCLI(bin) {
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     throw Error("Preview packaging requires an Apple Silicon Mac");
   }
-  const tag = "v0.1.28";
-  const archive = join(work, "one-cli.tar.gz");
-  run("curl", "-fsSL", "--retry", "3",
-    `https://github.com/1cli-team/one-cli/releases/download/${tag}/one-cli_darwin_arm64.tar.gz`,
-    "-o", archive);
-  const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
-  if (digest !== "188917fe7b6ce4de63a553d3ea93432b8c30f40a900cae3ee002fe271679a92f") {
-    throw Error("One CLI archive checksum mismatch for " + tag);
-  }
-  run("tar", "-xzf", archive, "-C", work, "one", "third_party/mise/LICENSE");
-  copyFileSync(join(work, "one"), join(bin, "one"));
-  copyFileSync(join(work, "third_party/mise/LICENSE"), join(app, "Contents/Resources/licenses/mise.txt"));
+  installOneCLI("darwin-arm64", join(bin, "one"), join(app, "Contents/Resources/licenses/mise.txt"));
 }
 
 function verify(bundle, plist, signed = true) {

@@ -1,0 +1,59 @@
+--- a/src/storage/log.rs
++++ b/src/storage/log.rs
+@@ -626,3 +626,8 @@
+ pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
++    // Win32 cannot flush a directory through a read-only File handle.
++    // File contents are still synced before publication on every platform.
++    if cfg!(windows) {
++        return Ok(());
++    }
+     File::open(path)?.sync_all()
+ }
+--- a/src/storage/migration.rs
++++ b/src/storage/migration.rs
+@@ -196,7 +196,7 @@
+             tmp.as_file().sync_all()?;
+             tmp.persist_noclobber(directory.join(KEY_MAP))
+                 .map_err(|e| e.error)?;
+-            File::open(directory)?.sync_all()?;
++            crate::storage::log::sync_directory(directory)?;
+         }
+         Ok(())
+     }
+--- a/src/engine/models.rs
++++ b/src/engine/models.rs
+@@ -1,4 +1,4 @@
+-use std::fs::{File, OpenOptions};
++use std::fs::OpenOptions;
+ use std::io::ErrorKind;
+ use std::path::{Path, PathBuf};
+ use std::sync::Arc;
+@@ -435,7 +435,7 @@
+     {
+         Ok(file) => {
+             file.sync_all()?;
+-            File::open(path)?.sync_all()?;
++            crate::storage::log::sync_directory(path)?;
+         }
+         Err(err) if err.kind() == ErrorKind::AlreadyExists && marker.is_file() => {}
+         Err(err) => return Err(err.into()),
+--- a/src/retrieval/scann/background.rs
++++ b/src/retrieval/scann/background.rs
+@@ -222,7 +222,7 @@
+         let stamp = path.join("memoryh.stamp");
+         if stamp.try_exists()? {
+             std::fs::remove_file(&stamp)?;
+-            std::fs::File::open(path)?.sync_all()?;
++            crate::storage::log::sync_directory(path)?;
+         }
+         if base.save(path)? {
+             let mut tmp = tempfile::NamedTempFile::new_in(path)?;
+@@ -232,7 +232,7 @@
+             tmp.write_all(&crc32fast::hash(&bytes).to_le_bytes())?;
+             tmp.as_file().sync_all()?;
+             tmp.persist(stamp).map_err(|e| e.error)?;
+-            std::fs::File::open(path)?.sync_all()?;
++            crate::storage::log::sync_directory(path)?;
+         }
+         Ok(())
+     }

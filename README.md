@@ -8,7 +8,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3)
+[![macOS 13+ · Apple Silicon](https://img.shields.io/badge/macOS_13%2B-Apple_Silicon-30363D?logo=apple)](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4)
 [![iPhone · iOS 17+](https://img.shields.io/badge/iPhone-iOS_17%2B-2563EB)](apps/ios/README.md)
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
@@ -38,15 +38,15 @@ The **Execution log** keeps the findings and summary for each turn. Open **Proce
 
 ## Download
 
-[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. **For Android pairing, [build the desktop app](#build-from-source) from the same revision.** The Mac preview below predates the Android pairing certificate fix.
+[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. The Mac download below includes the Android pairing fix. If **Settings → Phone** shows a legacy certificate, review the [pairing instructions](apps/android/README.md#连接和授权) before replacing it.
 
-[**0.6.0 preview · build 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
+[**0.6.0 Preview 4 · build 20**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
 
 | Platform | Download | How to use it |
 | --- | --- | --- |
-| Apple Silicon Mac · macOS 13+ | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-macOS-arm64.dmg) | Open the disk image and drag One IDE to Applications. This preview is ad hoc signed and has not been notarized. macOS may block it. |
-| iOS Simulator | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-simulator.zip) | Unzip and drag `OneIDE.app` onto a running iPhone simulator in Xcode. |
-| iPhone · iOS 17+ | [Unsigned IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/One-IDE-0.6.0-19-iOS-unsigned.ipa) | Requires signing and provisioning before installation. For your own phone, [build with Xcode](#build-from-source) using your team. |
+| Apple Silicon Mac · macOS 13+ | [DMG](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-macOS-arm64.dmg) | Open the disk image and drag One IDE to Applications. This preview is ad hoc signed and has not been notarized. macOS may block it. |
+| iOS Simulator | [ZIP](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-simulator.zip) | Unzip and drag `OneIDE.app` onto a running iPhone simulator in Xcode. |
+| iPhone · iOS 17+ | [Unsigned IPA](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/One-IDE-0.6.0-20-iOS-unsigned.ipa) | Requires signing and provisioning before installation. For your own phone, [build with Xcode](#build-from-source) using your team. |
 
 To check a download, run `shasum -a 256 <filename>` and compare the result with the matching line in `SHA256SUMS`. Before upgrading, quit One IDE and back up `~/.one-ide/`. This build does not migrate older database schemas.
 
@@ -83,7 +83,7 @@ The local database is unencrypted. Keep credentials out of prompts, comments, an
 
 Install [One CLI](https://github.com/1cli-team/one-cli) and review `mise.toml` before trusting the checkout.
 
-- **Windows x64** requires Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite. Run `one run package` on Windows for an NSIS installer in `apps/desktop/src-tauri/target/release/bundle/nsis/`.
+- **Windows x64** requires Git, Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite. Run `one run package` on Windows for an NSIS installer in `apps/desktop/src-tauri/target/release/bundle/nsis/`.
 - **Android 10+** requires SDK Platform 35 and Build-Tools 34.0.0. After setup run `one run android-build` for [the debug APK](apps/android/README.md). The phone uses the shared React interface and a native pinned HTTPS connection.
 - **Apple Silicon Mac** requires Rust stable, rustfmt, uv and Xcode command line tools. Install Xcode 26 or newer for macOS packaging.
 
@@ -104,6 +104,7 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | `one run smoke` | Ten smoke scenarios with a controlled ACP peer and the Android transport on the JVM. Mise prepares JDK 17 and Gradle 8.9. No Android SDK required. |
 | `one run build` | Desktop web assets and standalone Go service |
 | `one run windows-server` | Windows x64 Go service with SQLite, cross-compiled with Zig on macOS |
+| `one run windows-cli` | Prepare the checksum-verified Windows x64 One CLI and mise license on Windows or macOS |
 | `one run android-check` | Android Lint |
 | `one run android-package` | Unsigned release APK |
 | `one run ios-build` | Debug app for iOS Simulator |

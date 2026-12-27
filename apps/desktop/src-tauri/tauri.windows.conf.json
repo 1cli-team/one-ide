@@ -1,6 +1,9 @@
 {
 	"bundle": {
 		"targets": ["nsis"],
+		"resources": {
+			"binaries/mise.txt": "licenses/mise.txt"
+		},
 		"externalBin": [
 			"binaries/one-ide-server",
 			"binaries/one",

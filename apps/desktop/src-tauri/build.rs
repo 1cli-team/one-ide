@@ -1,4 +1,24 @@
-use std::{env, fs, process::Command};
+use std::{env, fs, path::Path, process::Command};
+
+fn stage_one_cli(target: &str, dest: &Path) {
+    if cfg!(windows) {
+        println!("cargo:rerun-if-changed=../../../scripts/one-cli.mjs");
+        assert!(Command::new("node")
+            .arg("../../../scripts/one-cli.mjs")
+            .arg(target)
+            .status()
+            .expect("One CLI setup")
+            .success());
+    } else {
+        let one = env::split_paths(&env::var_os("PATH").unwrap())
+            .map(|dir| dir.join("one"))
+            .find(|p| p.is_file())
+            .expect("Install One CLI");
+        println!("cargo:rerun-if-changed={}", one.display());
+        fs::copy(one, dest.join(format!("one-{target}"))).unwrap();
+    }
+}
+
 fn main() {
     let target = env::var("TARGET").unwrap();
     let ext = env::consts::EXE_SUFFIX;
@@ -19,13 +39,13 @@ fn main() {
         .status()
         .expect("Go toolchain")
         .success());
-    let one = env::split_paths(&env::var_os("PATH").unwrap())
-        .map(|dir| dir.join(format!("one{ext}")))
-        .find(|p| p.is_file())
-        .expect("Install One CLI");
-    println!("cargo:rerun-if-changed={}", one.display());
-    fs::copy(one, dest.join(format!("one-{target}{ext}"))).unwrap();
-    for file in ["memoryh.mjs", "memoryh-migrate.rs", "release-env.mjs"] {
+    stage_one_cli(&target, &dest);
+    for file in [
+        "memoryh.mjs",
+        "memoryh-windows.patch",
+        "memoryh-migrate.rs",
+        "release-env.mjs",
+    ] {
         println!("cargo:rerun-if-changed=../../../scripts/{file}");
     }
     let mut memory = Command::new("node");

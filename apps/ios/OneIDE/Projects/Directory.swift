@@ -1,0 +1,116 @@
+import SwiftUI
+
+struct FileItem: Decodable, Identifiable {
+  let name: String
+  let folder: Bool
+  let link: Bool
+  var id: String { name }
+  var mark: String { fileMarkForName(name) }
+}
+
+struct Directory: View {
+  let api: API
+  let project: Project?
+  let root: String
+  let relative: String
+  var choose: ((String) -> Void)?
+  @State private var entries: [FileItem]?
+  @State private var error: String?
+  var title: String {
+    relative.isEmpty
+      ? (root as NSString).lastPathComponent : (relative as NSString).lastPathComponent
+  }
+  var body: some View {
+    List {
+      if choose != nil {
+        Section {
+          Text(relative.isEmpty ? root : root + "/" + relative).font(.footnote).foregroundStyle(
+            .inkSecondary
+          ).textSelection(.enabled)
+        }
+      }
+      if let error {
+        RetryRow(message: error) { await refresh() }
+      } else if let entries {
+        if entries.isEmpty {
+          Text(choose == nil ? tr("空目录") : tr("没有子目录")).foregroundStyle(.inkSecondary)
+        }
+        ForEach(entries) { item in
+          if item.folder && !item.link {
+            NavigationLink {
+              Directory(
+                api: api, project: project, root: root,
+                relative: relative.isEmpty ? item.name : relative + "/" + item.name, choose: choose)
+            } label: {
+              FileLabel(item: item)
+            }
+          } else {
+            FileLabel(item: item)
+          }
+        }.workRow()
+      } else {
+        LoadingRows()
+      }
+    }.workspaceList().navigationTitle(title)
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        if let choose {
+          ToolbarItem(placement: .confirmationAction) {
+            Button(tr("选择此目录")) { choose(relative) }.disabled(entries == nil || error != nil)
+          }
+        }
+      }
+      .refreshable { await refresh() }.task { await refresh() }
+  }
+  func refresh() async {
+    do {
+      if let project {
+        let rows: [FileItem] = try await api.get(
+          "/projects/tree", query: ["project": project.id, "path": relative])
+        entries = choose == nil ? rows : rows.filter { $0.folder && !$0.link }
+      } else {
+        let names: [String] = try await api.get("/projects/folders", query: ["path": relative])
+        entries = names.map { FileItem(name: $0, folder: true, link: false) }
+      }
+      error = nil
+    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+  }
+}
+
+struct FileLabel: View {
+  let item: FileItem
+  var body: some View {
+    HStack(spacing: Deernova.space2) {
+      Group {
+        if item.link {
+          Image(systemName: "link").font(.body)
+        } else if item.folder {
+          Image(systemName: "folder").font(.body)
+        } else {
+          Mark(item.mark, size: Deernova.iconSizeMd)
+        }
+      }
+      .frame(width: Deernova.iconSizeMd, height: Deernova.iconSizeMd)
+      .foregroundStyle(.inkSecondary)
+      .accessibilityHidden(true)
+      Text(item.name).lineLimit(1).truncationMode(.middle)
+    }.accessibilityElement(children: .combine)
+  }
+}
+
+struct DirectoryPicker: View {
+  let api: API
+  let root: String
+  var project: Project?
+  let select: (String) -> Void
+  @Environment(\.dismiss) var dismiss
+  var body: some View {
+    NavigationStack {
+      Directory(api: api, project: project, root: root, relative: "") { value in
+        select(value)
+        dismiss()
+      }
+      .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("取消")) { dismiss() } } }
+    }
+  }
+}

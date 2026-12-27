@@ -1,0 +1,19 @@
+{
+  "audio": ["aac", "aiff", "flac", "m4a", "mp3", "ogg", "opus", "wav", "wma"],
+  "code": ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "astro", "css", "scss", "sass", "less", "py", "pyw", "pyi", "rb", "php", "go", "rs", "swift", "m", "mm", "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "fs", "java", "kt", "kts", "scala", "dart", "lua", "r", "jl", "ex", "exs", "erl", "zig", "sql", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "pl", "clj", "groovy", "gradle", "graphql", "gql", "proto", "wasm", "wat"],
+  "csv": ["csv", "tsv"],
+  "doc": ["doc", "docx", "docm"],
+  "html": ["htm", "html", "xhtml"],
+  "image": ["png", "jpg", "jpeg", "gif", "svg", "svgz", "webp", "avif", "apng", "bmp", "ico", "icns", "tiff", "tif", "heic", "heif", "jxl"],
+  "json": ["json", "jsonc", "json5", "jsonl", "ndjson", "yaml", "yml", "toml"],
+  "key": ["key"],
+  "md": ["md", "markdown", "mdx"],
+  "numbers": ["numbers"],
+  "pages": ["pages"],
+  "pdf": ["pdf"],
+  "ppt": ["ppt", "pptx", "pptm"],
+  "txt": ["txt", "text", "log"],
+  "video": ["mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg", "wmv"],
+  "xls": ["xls", "xlsx", "xlsm"],
+  "zip": ["zip", "rar", "7z", "tar", "gz", "bz2", "tgz", "xz", "zst", "tbz2", "txz"]
+}

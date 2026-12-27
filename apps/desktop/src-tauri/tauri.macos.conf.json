@@ -1,0 +1,10 @@
+{
+	"build": {
+		"beforeBundleCommand": "xcrun actool src-tauri/icons/OneIDE.icon --compile src-tauri/target --platform macosx --target-device mac --minimum-deployment-target 26.0 --app-icon OneIDE --output-partial-info-plist src-tauri/target/OneIDE-icons.plist"
+	},
+	"bundle": {
+		"macOS": {
+			"files": { "Resources/Assets.car": "target/Assets.car" }
+		}
+	}
+}

@@ -1,0 +1,215 @@
+min_version = '2026.9.7'
+monorepo_root = true
+
+[monorepo]
+config_roots = []
+lockfile = false
+
+[tools]
+'aqua:jdx/hk' = '2.0.0'
+
+
+
+
+node = '24.21.0'
+
+pnpm = '12.3.4'
+
+go = '1.27.1'
+
+task = '3.51.1'
+[tasks.build]
+depends = ['//:desktop:build', '//:server:build']
+
+[tasks.check]
+depends = ['//:desktop:check', '//:server:check']
+
+[tasks.'desktop:build']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run build'
+
+[tasks.'desktop:check']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run check'
+
+[tasks.'desktop:check:fix']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run check:fix'
+
+[tasks.'desktop:dev']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run dev'
+
+[tasks.'desktop:format']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run format'
+
+[tasks.'desktop:format:fix']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run format:fix'
+
+[tasks.'desktop:lint']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run lint'
+
+[tasks.'desktop:lint:fix']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run lint:fix'
+
+[tasks.'desktop:preview']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run preview'
+
+[tasks.'desktop:typecheck']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run typecheck'
+
+[tasks.dev]
+depends = ['//:desktop:dev']
+
+
+
+[tasks.'server:build']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task build --'
+
+[tasks.'server:check']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task check --'
+
+[tasks.'server:fmt']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task fmt --'
+
+[tasks.'server:fmt:check']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task fmt:check --'
+
+[tasks.'server:run']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task run --'
+
+[tasks.'server:tidy']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task tidy --'
+
+[tasks.'server:vet']
+dir = 'services/server'
+
+raw_args = true
+
+run = 'task vet --'
+
+
+
+[tasks.setup]
+run = "pnpm install && cd services/server && go mod download all"
+[tasks.native]
+run = "cd apps/desktop/src-tauri && cargo build"
+[tasks.memory-core]
+run = "node scripts/memoryh.mjs --core"
+[tasks.memoryh]
+run = "node scripts/memoryh.mjs"
+[tasks.icons]
+dir = "apps/desktop"
+run = "node ../../scripts/icons.mjs"
+[tasks.fmt]
+run = "cd apps/desktop/src-tauri && cargo fmt && cd ../../../services/server && gofmt -w cmd/server && go mod edit -fmt && cd ../.. && rustfmt --edition 2024 scripts/memoryh-migrate.rs && apps/desktop/node_modules/.bin/oxfmt --write scripts/memoryh.mjs scripts/smoke.mjs apps/desktop/src-tauri/tauri.conf.json && cd apps/desktop && pnpm run format:fix"
+[tasks.package]
+run = "cd apps/desktop && pnpm exec tauri build --bundles app"
+
+[tasks.release]
+depends = ["//:package", "//:ios-package"]
+run = "node scripts/release.mjs"
+
+[tasks.smoke]
+depends = ["//:memory-core"]
+run = "cd services/server && go build -o bin/server ./cmd/server && cd ../.. && node scripts/smoke.mjs"
+[tasks.launch]
+run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
+
+[tasks.prod]
+depends = ["//:package"]
+run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
+
+[tasks.ios-build]
+dir = 'apps/ios'
+run = "xcodebuild -quiet -project OneIDE.xcodeproj -scheme OneIDE -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath .build build"
+
+[tasks.ios-device]
+dir = 'apps/ios'
+run = "xcodebuild -quiet -project OneIDE.xcodeproj -scheme OneIDE -configuration Release -destination 'generic/platform=iOS' -derivedDataPath .build CODE_SIGNING_ALLOWED=NO build"
+
+[tasks.ios-package]
+dir = 'apps/ios'
+run = "node scripts/package.mjs"
+
+[tasks.ios-format]
+dir = 'apps/ios'
+run = "xcrun swift-format format --in-place OneIDE/App/*.swift OneIDE/Connection/*.swift OneIDE/Core/*.swift OneIDE/Design/Components.swift OneIDE/Projects/*.swift OneIDE/Goals/*.swift OneIDE/Usage/*.swift"
+
+[tasks.ios-launch]
+depends = ['//:ios-build']
+dir = 'apps/ios'
+run = """
+xcrun simctl install 'iPhone 17 Pro' .build/Build/Products/Debug-iphonesimulator/OneIDE.app
+xcrun simctl launch --terminate-running-process 'iPhone 17 Pro' dev.1cli.one-ide.mobile
+"""
+
+
+[tasks.'desktop:web']
+dir = 'apps/desktop'
+
+raw_args = true
+
+run = 'pnpm run web'
+
+# one:managed-v1 {"[\"min_version\"]":"ad6f97160bb76deb7c728963622863da4c533663e12165c59d9fd9330611ddc4","[\"monorepo\",\"config_roots\"]":"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945","[\"monorepo\",\"lockfile\"]":"fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa","[\"monorepo_root\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"build\",\"depends\"]":"6cc3103dab68991dd5a45eea8d4ccb730ed50175ff6b35cb545b5ae516592c5f","[\"tasks\",\"check\",\"depends\"]":"f1b8fb1c2a6bb999089be79aeca45d5362a632f46ffdf38e836610103566cf1e","[\"tasks\",\"desktop:build\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:build\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:build\",\"run\"]":"44a8f3ee49af693fc75b0602e60d514f939e9a7c03807f8009a8da4bf72c55b7","[\"tasks\",\"desktop:check\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:check\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:check\",\"run\"]":"480d44525792cdcfb13bc036ea04c0d69860cadc1ac61cd7d82acf9fbe75e087","[\"tasks\",\"desktop:check:fix\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:check:fix\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:check:fix\",\"run\"]":"07a7e4c2a92d3ff17ac4cb0a027d0b90c9c2df42643de06ffff66fc1dfc6e175","[\"tasks\",\"desktop:dev\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:dev\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:dev\",\"run\"]":"09fae686663623cc05ddba7b868aded9993ec812b0fe57a9a8df97bd4869b906","[\"tasks\",\"desktop:format\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:format\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:format\",\"run\"]":"8e903c4de3b9fae6a2b8155376ba843743893738f807f09779dfbd685d1b2b65","[\"tasks\",\"desktop:format:fix\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:format:fix\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:format:fix\",\"run\"]":"701c6c4e415cf6ac62e176a0f2b6fd3e5457ce7f11abce9e900902dadef129c5","[\"tasks\",\"desktop:lint\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:lint\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:lint\",\"run\"]":"300487aff7ad5c9e32e3f0861154e2cb85d33e46a8c1cb8ea91a4258a1eca83b","[\"tasks\",\"desktop:lint:fix\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:lint:fix\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:lint:fix\",\"run\"]":"0e8e5238b5894c168eda63e82ca2cc3e78650f03cab84fc6a8099932efb2fe79","[\"tasks\",\"desktop:preview\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:preview\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:preview\",\"run\"]":"f08ab7c03f384e09bfb088007fc8f6f88256397166afdee8fae035f81fe85caf","[\"tasks\",\"desktop:typecheck\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:typecheck\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:typecheck\",\"run\"]":"42c8b8badb1a25120a0f12d4d5600f3256340d5d2080097f74fbef361548ceb7","[\"tasks\",\"desktop:web\",\"dir\"]":"e9e767de8a5d84605761e96e138718554ac34df99768a8246a1a72951806d780","[\"tasks\",\"desktop:web\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"desktop:web\",\"run\"]":"b9d0311010089a5cedf6af040967839664e7d509ef7470c8fd2b1739e9847d9e","[\"tasks\",\"dev\",\"depends\"]":"18195b1b6652fa252cb9022f271231ac471046c470bc1b543f33dc84cc927db2","[\"tasks\",\"server:build\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:build\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:build\",\"run\"]":"18131ed52d0a32e786dbd35201898a7653480b88b83411cc7fee0a5ec85e59aa","[\"tasks\",\"server:check\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:check\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:check\",\"run\"]":"6e132a2fffbaf1847c695d5c05c675359fc1784f03648cc7b379edd34cf597e1","[\"tasks\",\"server:fmt\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:fmt\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:fmt\",\"run\"]":"acb9678093d9f4348d30353b881c2a4e431b9f3899d9b9576c2929340d692caf","[\"tasks\",\"server:fmt:check\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:fmt:check\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:fmt:check\",\"run\"]":"d1ddbef53bb6c842aa8266962d486a301cf18ff7fdb6887020d73c4797a968db","[\"tasks\",\"server:run\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:run\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:run\",\"run\"]":"537d3a640488311988232365e013227ba9a7786f75c4e83ded734f34611e1143","[\"tasks\",\"server:tidy\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:tidy\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:tidy\",\"run\"]":"6c28cbe6d68ef31afaaec32610c105a7bc0241ea3f201723cb3e878d1e938a58","[\"tasks\",\"server:vet\",\"dir\"]":"63d888a3edffb0ffa10104b387f3619be831a956aec119b3165a46dad35f7b3d","[\"tasks\",\"server:vet\",\"raw_args\"]":"b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b","[\"tasks\",\"server:vet\",\"run\"]":"ce6255ba11db986f8157aac7688e831ac661a7d44d1462cebb122e9e706daf9a","[\"tools\",\"aqua:jdx/hk\"]":"0175d86befbe75525f132794baff42abbf4e2a659aa20f2baec341740a9573e7","[\"tools\",\"go\"]":"db5ffbebecbd72f94809d422e01eda7069ff4a7c6c5a5db7665087e8e05c5ff6","[\"tools\",\"node\"]":"938cdf725653a4e7cef1720722dc0b12c59bee83dfc4b5e911251672f802cd5c","[\"tools\",\"pnpm\"]":"74ade85ed2fda0bd5b6a7e4f9a888cd1add7edf658fe318225535fedcc92b4ad","[\"tools\",\"task\"]":"1356a2b6b1160821fca517ff7bac3845ec646e6cfd1e71e067ddab020d998803"}

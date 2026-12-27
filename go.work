@@ -1,0 +1,4 @@
+// Go workspace initialized by One CLI. Add modules with one add.
+go 1.27.0
+
+use ./services/server

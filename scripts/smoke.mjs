@@ -1,0 +1,768 @@
+// Run against a private desktop service and real One CLI. The disposable ACP
+// peer holds a turn open so the busy/idle reminder boundary is reproducible.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { request as https } from "node:https";
+import { createServer } from "node:net";
+import { createServer as httpServer } from "node:http";
+import { X509Certificate, createHash } from "node:crypto";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { DatabaseSync } from "node:sqlite";
+import assert from "node:assert/strict";
+
+let count = 0;
+function passed(name) {
+  console.log(`${++count}. ${name}`);
+}
+
+const home = mkdtempSync(join(tmpdir(), "one-ide-smoke-"));
+let server, url, token, db;
+async function boot() {
+  server = spawn("services/server/bin/server", {
+    env: { ...process.env, ONE_IDE_HOME: home, ONE_HOME: home + "/one" },
+  });
+  server.stderr.pipe(process.stderr);
+  ({ url, token } = JSON.parse((await once(server.stdout, "data"))[0]));
+}
+async function request(path, input) {
+  const response = await fetch(url + path, {
+    method: input ? "POST" : "GET",
+    body: JSON.stringify(input),
+    headers: { Authorization: "Bearer " + token },
+  });
+  if (!response.ok) throw Error(await response.text());
+  return response.json();
+}
+async function waitFor(predicate) {
+  for (let i = 0; i < 100; i++) {
+    const state = await request("/state");
+    if (state.goals[0].error) throw Error(state.goals[0].error);
+    if (predicate(state)) return state;
+    await sleep(100);
+  }
+  throw Error("Timeout waiting for goal");
+}
+
+try {
+  await boot();
+  assert.equal((await fetch(url + "/state")).status, 401);
+  assert.equal(
+    (await fetch(url + "/state", { headers: { Origin: "https://example.org" } })).status,
+    403,
+  );
+  assert.equal((await request("/state")).projects.length, 0);
+  // Pair against this isolated service on loopback only. Never display the invitation.
+  assert.equal((await request("/mobile")).running, false);
+  await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
+  const reserve = createServer().listen(0, "127.0.0.1");
+  await once(reserve, "listening");
+  const address = "127.0.0.1:" + reserve.address().port;
+  await new Promise((resolve) => reserve.close(resolve));
+  await request("/mobile/start", { path: address });
+  const invitation = await request("/mobile/invite", {});
+  const [, , , , pin, code] = invitation.code.split(":");
+  const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
+  const identity = storage.prepare("SELECT identity FROM mobile_listener").get().identity;
+  storage.close();
+  const leaf = new X509Certificate(
+    Buffer.from(JSON.parse(Buffer.from(identity).toString())[0], "base64"),
+  );
+  // Apple rejects long-lived TLS certificates before the phone can submit a pairing code.
+  assert.ok(leaf.validToDate - leaf.validFromDate <= 365 * 86400000);
+  assert.equal(createHash("sha256").update(leaf.raw).digest("base64url"), pin);
+  function phone(path, credential, body) {
+    return new Promise((resolve, reject) => {
+      const req = https(
+        "https://" + address + path,
+        {
+          method: body ? "POST" : "GET",
+          ca: leaf.toString(),
+          agent: false,
+          headers: credential ? { Authorization: "Bearer " + credential } : {},
+        },
+        (res) => {
+          let data = "";
+          res.setEncoding("utf8");
+          res.on("data", (part) => (data += part));
+          res.on("end", () => resolve({ status: res.statusCode, data }));
+        },
+      );
+      req.on("error", reject);
+      req.end(body ? JSON.stringify(body) : undefined);
+    });
+  }
+  const pair = () => phone("/pair", null, { code, name: "iPhone" });
+  const paired = await pair();
+  assert.equal(paired.status, 200);
+  const device = JSON.parse(paired.data).token;
+  assert.equal((await pair()).status, 401);
+  assert.equal((await phone("/state", token)).status, 401);
+  assert.equal((await phone("/projects/run", device, {})).status, 403);
+  assert.equal((await phone("/mobile/invite", device, {})).status, 403);
+  assert.equal((await phone("/state", device)).status, 200);
+  passed("Desktop access, private iPhone pairing and empty workspace");
+
+  const phoneAPI = async (path, body) => {
+    const result = await phone(path, device, body);
+    assert.equal(result.status, 200);
+    return JSON.parse(result.data);
+  };
+  const deviceID = (await request("/mobile")).devices[0].id;
+  assert.equal(
+    (await phone("/mobile/access", device, { id: deviceID, root: home, commands: true })).status,
+    403,
+  );
+  assert.equal((await phone("/projects/open", device, { path: home })).status, 400);
+  await request("/mobile/access", { id: deviceID, root: home });
+  await request("/mobile/access", { id: deviceID, commands: true });
+  assert.equal((await phone("/projects/open", device, { path: ".." })).status, 400);
+  assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
+  const badName = await phone("/projects/create", device, {
+    title: "ai影视剧",
+    path: "",
+    template: "",
+  });
+  assert.equal(badName.status, 400);
+  assert.match(JSON.parse(badName.data).error, /项目名称只能以字母或数字开头/);
+  const project = (
+    await phoneAPI("/projects/create", { title: "workspace", path: "", template: "empty-app" })
+  ).id;
+  const path = join(home, "workspace");
+  assert.ok(existsSync(join(path, "one.manifest.toml")));
+  assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
+  assert.equal((await phoneAPI("/projects/open", { path: "workspace" })).id, project);
+  assert.equal((await request("/projects/open", { path })).id, project);
+  const tree = await phoneAPI("/projects/tree?project=" + project);
+  assert.ok(tree.some((f) => f.folder && f.name === "apps"));
+  assert.ok(
+    (await request("/projects/tree?project=" + project + "&path=apps")).some(
+      (f) => f.name === "app",
+    ),
+  );
+  await assert.rejects(request("/projects/tree?project=" + project + "&path=.."));
+  appendFileSync(
+    join(path, "mise.toml"),
+    "\n[tasks.dev]\nrun = 'echo workspace-ready && sleep 25'\n",
+  );
+  const tasks = await phoneAPI("/projects/tasks?project=" + project);
+  const dev = { project, id: tasks.find((t) => t.operation === "dev" && !t.module).id };
+  await assert.rejects(request("/projects/run", { project, id: "unknown" }));
+  await phoneAPI("/projects/run", dev);
+  const latest = async () => (await phoneAPI("/projects/runs?project=" + project))[0];
+  for (let n = 0; n < 100 && !(await latest()).output.includes("workspace-ready"); n++)
+    await sleep(100);
+  assert.match((await latest()).output, /workspace-ready/);
+  assert.equal((await request("/state")).projects[0].running, true);
+  await phoneAPI("/projects/stop", dev);
+  for (let n = 0; n < 65 && (await latest()).status === "stopping"; n++) await sleep(100);
+  assert.equal((await latest()).status, "stopped");
+  await request("/mobile/access", { id: deviceID, commands: false });
+  assert.equal((await phone("/projects/runs?project=" + project, device)).status, 403);
+  assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
+  await request("/mobile/access", { id: deviceID, root: "" });
+  assert.equal((await phone("/projects/folders", device)).status, 400);
+  passed("One CLI template, reopen, browse and control a workspace task");
+
+  const agent = join(home, "agents/AGY");
+  mkdirSync(agent, { recursive: true });
+  writeFileSync(join(agent, "version"), "smoke");
+  writeFileSync(
+    join(agent, "antigravity"),
+    `#!/usr/bin/env node
+const {createInterface}=require('node:readline')
+const fs=require('node:fs')
+const {spawnSync}=require('node:child_process')
+const command=process.argv.slice(2).join(' ')
+const login=__dirname+'/signed-in'
+if(command==='--version'){ console.log('1.5.32');process.exit(0) }
+if(command==='login --status')process.exit(fs.existsSync(login)?0:1)
+if(command==='login'){
+ if(!fs.existsSync(__dirname+'/approve')){setInterval(()=>{},1000);return}
+ fs.writeFileSync(login,'');process.exit(0)
+}
+if(command!=='acp --process-per-session'||!fs.existsSync(login))process.exit(1)
+let tool,memory,count=0
+const pending=new Map()
+const configOptions=['model','mode'].map((id,i)=>{
+ const values=i?['ask','read-only']:['small','large']
+ return {id,type:'select',name:id,category:id,currentValue:values[0],options:values.map(value=>({name:value,value}))}
+})
+createInterface({input:process.stdin}).on('line',line=>{
+ const msg=JSON.parse(line)
+ const {id,method,params}=msg
+ if(!method&&pending.has(id)){const fn=pending.get(id);pending.delete(id);fn(msg);return}
+ const respond=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
+ if(method==='initialize')respond({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{options:{},resume:{}}}})
+ if(method==='session/options')respond({configOptions})
+ if(method==='session/new'||method==='session/resume'){
+  tool=params.mcpServers[0]
+  memory=params.mcpServers.find(s=>s.name==='memoryh')
+  if(params.cwd!==process.cwd())process.exit(1)
+  respond({sessionId:'original',configOptions})
+ }
+ if(method==='session/load')process.exit(1)
+ if(method==='session/set_config_option'){
+  configOptions.find(f=>f.id===params.configId).currentValue=params.value
+  respond({configOptions})
+ }
+ if(method==='session/prompt'){
+  const body=params.prompt[0].text
+  if(fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
+  if(body==='review'&&!fs.existsSync('nested'))process.exit(1)
+  if(!count){
+   const save=body.endsWith('start')&&method==='session/prompt'&&!fs.existsSync('ready')
+   if(save){
+    const discover=spawnSync(memory.command,memory.args,{
+     env:{...process.env,...Object.fromEntries(memory.env.map(e=>[e.name,e.value]))},
+     input:JSON.stringify({jsonrpc:'2.0',method:'server/discover',id:1})+'\\n'
+    })
+    if(JSON.parse(discover.stdout).error?.code!==-32601)process.exit(1)
+   }
+   const args=save?{key:'personal.preference.smoke',body:'Prefer local builds'}:{query:'local builds'}
+   const reply=spawnSync(memory.command,memory.args,{
+    env:{...process.env,...Object.fromEntries(memory.env.map(e=>[e.name,e.value]))},
+    input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:2,params:{name:save?'memory_remember':'memory_recall',arguments:args}})+'\\n'
+   })
+   const value=JSON.parse(reply.stdout).result
+   if(!value||value.isError||(!save&&!JSON.stringify(value).includes('Prefer local builds')))process.exit(1)
+  }
+  const update=update=>console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:params.sessionId,update}}))
+  const isTick=body.endsWith('\\n\\ntick')
+  if(isTick&&(!body.includes('当前目标：Ship\\nstart')||!body.includes('record_event')))process.exit(1)
+  if(isTick&&fs.existsSync('fail-once')){
+    fs.unlinkSync('fail-once')
+    console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'transient upstream timeout'}}))
+    return
+  }
+  const runTurn=()=>{
+   if(!body.endsWith('用户评论：follow-up')){
+    if(body.endsWith('start')&&!fs.existsSync('ready')){
+      const listed=spawnSync(tool.command,tool.args,{
+        env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
+        input:JSON.stringify({jsonrpc:'2.0',method:'tools/list',id:10})+'\\n'
+      })
+      const tools=JSON.parse(listed.stdout).result.tools
+      const names=tools.map(t=>t.name)
+      if(!names.includes('record_event')||names.includes('update_goal'))process.exit(1)
+      if(tools.find(t=>t.name==='get_goal')?.annotations?.readOnlyHint!==true)process.exit(1)
+      if(tools.find(t=>t.name==='record_event')?.annotations?.readOnlyHint!==false)process.exit(1)
+      const closedAttempt=spawnSync(tool.command,tool.args,{
+        env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
+        input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:11,params:{name:'update_goal',arguments:{status:'done'}}})+'\\n'
+      })
+      if(!closedAttempt.stdout.toString().includes('"isError":true'))process.exit(1)
+      update({sessionUpdate:'agent_thought_chunk', content:{type:'text',text:'Inspecting workspace and memory'}})
+      update({sessionUpdate:'agent_message_chunk', content:{type:'text',text:'Checking...'}})
+    }
+    update({sessionUpdate:'tool_call',toolCallId:'read',name:'read_file',title:'Read',kind:'read',status:'in_progress',rawInput:{path:'one.manifest.toml'},locations:[{path:process.cwd()+'/one.manifest.toml',line:1}]})
+    update({sessionUpdate:'tool_call_update',toolCallId:'read',status:'completed',rawOutput:{text:'[workspace]\\nname = "workspace"',blob:body.endsWith('start')&&!fs.existsSync('ready')?'x'.repeat(11*1024*1024):undefined}})
+    const text=body.includes('用户评论：')?'Answer':params.sessionId+' '+body.slice(body.lastIndexOf('\\n')+1)
+    update({sessionUpdate:'agent_message_chunk', content:{type:'text',text}})
+    if(body.endsWith('start')&&!fs.existsSync('ready')){
+      for(const eventArgs of [
+        {kind:'judgment',text:'Verified workspace layout and memory connection'},
+        {kind:'decision',text:'Proceed with local build and skip external upload'},
+        {kind:'action',text:'Logged in and saved preference to memory'},
+        {kind:'summary',text:'Completed setup and verified memory write'}
+      ]){
+        const recorded=spawnSync(tool.command,tool.args,{
+          env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
+          input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:4,params:{name:'record_event',arguments:eventArgs}})+'\\n'
+        })
+        if(!recorded.stdout.toString().includes('"isError":false'))process.exit(1)
+      }
+    }
+   }
+   if(body.endsWith('用户评论：follow-up')){
+    const posted=spawnSync(tool.command,tool.args,{
+      env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
+      input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:3,params:{name:'add_comment',arguments:{body:"Tool reply"}}})+'\\n'
+    })
+    if(!posted.stdout.toString().includes('"isError":false'))process.exit(1)
+   }
+   const finish=()=>respond({stopReason:'end_turn',usage:isTick?undefined:{inputTokens:80,outputTokens:20,totalTokens:100}})
+   if(body.endsWith('用户评论：feedback')){
+    const poll=setInterval(()=>{if(fs.existsSync('feedback-ready')){clearInterval(poll);finish()}},50)
+   }else if(!count++&&!fs.existsSync('ready')){
+    const poll=setInterval(()=>{if(fs.existsSync('ready')){clearInterval(poll);finish()}},50)
+   }else finish()
+  }
+  if(body.endsWith('start')&&!fs.existsSync('ready')){
+   pending.set('perm-1',res=>{
+    if(res.result?.outcome?.optionId!=='allow')process.exit(1)
+    runTurn()
+   })
+   console.log(JSON.stringify({jsonrpc:'2.0',id:'perm-1',method:'session/request_permission',params:{sessionId:params.sessionId,toolCall:{toolCallId:'mcp1',name:'call_mcp_tool',title:'call_mcp_tool',rawInput:{ServerName:'one-ide',ToolName:'record_event',Arguments:{}}},options:[{optionId:'allow',name:'Allow',kind:'allow_once'},{optionId:'deny',name:'Deny',kind:'reject_once'}]}}))
+  }else runTurn()
+ }
+})
+`,
+    { mode: 0o700 },
+  );
+  const status = () => request("/agents/status?agent=AGY");
+  assert.deepEqual(await status(), { auth: "signedOut", cliVersion: "1.5.32" });
+  const pendingLogin = request("/agents/login", { agent: "AGY" });
+  for (let n = 0; n < 100; n++) {
+    if ((await request("/state")).agents.some((a) => a.name === "AGY" && a.loggingIn)) break;
+    await sleep(25);
+  }
+  await assert.rejects(request("/agents/remove", { agent: "AGY" }), /登录/);
+  await request("/agents/login/cancel", { agent: "AGY" });
+  await pendingLogin;
+  assert.equal((await status()).auth, "signedOut");
+  writeFileSync(join(agent, "approve"), "");
+  await request("/agents/login", { agent: "AGY" });
+  assert.equal((await status()).auth, "signedIn");
+  const { options } = await request("/agents/options?project=" + project + "&agent=AGY");
+  assert.deepEqual(
+    options.map((f) => f.current),
+    ["small", "ask"],
+  );
+  const memory = (await request("/memory")).config;
+  assert.equal(memory.enabled, false);
+  assert.equal((await phone("/memory", device)).status, 403);
+  await request("/memory", { ...memory, enabled: true, mode: "basic" });
+  const execution = { options: { model: "large", mode: "read-only" } };
+  const { id } = await request("/goals", {
+    project,
+    execution,
+    title: "Ship",
+    agent: "AGY",
+    prompt: "start",
+    minutes: 60,
+    reminder: "tick",
+    send: true,
+  });
+  const active = await waitFor(
+    (s) => s.goals[0].busy && s.turns.length === 1 && s.turns[0].events?.length === 4,
+  );
+  assert.equal(active.goals[0].status, "active");
+  assert.equal(active.goals[0].session, "original");
+  assert.deepEqual(active.goals[0].execution, execution);
+  assert.equal(active.turns[0].source, "goal");
+  assert.equal(active.turns[0].status, "in_progress");
+  assert.deepEqual(
+    active.turns[0].events.map((e) => [e.kind, e.text]),
+    [
+      ["judgment", "Verified workspace layout and memory connection"],
+      ["decision", "Proceed with local build and skip external upload"],
+      ["action", "Logged in and saved preference to memory"],
+      ["summary", "Completed setup and verified memory write"],
+    ],
+  );
+  const trace = await request("/turns/trace?turn=" + active.turns[0].id);
+  const [{ steps, number }] = trace.turns;
+  assert.equal(number, 1);
+  assert.deepEqual(
+    steps.map((s) => s.kind),
+    ["thought", "message", "tool", "message"],
+  );
+  assert.equal(steps[0].output, "Inspecting workspace and memory");
+  assert.equal(steps[1].output, "Checking...");
+  assert.equal(steps[2].name, "read_file");
+  assert.equal(steps[2].summary, "one.manifest.toml:1");
+  assert.equal(steps[2].status, "completed");
+  assert.match(steps[2].input, /one\.manifest\.toml/);
+  assert.match(steps[2].output, /workspace/);
+  assert.ok(steps[2].ended >= steps[2].started);
+  assert.equal(steps[3].output, "original start");
+  passed("Managed CLI login, ACP turn logging and shared MemoryH write");
+
+  db = new DatabaseSync(join(home, "one-ide.db"));
+  const due = () => db.exec("UPDATE goals SET next=unixepoch()-1");
+  // Fixed-delay: while a turn is busy, next stays 0 and a due tick never starts a concurrent run.
+  assert.equal(active.goals[0].next, 0);
+  due();
+  await sleep(3200);
+  assert.equal((await request("/state")).turns.length, 1);
+  writeFileSync(join(path, "ready"), "");
+  const settled = await waitFor((s) => !s.goals[0].busy);
+  assert.equal(settled.goals[0].minutes, 60);
+  assert.ok(Math.abs(settled.goals[0].next - Date.now() / 1000 - 3600) < 10);
+  await sleep(3200);
+  assert.equal((await request("/state")).turns.length, 1);
+  due();
+  const idle = await waitFor((s) => s.turns.length === 2 && !s.goals[0].busy);
+  assert.equal(idle.turns[0].body, "original tick");
+  assert.equal(idle.turns[0].source, "reminder");
+  assert.equal(idle.turns[0].prompt, "tick");
+  assert.equal(idle.turns[0].status, "completed");
+  assert.ok(Math.abs(idle.goals[0].next - Date.now() / 1000 - 3600) < 10);
+  assert.equal(idle.turns[0].callCount, 1);
+  const [usage] = await phoneAPI("/usage");
+  assert.deepEqual([usage.turns, usage.timed, usage.reported, usage.tokens], [2, 2, 1, 100]);
+  assert.ok(usage.elapsedMs > 0);
+  // Transient failure keeps the active goal scheduled and recovers on the next interval.
+  writeFileSync(join(path, "fail-once"), "");
+  due();
+  let transient;
+  for (let i = 0; i < 100; i++) {
+    const state = await request("/state");
+    if (state.turns.length === 3 && !state.goals[0].busy && state.goals[0].error) {
+      transient = state;
+      break;
+    }
+    await sleep(100);
+  }
+  assert.ok(transient);
+  assert.equal(transient.goals[0].status, "active");
+  assert.ok(transient.goals[0].next > Date.now() / 1000);
+  assert.equal(transient.turns[0].status, "failed");
+  due();
+  let recovered;
+  for (let i = 0; i < 100; i++) {
+    const state = await request("/state");
+    if (state.turns.length === 4 && !state.goals[0].busy) {
+      recovered = state;
+      break;
+    }
+    await sleep(100);
+  }
+  assert.ok(recovered);
+  assert.equal(recovered.goals[0].status, "active");
+  assert.equal(recovered.goals[0].error, "");
+  assert.equal(recovered.turns[0].status, "completed");
+  passed("Fixed-delay cooldown after finish, no busy trigger, and transient recovery");
+
+  await request("/goals/archive", { id });
+  const closed = await request("/state");
+  assert.equal(closed.goals[0].status, "archived");
+  assert.equal(closed.goals[0].next, 0);
+  assert.equal(closed.goals[0].minutes, 60);
+  assert.equal(closed.projects[0].archived, 1);
+  assert.equal(closed.projects[0].total, 0);
+  await assert.rejects(request("/comments", { id, body: "blocked while archived" }), /归档/);
+  await phoneAPI("/goals/unarchive", { id });
+  const resting = await request("/state");
+  assert.equal(resting.goals[0].status, "resting");
+  assert.equal(resting.goals[0].next, 0);
+  const root = await request("/comments", {
+    id,
+    body: "feedback",
+    turnId: idle.turns[0].id,
+    quote: "tick",
+    quoteStart: 9,
+  });
+  const working = await waitFor((s) => s.turns.length === 5 && s.goals[0].busy);
+  assert.equal(working.turns[0].source, "comment");
+  assert.equal(working.turns[0].commentId, root.id);
+  assert.equal(working.turns[0].prompt, "feedback");
+  assert.equal(working.goals[0].status, "active");
+  assert.equal(working.comments[0].quote, "tick");
+  assert.equal(working.comments[0].quoteStart, 9);
+  await phoneAPI("/comments", { id, thread: root.id, body: "follow-up" });
+  assert.equal((await request("/state")).comments[1].delivery, "queued");
+  writeFileSync(join(path, "feedback-ready"), "");
+  const updated = await waitFor((s) => s.turns.length === 6 && !s.goals[0].busy);
+  assert.equal(updated.comments.length, 4);
+  assert.equal(updated.turns[0].status, "completed");
+  assert.equal(updated.turns[0].body, "Tool reply");
+  assert.equal(updated.turns[0].callCount, 0);
+  assert.deepEqual(
+    updated.turns.map((t) => t.turn),
+    [6, 5, 4, 3, 2, 1],
+  );
+  assert.ok(
+    updated.comments.slice(1).every((c) => c.thread === root.id && c.turnId === idle.turns[0].id),
+  );
+  assert.deepEqual(
+    updated.comments.slice(2).map((c) => [c.author, c.body]),
+    [
+      ["AGY", "Answer"],
+      ["AGY", "Tool reply"],
+    ],
+  );
+  assert.equal(updated.comments[1].delivery, "sent");
+  await phoneAPI("/comments/resolve", { id, comment: root.id });
+  assert.equal((await request("/state")).comments[0].resolved, 1);
+  await request("/comments/reopen", { id, comment: root.id });
+  const turnTrace = await phoneAPI("/turns/trace?turn=" + idle.turns[0].id);
+  assert.equal(turnTrace.turns[0].steps.filter((s) => s.kind === "tool").length, 1);
+  const { turns } = await phoneAPI("/turns/trace?goal=" + id);
+  assert.equal(turns[0].source, "goal");
+  assert.ok(turns[0].started <= turns[0].steps[0].started);
+  assert.ok(turns[0].ended >= turns[0].steps.at(-1).ended);
+  assert.ok(turns.some((turn) => turn.source === "comment"));
+  passed(
+    "Archive read-only guard, unarchive to resting, queue feedback and keep agent replies in thread",
+  );
+
+  await request("/goals/pause", { id });
+  const paused = await request("/state");
+  assert.equal(paused.goals[0].status, "resting");
+  assert.equal(paused.goals[0].next, 0);
+  // Resume the same goal on the semantic backend with local inference fixtures.
+  const usedModels = new Set();
+  const models = httpServer(async (req, res) => {
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    usedModels.add(body.model);
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/v1/embeddings")
+      res.end(
+        JSON.stringify({
+          data: body.input.map((_, index) => ({ index, embedding: [1, 0, 0, 0] })),
+        }),
+      );
+    else if (req.url === "/v1/rerank")
+      res.end(
+        JSON.stringify({
+          results: body.documents.map((_, index) => ({ index, relevance_score: 0.9 })),
+        }),
+      );
+    else if (req.url === "/v1/chat/completions")
+      res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
+    else {
+      res.statusCode = 404;
+      res.end("{}");
+    }
+  }).listen(0, "127.0.0.1");
+  await once(models, "listening");
+  try {
+    const remote = { source: "api", url: "http://127.0.0.1:" + models.address().port + "/v1" };
+    const full = {
+      enabled: true,
+      mode: "full",
+      embed: { ...remote, model: "vector", dimension: 4 },
+      rank: { ...remote, model: "rank", dialect: "rerank_score" },
+      llm: { ...remote, model: "chat" },
+    };
+    for (const role of ["embed", "rank", "llm"])
+      await request("/memory/probe", { role, model: full[role] });
+    assert.deepEqual(usedModels, new Set(["vector", "rank", "chat"]));
+    usedModels.clear();
+    await request("/memory", full);
+    await request("/goals/start", { id });
+    await waitFor((s) => s.turns.length === 7 && !s.goals[0].busy);
+    assert.ok(usedModels.has("vector"));
+    await request("/memory", { ...memory, enabled: true, mode: "basic" });
+  } finally {
+    models.close();
+  }
+  await request("/goals/archive", { id });
+  server.kill();
+  await once(server, "exit");
+  await boot();
+  const persisted = await request("/state");
+  assert.equal(JSON.parse((await phone("/state", device)).data).goals[0].id, id);
+  assert.equal(persisted.goals[0].status, "archived");
+  await assert.rejects(
+    phoneAPI("/goals/edit", {
+      id,
+      project,
+      title: "Blocked",
+      agent: "AGY",
+      prompt: "start",
+      minutes: 15,
+      reminder: "tick",
+      execution,
+    }),
+  );
+  await phoneAPI("/goals/unarchive", { id });
+  await phoneAPI("/goals/edit", {
+    id,
+    project,
+    title: "Shipped",
+    agent: "AGY",
+    prompt: "start",
+    minutes: 15,
+    reminder: "tick",
+    execution,
+  });
+  await phoneAPI("/goals/archive", { id });
+  const manual = { id, title: "手动进展", body: "已在手机上验收" };
+  assert.equal((await phone("/turns", device, manual)).status, 403);
+  await assert.rejects(request("/turns", manual));
+  const reviewed = await request("/state");
+  assert.equal(reviewed.goals[0].title, "Shipped");
+  assert.deepEqual(reviewed.turns, persisted.turns);
+  const overview = JSON.parse((await phone("/state?overview=1", device)).data);
+  assert.equal(overview.project, "");
+  assert.equal(overview.goals[0].project, project);
+  assert.equal(overview.goals[0].created, persisted.goals[0].created);
+  assert.ok(!("prompt" in overview.goals[0]));
+  assert.deepEqual(overview.turns, []);
+  assert.equal(overview.comments.length, 0);
+  // Delete a sibling goal with goal + comment attachments and confirm cascade + disk cleanup.
+  const dotPng =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const noteMd = Buffer.from("# hello world\n").toString("base64");
+  const disposable = (
+    await request("/goals", {
+      project,
+      title: "Disposable",
+      agent: "AGY",
+      prompt: "cleanup @notes.md",
+      minutes: 0,
+      reminder: "",
+      attachments: [{ name: "notes.md", mime: "text/markdown", data: noteMd }],
+    })
+  ).id;
+  await request("/comments", {
+    id: disposable,
+    body: "with image and file",
+    attachments: [
+      { name: "dot.png", mime: "image/png", data: dotPng },
+      { name: "spec.txt", mime: "text/plain", data: noteMd },
+    ],
+  });
+  const beforeDelete = await request("/state?project=" + project);
+  const goalAtt = beforeDelete.goals.find((g) => g.id === disposable).attachments[0];
+  const commentAtts = beforeDelete.comments.find((c) => c.goal === disposable).attachments;
+  assert.equal(goalAtt.name, "notes.md");
+  assert.equal(commentAtts.length, 2);
+  const goalAttPath = join(home, "attachments", goalAtt.id);
+  const attPath = join(home, "attachments", commentAtts[0].id);
+  const fileAttPath = join(home, "attachments", commentAtts[1].id);
+  assert.ok(existsSync(goalAttPath));
+  assert.ok(existsSync(attPath));
+  assert.ok(existsSync(fileAttPath));
+  const dlRes = await fetch(
+    url + "/attachments?id=" + encodeURIComponent(goalAtt.id) + "&name=notes.md&download=1",
+    { headers: { Authorization: "Bearer " + token } },
+  );
+  assert.equal(dlRes.status, 200);
+  assert.equal(dlRes.headers.get("x-content-type-options"), "nosniff");
+  assert.ok((dlRes.headers.get("content-disposition") || "").includes("attachment"));
+  assert.equal(await dlRes.text(), "# hello world\n");
+  await phoneAPI("/goals/delete", { id: disposable });
+  const afterDelete = await request("/state?project=" + project);
+  assert.ok(!afterDelete.goals.some((g) => g.id === disposable));
+  assert.ok(!afterDelete.comments.some((c) => c.goal === disposable));
+  assert.ok(!existsSync(goalAttPath));
+  assert.ok(!existsSync(attPath));
+  assert.ok(!existsSync(fileAttPath));
+  assert.equal(afterDelete.goals[0].id, id);
+  await request("/mobile/revoke", { id: (await request("/mobile")).devices[0].id });
+  assert.equal((await phone("/state", device)).status, 401);
+  await request("/mobile/stop", {});
+  await assert.rejects(phone("/state", device));
+  assert.equal(persisted.goals[0].status, "archived");
+  assert.deepEqual(
+    persisted.turns.find((t) => t.turn === 1).events.map((e) => [e.kind, e.text]),
+    [
+      ["judgment", "Verified workspace layout and memory connection"],
+      ["decision", "Proceed with local build and skip external upload"],
+      ["action", "Logged in and saved preference to memory"],
+      ["summary", "Completed setup and verified memory write"],
+    ],
+  );
+  assert.deepEqual(persisted.goals[0].execution, execution);
+  assert.equal(persisted.goals[0].next, 0);
+  assert.equal(persisted.comments.length, 4);
+  const [history] = await request("/usage");
+  assert.deepEqual([history.turns, history.reported, history.tokens], [7, 4, 400]);
+  assert.ok(history.elapsedMs >= usage.elapsedMs);
+  passed("Rest, resume, archive, reopen the database and delete a goal cleanly");
+
+  const folder = join(home, "local");
+  mkdirSync(folder);
+  const local = (await request("/projects/open", { path: folder })).id;
+  const empty = await request("/state?project=" + local);
+  assert.deepEqual([empty.goals, empty.turns, empty.comments], [[], [], []]);
+  assert.equal((await request("/state?project=" + project)).goals[0].id, id);
+  assert.ok(!existsSync(join(folder, "one.manifest.toml")));
+  assert.equal(await request("/projects/tasks?project=" + local), null);
+  assert.deepEqual(await request("/projects/runs?project=" + local), []);
+  await assert.rejects(request("/projects/run", { ...dev, project: local }));
+  passed("Switch to an existing directory without mixing projects or changing its files");
+
+  const draft = { project: local, title: "Draft", agent: "AGY", prompt: "review @nested" };
+  const cwd = join(empty.projects.find((p) => p.id === local).path, "src");
+  mkdirSync(cwd);
+  writeFileSync(join(cwd, "nested"), "");
+  mkdirSync(join(cwd, ".git"));
+  writeFileSync(join(cwd, ".git", "HEAD"), "ref: refs/heads/main\n");
+  const search = await request(
+    "/projects/files?project=" +
+      encodeURIComponent(local) +
+      "&cwd=" +
+      encodeURIComponent(cwd) +
+      "&q=nest",
+  );
+  assert.deepEqual(search.items, [{ path: "nested", name: "nested", dir: "", folder: false }]);
+  const rootSearch = await request(
+    "/projects/files?project=" + encodeURIComponent(local) + "&cwd=" + encodeURIComponent(cwd),
+  );
+  assert.ok(!rootSearch.items.some((item) => item.name === ".git"));
+  await assert.rejects(request("/goals", { ...draft, execution: { cwd: path } }));
+  const first = (await request("/goals", draft)).id;
+  await request("/goals/edit", {
+    ...draft,
+    id: first,
+    title: "Review",
+    execution: { cwd },
+    minutes: 30,
+    reminder: "check",
+    attachments: [
+      { name: "brief.txt", mime: "text/plain", data: Buffer.from("brief").toString("base64") },
+    ],
+    keepAttachments: [],
+  });
+  const savedWithAtt = (await request("/state?project=" + local)).goals[0];
+  assert.equal(savedWithAtt.attachments.length, 1);
+  const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
+  assert.ok(existsSync(briefPath));
+  await request("/goals/edit", {
+    ...draft,
+    id: first,
+    title: "Review",
+    execution: { cwd },
+    minutes: 30,
+    reminder: "check",
+    keepAttachments: [],
+  });
+  assert.ok(!existsSync(briefPath));
+  const saved = (await request("/state?project=" + local)).goals[0];
+  assert.equal(saved.attachments.length, 0);
+  assert.equal(saved.title, "Review");
+  assert.equal(saved.execution.cwd, cwd);
+  assert.equal(saved.minutes, 30);
+  assert.equal(saved.status, "resting");
+  assert.equal(saved.session, "");
+  assert.equal(saved.next, 0);
+  passed("Save and edit a draft without starting the agent or timer");
+
+  const second = (await request("/goals", { ...draft, title: "Build", prompt: "build" })).id;
+  await Promise.all([first, second].map((id) => request("/goals/start", { id })));
+  const parallel = await waitFor(
+    (s) =>
+      s.goals.length === 2 &&
+      s.goals.every((g) => g.busy) &&
+      s.turns.length === 2 &&
+      s.turns.every((t) => t.body),
+  );
+  assert.ok(parallel.turns.some((p) => p.goal === first && p.body.endsWith("review @nested")));
+  assert.ok(parallel.turns.some((p) => p.goal === second && p.body.endsWith("build")));
+  const running = (await request("/usage")).filter((g) => g.project === local);
+  assert.equal(running.length, 2);
+  assert.ok(running.every((g) => g.turns === 1 && g.running && g.reported === 0));
+  passed("Two goals recall shared memory after restart and report to their own timelines");
+
+  const uninstall = () => request("/agents/remove", { agent: "AGY" });
+  await assert.rejects(uninstall, /暂停正在运行的目标/);
+  await request("/goals/pause", { id: first });
+  writeFileSync(join(folder, "ready"), "");
+  await waitFor((s) => s.goals.every((g) => !g.busy));
+  await Promise.all([first, second].map((id) => request("/goals/archive", { id })));
+  await uninstall();
+  const after = await request("/state?project=" + local);
+  assert.equal(after.agents.find((a) => a.name === "AGY").version, "");
+  assert.equal(after.turns.length, 2);
+  assert.equal(after.turns.find((t) => t.goal === first).status, "interrupted");
+  assert.equal(after.turns.find((t) => t.goal === second).status, "completed");
+  assert.ok(after.goals.every((g) => g.status === "archived"));
+  const stopped = (await request("/usage")).find((g) => g.id === first);
+  assert.ok(!stopped.running && stopped.turns === 1 && stopped.timed === 1);
+  passed("Protect busy agents and retain project history after uninstall");
+
+  assert.equal(count, 10, "One IDE 固定保留 10 条关键冒烟用例");
+} finally {
+  db?.close();
+  server?.kill();
+  rmSync(home, { recursive: true, force: true });
+}

@@ -1,0 +1,178 @@
+import { invoke } from "@tauri-apps/api/core";
+import { QueryClient } from "@tanstack/react-query";
+
+export interface Project {
+	id: string;
+	name: string;
+	path: string;
+	total: number;
+	active: number;
+	resting: number;
+	archived: number;
+	running?: boolean;
+}
+export interface Agent {
+	name: string;
+	version: string;
+	installing: boolean;
+	loggingIn: boolean;
+}
+export interface Goal {
+	id: string;
+	project: string;
+	title: string;
+	prompt: string;
+	agent: string;
+	session: string;
+	execution: { cwd?: string; options?: Record<string, string> };
+	attachments?: Attachment[];
+	minutes: number;
+	reminder: string;
+	next: number;
+	created: number;
+	status: "active" | "resting" | "archived";
+	busy?: boolean;
+	error: string;
+	approval?: {
+		id: string;
+		title: string;
+		options: { optionId: string; name: string; kind: string }[];
+	};
+}
+export type TurnEventKind = "judgment" | "decision" | "action" | "summary";
+export interface TurnEvent {
+	id: string;
+	goal: string;
+	turn: number;
+	kind: TurnEventKind;
+	text: string;
+	created: number;
+}
+export interface ExecutionTurn {
+	id: string;
+	goal: string;
+	turn: number;
+	source: "goal" | "comment" | "reminder";
+	status: "in_progress" | "completed" | "failed" | "interrupted";
+	created: number;
+	callCount: number;
+	started: number;
+	ended: number | null;
+	prompt: string;
+	body: string;
+	error: string;
+	commentId?: string | null;
+	events?: TurnEvent[];
+}
+export interface Attachment {
+	id: string;
+	name?: string;
+	mime: string;
+	size: number;
+}
+export interface WorkspaceFile {
+	path: string;
+	name: string;
+	dir: string;
+	folder: boolean;
+}
+export interface Entry {
+	id: string;
+	goal: string;
+	body: string;
+	author: string;
+	created: number;
+	turnId?: string;
+	quote?: string;
+	quoteStart?: number;
+	thread?: string;
+	delivery?: "queued" | "running" | "sent" | "failed";
+	resolved?: number;
+	attachments?: Attachment[];
+}
+export interface State {
+	projects: Project[];
+	project: string;
+	goals: Goal[];
+	turns: ExecutionTurn[];
+	comments: Entry[];
+	agents: Agent[];
+}
+export const client = new QueryClient({
+	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+});
+let refreshTimer: number | undefined;
+export const refresh = () => {
+	if (refreshTimer != null) return;
+	refreshTimer = window.setTimeout(() => {
+		refreshTimer = undefined;
+		void Promise.all(
+			["state", "usage", "runs", "tools"].map((key) =>
+				client.invalidateQueries({ queryKey: [key] }),
+			),
+		);
+	}, 80);
+};
+let connection: Promise<{ url: string; token: string }> | undefined;
+async function request(path: string, body?: unknown, signal?: AbortSignal) {
+	if (!connection) {
+		connection = invoke<{ url: string; token: string }>("connection").catch((err) => {
+			connection = undefined;
+			throw err;
+		});
+	}
+	const { url, token } = await connection;
+	return fetch(url + path, {
+		method: body ? "POST" : "GET",
+		headers: {
+			Authorization: "Bearer " + token,
+			...(body ? { "Content-Type": "application/json" } : {}),
+		},
+		body: body ? JSON.stringify(body) : undefined,
+		signal,
+	});
+}
+export async function api<T = { id: string }>(
+	path: string,
+	body?: unknown,
+	signal?: AbortSignal,
+): Promise<T> {
+	const res = await request(path, body, signal);
+	const raw = await res.text();
+	let data: { error?: string } | undefined;
+	if (raw) {
+		try {
+			data = JSON.parse(raw);
+		} catch {
+			if (!res.ok) throw Error(raw.trim() || "操作失败");
+			throw Error("操作失败");
+		}
+	}
+	if (!res.ok) throw Error(data?.error || "操作失败");
+	if (body && path !== "/agents/options" && path !== "/memory/probe") refresh();
+	return data as T;
+}
+export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
+	const res = await request(path, undefined, signal);
+	if (!res.ok) throw Error("操作失败");
+	return res.blob();
+}
+export function subscribe() {
+	const controller = new AbortController();
+	async function connect() {
+		try {
+			const res = await request("/events", undefined, controller.signal);
+			if (!res.ok || !res.body) throw Error("连接中断");
+			const reader = res.body.getReader();
+			while (!(await reader.read()).done) refresh();
+		} catch {
+			if (!controller.signal.aborted) refresh();
+		}
+		if (!controller.signal.aborted)
+			setTimeout(() => {
+				if (!controller.signal.aborted) void connect();
+			}, 2500);
+	}
+	void connect();
+	return () => controller.abort();
+}

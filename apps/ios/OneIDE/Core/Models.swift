@@ -1,0 +1,313 @@
+import SwiftUI
+
+@MainActor func agentDisplayName(_ raw: String) -> String {
+  switch raw {
+  case "我": tr("我")
+  case "AGY": "Antigravity"
+  default: raw
+  }
+}
+
+func agentLogoName(_ raw: String) -> String {
+  raw == "AGY" ? "antigravity" : raw.lowercased()
+}
+
+struct Project: Decodable, Identifiable, Equatable {
+  let id, name, path: String
+  let total, active, resting, archived: Int
+  let running: Bool?
+}
+
+struct Agent: Decodable, Identifiable, Equatable {
+  let name, version: String
+  let installing, loggingIn: Bool
+  var id: String { name }
+  var label: String { name == "AGY" ? "Antigravity" : name }
+  var ready: Bool { !version.isEmpty && !installing && !loggingIn }
+}
+
+struct Approval: Decodable, Equatable {
+  struct Option: Decodable, Equatable { let name, optionId, kind: String }
+  let id, title: String
+  let options: [Option]
+}
+
+struct Goal: Decodable, Identifiable, Equatable {
+  enum StateKind { case waiting, running, active, resting, archived, failed }
+  let id, project, title, agent, status, error: String
+  let created: TimeInterval
+  // Full records are fetched only when opening a project or goal.
+  let prompt, session, reminder: String?
+  let busy: Bool?
+  let approval: Approval?
+  let minutes: Int
+  let next: TimeInterval?
+  let execution: Execution?
+  let attachments: [Attachment]?
+  var label: String { agent == "AGY" ? "Antigravity" : agent }
+  var modelName: String? { execution?.options?["model"] }
+  var isActive: Bool { status == "active" }
+  var isResting: Bool { status == "resting" }
+  var isArchived: Bool { status == "archived" }
+  var scheduled: Bool { isActive && ((next ?? 0) > 0 || busy == true) }
+  var hasSession: Bool { !(session ?? "").isEmpty }
+  var stateKind: StateKind {
+    if approval != nil { return .waiting }
+    if busy == true { return .running }
+    if isArchived { return .archived }
+    if !error.isEmpty { return .failed }
+    if isActive { return .active }
+    return .resting
+  }
+  @MainActor var stateLabel: String {
+    switch stateKind {
+    case .waiting: tr("等待授权")
+    case .running: tr("运行中")
+    case .active: tr("空闲中")
+    case .resting: tr("已暂停")
+    case .archived: tr("已归档")
+    case .failed: isActive ? tr("上轮异常") : tr("失败")
+    }
+  }
+  var stateTone: Color {
+    switch stateKind {
+    case .waiting: .warning
+    case .running: .brand
+    case .active: .success
+    case .failed: .danger
+    case .resting, .archived: .inkTertiary
+    }
+  }
+}
+
+private func cleanSummaryLine(_ text: String) -> String? {
+  for raw in text.split(whereSeparator: \.isNewline) {
+    let line = raw.trimmingCharacters(in: .whitespaces)
+    if line.isEmpty { continue }
+    var cleaned = line.trimmingCharacters(in: CharacterSet(charactersIn: "#*>- "))
+    cleaned = cleaned.replacingOccurrences(of: "**", with: "").replacingOccurrences(
+      of: "`", with: ""
+    ).trimmingCharacters(in: .whitespaces)
+    if !cleaned.isEmpty { return cleaned }
+  }
+  return nil
+}
+
+@MainActor func formatElapsed(_ ms: Int, compact: Bool = false) -> String {
+  if compact {
+    let seconds = ms / 1000
+    if seconds < 1 { return ms > 0 ? tr("%@ 秒", "<1") : tr("%@ 秒", 0) }
+    if seconds < 60 { return tr("%@ 秒", seconds) }
+    if seconds < 3600 { return tr("%@ 分 %@ 秒", seconds / 60, seconds % 60) }
+    return tr("%@ 小时 %@ 分", seconds / 3600, seconds / 60 % 60)
+  }
+  switch ms {
+  case 3_600_000...: return tr("%@ 小时 %@ 分", ms / 3_600_000, ms / 60_000 % 60)
+  case 60_000...: return tr("%@ 分 %@ 秒", ms / 60_000, ms / 1000 % 60)
+  case 1000...:
+    return tr(
+      "%@ 秒",
+      (Double(ms) / 1000).formatted(
+        .number.precision(.fractionLength(0...2)).locale(Preferences.shared.locale)))
+  case 1...: return tr("%@ 毫秒", ms)
+  default: return ""
+  }
+}
+
+struct TurnEvent: Decodable, Identifiable, Equatable {
+  let id, goal, kind, text: String
+  let turn: Int
+  let created: Int
+
+  @MainActor var kindLabel: String {
+    switch kind {
+    case "judgment": tr("判断")
+    case "decision": tr("选择")
+    case "summary": tr("总结")
+    default: tr("行为")
+    }
+  }
+
+  var isSummary: Bool { kind == "summary" }
+
+  @MainActor var clockText: String {
+    Date(timeIntervalSince1970: Double(created) / 1000).formatted(
+      .dateTime.hour().minute().locale(Preferences.shared.locale))
+  }
+}
+
+struct ExecutionTurn: Decodable, Identifiable, Equatable {
+  let id, goal, source, status, prompt, body, error: String
+  let turn: Int
+  let created: TimeInterval
+  let callCount: Int
+  let started: Int
+  let ended: Int?
+  let commentId: String?
+  let events: [TurnEvent]?
+
+  var timestamp: TimeInterval { Double(started) / 1000 }
+  var elapsedMs: Int? {
+    guard let ended, ended > started else { return nil }
+    return ended - started
+  }
+  @MainActor var elapsedText: String? {
+    guard let ms = elapsedMs else { return nil }
+    let text = formatElapsed(ms)
+    return text.isEmpty ? nil : text
+  }
+  @MainActor var sourceLabel: String {
+    switch source {
+    case "goal": tr("手动执行")
+    case "reminder": tr("定时触发")
+    default: tr("评论触发")
+    }
+  }
+  @MainActor var title: String {
+    tr("第 %@ 轮", turn) + " " + sourceLabel
+  }
+  @MainActor var outcome: String {
+    switch status {
+    case "completed": tr("已结束")
+    case "failed": tr("失败")
+    case "interrupted": tr("已中断")
+    default: tr("运行中")
+    }
+  }
+  @MainActor var preview: String {
+    let list = events ?? []
+    if let summary = list.last(where: {
+      $0.isSummary && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }) {
+      return summary.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if let latest = list.last(where: {
+      !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }) {
+      return latest.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    if source == "comment", let line = cleanSummaryLine(prompt) {
+      return line
+    }
+    return sourceLabel
+  }
+  @MainActor var snippet: (text: String, isError: Bool)? {
+    let head = preview
+    let localizedError = Preferences.shared.language.diagnostic(error)
+    if let err = cleanSummaryLine(localizedError), err != head { return (err, true) }
+    if let list = events, !list.isEmpty {
+      if let other = list.last(where: {
+        let trimmed = $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed != head
+      }) {
+        return (other.text.trimmingCharacters(in: .whitespacesAndNewlines), false)
+      }
+    }
+    return nil
+  }
+  var tone: Color {
+    switch status {
+    case "failed": .danger
+    case "in_progress": .brand
+    case "completed": .success
+    default: .inkSecondary
+    }
+  }
+}
+
+struct Attachment: Decodable, Identifiable, Equatable {
+  let id, mime: String
+  let name: String?
+  let size: Int
+
+  var displayName: String {
+    let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? id : trimmed
+  }
+
+  var isImage: Bool {
+    ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(mime)
+  }
+
+  var formattedSize: String {
+    formatByteCount(size)
+  }
+
+  var fileMark: String {
+    fileMarkForName(displayName)
+  }
+}
+
+struct FileUpload: Encodable, Sendable {
+  let name: String
+  let mime: String
+  let data: String
+}
+
+struct WorkspaceFile: Decodable, Identifiable, Hashable {
+  let path, name, dir: String
+  let folder: Bool
+  var id: String { path }
+  var fileMark: String { fileMarkForName(name) }
+}
+
+struct WorkspaceFileSearch: Decodable {
+  let items: [WorkspaceFile]
+  let truncated: Bool
+}
+
+private let sharedFileFormats: [String: String] = {
+  guard let url = Bundle.main.url(forResource: "file-formats", withExtension: "json"),
+    let data = try? Data(contentsOf: url),
+    let formats = try? JSONDecoder().decode([String: [String]].self, from: data)
+  else { return [:] }
+  var map: [String: String] = [:]
+  for (format, extensions) in formats {
+    for ext in extensions { map[ext] = format + "-file" }
+  }
+  return map
+}()
+
+func fileMarkForName(_ name: String) -> String {
+  sharedFileFormats[(name as NSString).pathExtension.lowercased()] ?? "file"
+}
+
+func formatByteCount(_ bytes: Int) -> String {
+  if bytes >= 1_048_576 {
+    return String(format: "%.1f MB", Double(bytes) / 1_048_576.0)
+  }
+  if bytes >= 1024 {
+    return "\(max(1, Int((Double(bytes) / 1024.0).rounded()))) KB"
+  }
+  return "\(bytes) B"
+}
+
+struct Entry: Decodable, Identifiable, Equatable {
+  let id, goal, author, body: String
+  let created: TimeInterval
+  let turnId: String?
+  var quote: String? = nil
+  var thread, delivery: String?
+  var resolved: Int?
+  var attachments: [Attachment]?
+}
+
+struct Execution: Codable, Equatable, Sendable {
+  var cwd: String?
+  var options: [String: String]?
+}
+
+struct MobileAccess: Decodable, Equatable {
+  let root: String
+  let commands: Bool
+}
+
+struct Snapshot: Decodable, Equatable {
+  let projects: [Project]
+  let project: String
+  let goals: [Goal]
+  let turns: [ExecutionTurn]
+  let comments: [Entry]
+  let agents: [Agent]
+  let mobile: MobileAccess?
+}

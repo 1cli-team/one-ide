@@ -1,0 +1,839 @@
+/* Generated from tokens.json by `npm run tokens`. Do not edit by hand.
+ *
+ * 主题：浅色是默认值；系统切到深色时自动换成深色。在 <html> 或任何元素上设置
+ *   data-theme="light" / "dark" 可以强制指定，去掉属性就跟随系统。
+ * 密度：默认 desktop（Web 应用）；触屏设备（pointer: coarse）自动换成 touch。在 <html> 或任何元素上设置
+ *   data-density="desktop" / "touch" / "comfortable" 可以强制指定。
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #f2f2f2;
+  --surface: #fafafa;
+  --surface-raised: #ffffff;
+  --surface-sunken: #ebebeb;
+  --ink: #171717;
+  --ink-secondary: #525252;
+  --ink-tertiary: #666666;
+  --line: #e3e3e3;
+  --line-control: #8a8a8a;
+  --accent: var(--ink);
+  --accent-soft: #e8e8e8;
+  --on-accent: #ffffff;
+  --brand: #ab3e26;
+  --brand-soft: #fae6df;
+  --link: #2d5aa0;
+  --link-soft: #e2e9f5;
+  --success: #1f6b66;
+  --success-soft: #ddeeec;
+  --warning: #8a5a0b;
+  --warning-soft: #f5ead3;
+  --danger: #b0283f;
+  --danger-soft: #f7e1e4;
+  --info: #2c5f86;
+  --info-soft: #e1ebf3;
+  --fill-hover: #0000000a;
+  --fill-selected: #00000017;
+  --knob: #ffffff;
+  --scrim: #00000052;
+  --glass-fill: #ffffffa6;
+  --glass-stroke: #ffffffcc;
+  --shadow-control: 0 1px 1px rgba(0, 0, 0, 0.05);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.08);
+  --shadow-glass: 0 4px 14px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-shift: 0;
+  --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+    var(--font-display);
+  --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+    var(--font-display);
+  --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+    var(--font-sans);
+  --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+  --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+    var(--font-serif);
+  --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+    var(--font-sans);
+  --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+    var(--font-sans);
+  --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+    var(--font-sans);
+  --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --canvas: #171717;
+    --surface: #1c1c1c;
+    --surface-raised: #252525;
+    --surface-sunken: #111111;
+    --ink: #ededed;
+    --ink-secondary: #a3a3a3;
+    --ink-tertiary: #8c8c8c;
+    --line: #2f2f2f;
+    --line-control: #737373;
+    --accent: var(--ink);
+    --accent-soft: #2f2f2f;
+    --on-accent: #171717;
+    --brand: #ec8a6c;
+    --brand-soft: #3a221b;
+    --link: #8db0ea;
+    --link-soft: #1d2739;
+    --success: #6cc3b4;
+    --success-soft: #183230;
+    --warning: #e2b054;
+    --warning-soft: #3a2e17;
+    --danger: #f07a8a;
+    --danger-soft: #3d2027;
+    --info: #82b4dc;
+    --info-soft: #1d2c3a;
+    --fill-hover: #ffffff0f;
+    --fill-selected: #ffffff26;
+    --knob: #ffffff;
+    --scrim: #00000080;
+    --glass-fill: #2a2a2aa6;
+    --glass-stroke: #ffffff24;
+    --shadow-control: 0 1px 1px rgba(0, 0, 0, 0.3);
+    --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.45);
+    --shadow-glass: 0 4px 14px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    --weight-regular: 360;
+    --weight-medium: 460;
+    --weight-semibold: 560;
+    --weight-shift: -40;
+    --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+      var(--font-display);
+    --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+      var(--font-display);
+    --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+      var(--font-sans);
+    --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+    --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+      var(--font-serif);
+    --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+      var(--font-sans);
+    --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+      var(--font-sans);
+    --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+      var(--font-sans);
+    --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+  }
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #171717;
+  --surface: #1c1c1c;
+  --surface-raised: #252525;
+  --surface-sunken: #111111;
+  --ink: #ededed;
+  --ink-secondary: #a3a3a3;
+  --ink-tertiary: #8c8c8c;
+  --line: #2f2f2f;
+  --line-control: #737373;
+  --accent: var(--ink);
+  --accent-soft: #2f2f2f;
+  --on-accent: #171717;
+  --brand: #ec8a6c;
+  --brand-soft: #3a221b;
+  --link: #8db0ea;
+  --link-soft: #1d2739;
+  --success: #6cc3b4;
+  --success-soft: #183230;
+  --warning: #e2b054;
+  --warning-soft: #3a2e17;
+  --danger: #f07a8a;
+  --danger-soft: #3d2027;
+  --info: #82b4dc;
+  --info-soft: #1d2c3a;
+  --fill-hover: #ffffff0f;
+  --fill-selected: #ffffff26;
+  --knob: #ffffff;
+  --scrim: #00000080;
+  --glass-fill: #2a2a2aa6;
+  --glass-stroke: #ffffff24;
+  --shadow-control: 0 1px 1px rgba(0, 0, 0, 0.3);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-glass: 0 4px 14px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --weight-regular: 360;
+  --weight-medium: 460;
+  --weight-semibold: 560;
+  --weight-shift: -40;
+  --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+    var(--font-display);
+  --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+    var(--font-display);
+  --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+    var(--font-sans);
+  --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+  --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+    var(--font-serif);
+  --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+    var(--font-sans);
+  --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+    var(--font-sans);
+  --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+    var(--font-sans);
+  --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+}
+
+:root {
+  --font-serif: ui-serif, "New York", "Iowan Old Style", Georgia, "PingFang SC", serif;
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", system-ui,
+    sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, "PingFang SC", monospace;
+  --font-display:
+    ui-serif, "New York", "Iowan Old Style", Georgia, "Noto Serif SC", "Source Han Serif SC",
+    "Songti SC", "PingFang SC", serif;
+  --type-display-tracking: -0.01em;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 24px;
+  --radius-full: 999px;
+  --stroke-line: 1px;
+  --stroke-control: 1px;
+  --line-style-divider: solid;
+  --line-style-dropzone: dashed;
+  --line-dash: 4 4;
+  --line-cap: round;
+  --line-join: round;
+  --z-sticky: 10;
+  --z-dropdown: 100;
+  --z-overlay: 1000;
+  --z-toast: 1100;
+  --z-tooltip: 1200;
+  --duration-instant: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --duration-press: 60ms;
+  --duration-release: 450ms;
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-release: linear(
+    0,
+    0.2459,
+    0.6526,
+    0.9468,
+    1.0764,
+    1.0915,
+    1.0585,
+    1.0219,
+    0.9993,
+    0.9914,
+    0.9921,
+    0.9957,
+    0.9988,
+    1.0004,
+    1
+  );
+  --press-scale: 0.975;
+  --opacity-disabled: 0.35;
+  --opacity-solid-hover: 0.88;
+  --glass-blur: 16px;
+  --glass-saturate: 1.4;
+  --content-max: 680px;
+  --form-max: 640px;
+  --wide-max: 1120px;
+  --scrollbar-size: 10px;
+  --scrollbar-thumb-size: 6px;
+  --composer-attachment-max-width: 240px;
+  --suggest-width: 360px;
+  --toast-max-width: 420px;
+  --menu-max-width: 320px;
+  --sheet-grabber-width: 36px;
+  --sheet-grabber-height: 5px;
+  --tooltip-offset: 8px;
+  --tooltip-max-width: 240px;
+  --tooltip-delay: 500ms;
+  --tooltip-skip-window: 300ms;
+  --diff-gutter-width: 40px;
+  --approval-code-max-height: 160px;
+  --tool-detail-max-height: 320px;
+  --badge-dot-size: 8px;
+  --notification-panel-width: 360px;
+  --notification-panel-max-height: 480px;
+  --slider-track-height: 4px;
+  --form-label-width: 160px;
+  --command-width: 560px;
+  --progress-height: 4px;
+  --shimmer-duration: 1600ms;
+  --suggestion-max-width: 260px;
+  --icon-stroke: 1.75px;
+}
+
+:root,
+[data-density="desktop"] {
+  --type-display-size: 26px;
+  --type-display-line: 32px;
+  --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+    var(--font-display);
+  --type-title-size: 20px;
+  --type-title-line: 28px;
+  --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+    var(--font-display);
+  --type-headline-size: 15px;
+  --type-headline-line: 22px;
+  --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+    var(--font-sans);
+  --type-body-size: 15px;
+  --type-body-line: 24px;
+  --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+  --type-prose-size: 16px;
+  --type-prose-line: 26px;
+  --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+    var(--font-serif);
+  --type-callout-size: 14px;
+  --type-callout-line: 20px;
+  --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+    var(--font-sans);
+  --type-footnote-size: 13px;
+  --type-footnote-line: 18px;
+  --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+    var(--font-sans);
+  --type-caption-size: 12px;
+  --type-caption-line: 16px;
+  --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+    var(--font-sans);
+  --type-code-size: 13px;
+  --type-code-line: 20px;
+  --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+  --gap-inline: 6px;
+  --gap-tight: 2px;
+  --gap-stack: 8px;
+  --gap-field: 16px;
+  --gap-group: 24px;
+  --page-margin: 32px;
+  --hit-min: 24px;
+  --sidebar-width: 288px;
+  --sidebar-width-min: 200px;
+  --sidebar-width-max: 400px;
+  --pane-width: 320px;
+  --toolbar-height: 44px;
+  --grid-gutter: 24px;
+  --button-height-sm: 28px;
+  --button-height-md: 32px;
+  --button-height-lg: 36px;
+  --button-padding-x-sm: 8px;
+  --button-padding-x-md: 12px;
+  --button-padding-x-lg: 16px;
+  --button-font-size-sm: 12px;
+  --button-font-size-md: 14px;
+  --button-font-size-lg: 14px;
+  --button-font-weight: 500;
+  --button-radius: 6px;
+  --button-radius-sm: 4px;
+  --toolbar-title-size: 15px;
+  --panel-tab-height: 28px;
+  --glass-button-size: 34px;
+  --segmented-height: 28px;
+  --segmented-padding: 2px;
+  --segmented-padding-x: 12px;
+  --segmented-font-size: 13px;
+  --segmented-radius: 6px;
+  --field-height: 32px;
+  --field-padding-x: 10px;
+  --field-font-size: 14px;
+  --field-radius: 6px;
+  --field-action-size: 20px;
+  --composer-radius: 14px;
+  --composer-min-height: 44px;
+  --composer-thumb-size: 48px;
+  --mention-height: 20px;
+  --mention-padding-x: 4px;
+  --mention-radius: 4px;
+  --row-height: 36px;
+  --row-padding-x: 10px;
+  --row-radius: 8px;
+  --row-gap: 2px;
+  --row-icon-size: 20px;
+  --switch-width: 36px;
+  --switch-height: 20px;
+  --card-padding-x: 16px;
+  --card-padding-y: 12px;
+  --card-radius: 12px;
+  --card-gap: 12px;
+  --tag-height: 20px;
+  --tag-padding-x: 6px;
+  --tag-font-size: 12px;
+  --tag-radius: 4px;
+  --code-header-height: 32px;
+  --task-row-height: 28px;
+  --task-glyph-size: 16px;
+  --empty-title-size: 24px;
+  --empty-icon-size: 32px;
+  --toast-height: 36px;
+  --banner-radius: 10px;
+  --menu-item-height: 28px;
+  --menu-item-padding-x: 8px;
+  --menu-font-size: 14px;
+  --menu-padding: 4px;
+  --menu-radius: 8px;
+  --menu-offset: 4px;
+  --menu-min-width: 160px;
+  --sheet-width-sm: 360px;
+  --sheet-width-md: 480px;
+  --sheet-width-lg: 720px;
+  --sheet-padding: 20px;
+  --sheet-margin: 32px;
+  --sheet-radius: 12px;
+  --popover-padding: 12px;
+  --tooltip-height: 24px;
+  --tooltip-padding-x: 8px;
+  --tooltip-font-size: 12px;
+  --tooltip-radius: 6px;
+  --message-font-size: 15px;
+  --message-action-size: 24px;
+  --cite-height: 16px;
+  --diff-line-height: 20px;
+  --tool-key-width: 88px;
+  --question-option-height: 36px;
+  --badge-size: 16px;
+  --check-size: 16px;
+  --slider-thumb-size: 16px;
+  --table-row-height: 40px;
+  --table-cell-padding-x: 12px;
+  --command-input-height: 48px;
+  --skeleton-line-height: 12px;
+  --artifact-card-height: 56px;
+  --artifact-icon-size: 36px;
+  --icon-size-sm: 14px;
+  --icon-size-md: 16px;
+  --icon-size-lg: 20px;
+}
+
+@media (pointer: coarse) {
+  :root:not([data-density]) {
+    --type-display-size: 30px;
+    --type-display-line: 36px;
+    --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+      var(--font-display);
+    --type-title-size: 20px;
+    --type-title-line: 25px;
+    --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+      var(--font-display);
+    --type-headline-size: 17px;
+    --type-headline-line: 22px;
+    --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+      var(--font-sans);
+    --type-body-size: 17px;
+    --type-body-line: 23px;
+    --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+    --type-prose-size: 17px;
+    --type-prose-line: 26px;
+    --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+      var(--font-serif);
+    --type-callout-size: 15px;
+    --type-callout-line: 20px;
+    --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+      var(--font-sans);
+    --type-footnote-size: 13px;
+    --type-footnote-line: 17px;
+    --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+      var(--font-sans);
+    --type-caption-size: 12px;
+    --type-caption-line: 15px;
+    --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+      var(--font-sans);
+    --type-code-size: 13px;
+    --type-code-line: 18px;
+    --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+    --gap-inline: 6px;
+    --gap-tight: 8px;
+    --gap-stack: 8px;
+    --gap-field: 20px;
+    --gap-group: 20px;
+    --page-margin: 16px;
+    --hit-min: 44px;
+    --sidebar-width: 320px;
+    --sidebar-width-min: 260px;
+    --sidebar-width-max: 400px;
+    --pane-width: 360px;
+    --toolbar-height: 44px;
+    --grid-gutter: 16px;
+    --button-height-sm: 30px;
+    --button-height-md: 36px;
+    --button-height-lg: 46px;
+    --button-padding-x-sm: 12px;
+    --button-padding-x-md: 16px;
+    --button-padding-x-lg: 20px;
+    --button-font-size-sm: 13px;
+    --button-font-size-md: 15px;
+    --button-font-size-lg: 16px;
+    --button-font-weight: 600;
+    --button-radius: 999px;
+    --button-radius-sm: 999px;
+    --toolbar-title-size: 17px;
+    --panel-tab-height: 36px;
+    --glass-button-size: 44px;
+    --segmented-height: 28px;
+    --segmented-padding: 2px;
+    --segmented-padding-x: 16px;
+    --segmented-font-size: 14px;
+    --segmented-radius: 999px;
+    --field-height: 44px;
+    --field-padding-x: 12px;
+    --field-font-size: 17px;
+    --field-radius: 8px;
+    --field-action-size: 32px;
+    --composer-radius: 24px;
+    --composer-min-height: 44px;
+    --composer-thumb-size: 56px;
+    --mention-height: 24px;
+    --mention-padding-x: 6px;
+    --mention-radius: 6px;
+    --row-height: 44px;
+    --row-padding-x: 16px;
+    --row-radius: 10px;
+    --row-gap: 0px;
+    --row-icon-size: 28px;
+    --switch-width: 51px;
+    --switch-height: 31px;
+    --card-padding-x: 16px;
+    --card-padding-y: 14px;
+    --card-radius: 12px;
+    --card-gap: 12px;
+    --tag-height: 22px;
+    --tag-padding-x: 8px;
+    --tag-font-size: 12px;
+    --tag-radius: 999px;
+    --code-header-height: 36px;
+    --task-row-height: 44px;
+    --task-glyph-size: 20px;
+    --empty-title-size: 20px;
+    --empty-icon-size: 36px;
+    --toast-height: 40px;
+    --banner-radius: 12px;
+    --menu-item-height: 44px;
+    --menu-item-padding-x: 10px;
+    --menu-font-size: 17px;
+    --menu-padding: 6px;
+    --menu-radius: 12px;
+    --menu-offset: 8px;
+    --menu-min-width: 220px;
+    --sheet-width-sm: 360px;
+    --sheet-width-md: 540px;
+    --sheet-width-lg: 720px;
+    --sheet-padding: 20px;
+    --sheet-margin: 8px;
+    --sheet-radius: 24px;
+    --popover-padding: 16px;
+    --tooltip-height: 28px;
+    --tooltip-padding-x: 10px;
+    --tooltip-font-size: 13px;
+    --tooltip-radius: 8px;
+    --message-font-size: 15px;
+    --message-action-size: 32px;
+    --cite-height: 18px;
+    --diff-line-height: 22px;
+    --tool-key-width: 96px;
+    --question-option-height: 48px;
+    --badge-size: 18px;
+    --check-size: 22px;
+    --slider-thumb-size: 24px;
+    --table-row-height: 44px;
+    --table-cell-padding-x: 16px;
+    --command-input-height: 52px;
+    --skeleton-line-height: 14px;
+    --artifact-card-height: 64px;
+    --artifact-icon-size: 40px;
+    --icon-size-sm: 17px;
+    --icon-size-md: 20px;
+    --icon-size-lg: 24px;
+  }
+}
+
+[data-density="touch"] {
+  --type-display-size: 30px;
+  --type-display-line: 36px;
+  --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+    var(--font-display);
+  --type-title-size: 20px;
+  --type-title-line: 25px;
+  --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+    var(--font-display);
+  --type-headline-size: 17px;
+  --type-headline-line: 22px;
+  --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+    var(--font-sans);
+  --type-body-size: 17px;
+  --type-body-line: 23px;
+  --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+  --type-prose-size: 17px;
+  --type-prose-line: 26px;
+  --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+    var(--font-serif);
+  --type-callout-size: 15px;
+  --type-callout-line: 20px;
+  --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+    var(--font-sans);
+  --type-footnote-size: 13px;
+  --type-footnote-line: 17px;
+  --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+    var(--font-sans);
+  --type-caption-size: 12px;
+  --type-caption-line: 15px;
+  --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+    var(--font-sans);
+  --type-code-size: 13px;
+  --type-code-line: 18px;
+  --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+  --gap-inline: 6px;
+  --gap-tight: 8px;
+  --gap-stack: 8px;
+  --gap-field: 20px;
+  --gap-group: 20px;
+  --page-margin: 16px;
+  --hit-min: 44px;
+  --sidebar-width: 320px;
+  --sidebar-width-min: 260px;
+  --sidebar-width-max: 400px;
+  --pane-width: 360px;
+  --toolbar-height: 44px;
+  --grid-gutter: 16px;
+  --button-height-sm: 30px;
+  --button-height-md: 36px;
+  --button-height-lg: 46px;
+  --button-padding-x-sm: 12px;
+  --button-padding-x-md: 16px;
+  --button-padding-x-lg: 20px;
+  --button-font-size-sm: 13px;
+  --button-font-size-md: 15px;
+  --button-font-size-lg: 16px;
+  --button-font-weight: 600;
+  --button-radius: 999px;
+  --button-radius-sm: 999px;
+  --toolbar-title-size: 17px;
+  --panel-tab-height: 36px;
+  --glass-button-size: 44px;
+  --segmented-height: 28px;
+  --segmented-padding: 2px;
+  --segmented-padding-x: 16px;
+  --segmented-font-size: 14px;
+  --segmented-radius: 999px;
+  --field-height: 44px;
+  --field-padding-x: 12px;
+  --field-font-size: 17px;
+  --field-radius: 8px;
+  --field-action-size: 32px;
+  --composer-radius: 24px;
+  --composer-min-height: 44px;
+  --composer-thumb-size: 56px;
+  --mention-height: 24px;
+  --mention-padding-x: 6px;
+  --mention-radius: 6px;
+  --row-height: 44px;
+  --row-padding-x: 16px;
+  --row-radius: 10px;
+  --row-gap: 0px;
+  --row-icon-size: 28px;
+  --switch-width: 51px;
+  --switch-height: 31px;
+  --card-padding-x: 16px;
+  --card-padding-y: 14px;
+  --card-radius: 12px;
+  --card-gap: 12px;
+  --tag-height: 22px;
+  --tag-padding-x: 8px;
+  --tag-font-size: 12px;
+  --tag-radius: 999px;
+  --code-header-height: 36px;
+  --task-row-height: 44px;
+  --task-glyph-size: 20px;
+  --empty-title-size: 20px;
+  --empty-icon-size: 36px;
+  --toast-height: 40px;
+  --banner-radius: 12px;
+  --menu-item-height: 44px;
+  --menu-item-padding-x: 10px;
+  --menu-font-size: 17px;
+  --menu-padding: 6px;
+  --menu-radius: 12px;
+  --menu-offset: 8px;
+  --menu-min-width: 220px;
+  --sheet-width-sm: 360px;
+  --sheet-width-md: 540px;
+  --sheet-width-lg: 720px;
+  --sheet-padding: 20px;
+  --sheet-margin: 8px;
+  --sheet-radius: 24px;
+  --popover-padding: 16px;
+  --tooltip-height: 28px;
+  --tooltip-padding-x: 10px;
+  --tooltip-font-size: 13px;
+  --tooltip-radius: 8px;
+  --message-font-size: 15px;
+  --message-action-size: 32px;
+  --cite-height: 18px;
+  --diff-line-height: 22px;
+  --tool-key-width: 96px;
+  --question-option-height: 48px;
+  --badge-size: 18px;
+  --check-size: 22px;
+  --slider-thumb-size: 24px;
+  --table-row-height: 44px;
+  --table-cell-padding-x: 16px;
+  --command-input-height: 52px;
+  --skeleton-line-height: 14px;
+  --artifact-card-height: 64px;
+  --artifact-icon-size: 40px;
+  --icon-size-sm: 17px;
+  --icon-size-md: 20px;
+  --icon-size-lg: 24px;
+}
+
+[data-density="comfortable"] {
+  --type-display-size: 44px;
+  --type-display-line: 52px;
+  --type-display: var(--weight-semibold) var(--type-display-size)/var(--type-display-line)
+    var(--font-display);
+  --type-title-size: 24px;
+  --type-title-line: 32px;
+  --type-title: var(--weight-semibold) var(--type-title-size)/var(--type-title-line)
+    var(--font-display);
+  --type-headline-size: 16px;
+  --type-headline-line: 24px;
+  --type-headline: var(--weight-semibold) var(--type-headline-size)/var(--type-headline-line)
+    var(--font-sans);
+  --type-body-size: 15px;
+  --type-body-line: 24px;
+  --type-body: var(--weight-regular) var(--type-body-size)/var(--type-body-line) var(--font-sans);
+  --type-prose-size: 17px;
+  --type-prose-line: 28px;
+  --type-prose: var(--weight-regular) var(--type-prose-size)/var(--type-prose-line)
+    var(--font-serif);
+  --type-callout-size: 14px;
+  --type-callout-line: 22px;
+  --type-callout: var(--weight-regular) var(--type-callout-size)/var(--type-callout-line)
+    var(--font-sans);
+  --type-footnote-size: 13px;
+  --type-footnote-line: 20px;
+  --type-footnote: var(--weight-regular) var(--type-footnote-size)/var(--type-footnote-line)
+    var(--font-sans);
+  --type-caption-size: 12px;
+  --type-caption-line: 16px;
+  --type-caption: var(--weight-regular) var(--type-caption-size)/var(--type-caption-line)
+    var(--font-sans);
+  --type-code-size: 13px;
+  --type-code-line: 20px;
+  --type-code: var(--weight-regular) var(--type-code-size)/var(--type-code-line) var(--font-mono);
+  --gap-inline: 8px;
+  --gap-tight: 4px;
+  --gap-stack: 12px;
+  --gap-field: 20px;
+  --gap-group: 48px;
+  --page-margin: 32px;
+  --hit-min: 24px;
+  --sidebar-width: 260px;
+  --sidebar-width-min: 200px;
+  --sidebar-width-max: 320px;
+  --pane-width: 320px;
+  --toolbar-height: 52px;
+  --grid-gutter: 32px;
+  --button-height-sm: 32px;
+  --button-height-md: 36px;
+  --button-height-lg: 44px;
+  --button-padding-x-sm: 14px;
+  --button-padding-x-md: 18px;
+  --button-padding-x-lg: 24px;
+  --button-font-size-sm: 13px;
+  --button-font-size-md: 14px;
+  --button-font-size-lg: 15px;
+  --button-font-weight: 500;
+  --button-radius: 999px;
+  --button-radius-sm: 999px;
+  --toolbar-title-size: 15px;
+  --panel-tab-height: 32px;
+  --glass-button-size: 36px;
+  --segmented-height: 28px;
+  --segmented-padding: 2px;
+  --segmented-padding-x: 16px;
+  --segmented-font-size: 14px;
+  --segmented-radius: 999px;
+  --field-height: 40px;
+  --field-padding-x: 14px;
+  --field-font-size: 15px;
+  --field-radius: 8px;
+  --field-action-size: 28px;
+  --composer-radius: 16px;
+  --composer-min-height: 48px;
+  --composer-thumb-size: 56px;
+  --mention-height: 22px;
+  --mention-padding-x: 6px;
+  --mention-radius: 6px;
+  --row-height: 40px;
+  --row-padding-x: 12px;
+  --row-radius: 8px;
+  --row-gap: 2px;
+  --row-icon-size: 24px;
+  --switch-width: 44px;
+  --switch-height: 24px;
+  --card-padding-x: 24px;
+  --card-padding-y: 24px;
+  --card-radius: 12px;
+  --card-gap: 16px;
+  --tag-height: 24px;
+  --tag-padding-x: 10px;
+  --tag-font-size: 12px;
+  --tag-radius: 999px;
+  --code-header-height: 36px;
+  --task-row-height: 32px;
+  --task-glyph-size: 18px;
+  --empty-title-size: 32px;
+  --empty-icon-size: 40px;
+  --toast-height: 40px;
+  --banner-radius: 12px;
+  --menu-item-height: 36px;
+  --menu-item-padding-x: 10px;
+  --menu-font-size: 15px;
+  --menu-padding: 6px;
+  --menu-radius: 12px;
+  --menu-offset: 8px;
+  --menu-min-width: 200px;
+  --sheet-width-sm: 400px;
+  --sheet-width-md: 560px;
+  --sheet-width-lg: 800px;
+  --sheet-padding: 24px;
+  --sheet-margin: 32px;
+  --sheet-radius: 16px;
+  --popover-padding: 16px;
+  --tooltip-height: 28px;
+  --tooltip-padding-x: 10px;
+  --tooltip-font-size: 13px;
+  --tooltip-radius: 8px;
+  --message-font-size: 15px;
+  --message-action-size: 28px;
+  --cite-height: 18px;
+  --diff-line-height: 22px;
+  --tool-key-width: 96px;
+  --question-option-height: 40px;
+  --badge-size: 16px;
+  --check-size: 18px;
+  --slider-thumb-size: 20px;
+  --table-row-height: 40px;
+  --table-cell-padding-x: 12px;
+  --command-input-height: 52px;
+  --skeleton-line-height: 12px;
+  --artifact-card-height: 60px;
+  --artifact-icon-size: 40px;
+  --icon-size-sm: 16px;
+  --icon-size-md: 18px;
+  --icon-size-lg: 24px;
+}

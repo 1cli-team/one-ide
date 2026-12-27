@@ -1,0 +1,626 @@
+import { tr, useLanguage } from "../i18n";
+import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { api, type Entry, type Goal, type ExecutionTurn } from "../api";
+import { turnLabel, revealComment, type CommentTarget } from "./Turn";
+import {
+	AttachmentList,
+	AttachmentPreview,
+	DraftAttachmentList,
+	encodeDraftAttachments,
+	isImageMime,
+	maxAttachments,
+	revokeDraftPreviews,
+	validateAttachmentFile,
+	type DraftAttachment,
+} from "./attachments";
+import { MentionInput, type MentionAttachment, type MentionInputHandle } from "./MentionInput";
+import {
+	Action,
+	AgentMark,
+	Button,
+	Clamp,
+	date,
+	formatDuration,
+	Icon,
+	Loader,
+	Problem,
+	Sheet,
+	Text,
+	agentName,
+} from "../ui";
+
+type SubmitPayload = {
+	key: string;
+	thread?: string;
+	turnId?: string;
+	quote?: string;
+	quoteStart?: number;
+	body: string;
+	attachments: DraftAttachment[];
+};
+
+function CommentComposer({
+	goal,
+	entry,
+	active,
+	target,
+	quoteLabel,
+	placeholder,
+	open,
+	editor,
+	draftKey,
+	body,
+	files,
+	fileError,
+	onBodyChange,
+	onAttachFiles,
+	onRemoveFile,
+	onSubmitted,
+	choose,
+	clear,
+}: {
+	goal: Goal;
+	entry?: ExecutionTurn;
+	active?: Entry;
+	target?: CommentTarget;
+	quoteLabel?: string;
+	placeholder: string;
+	open: boolean;
+	editor: RefObject<MentionInputHandle | null>;
+	draftKey: string;
+	body: string;
+	files: DraftAttachment[];
+	fileError: unknown;
+	onBodyChange: (key: string, next: string) => void;
+	onAttachFiles: (key: string, list: Iterable<File>) => void;
+	onRemoveFile: (key: string, id: string) => void;
+	onSubmitted: (key: string) => void;
+	choose: (target: CommentTarget) => void;
+	clear: () => void;
+}) {
+	const picker = useRef<HTMLInputElement>(null);
+	const formRef = useRef<HTMLFormElement>(null);
+	const [dragging, setDragging] = useState(false);
+
+	const mentionAttachments = useMemo<MentionAttachment[]>(() => {
+		const out: MentionAttachment[] = files.map((f) => ({
+			id: f.id,
+			name: f.name,
+			isImage: f.isImage,
+		}));
+		for (const att of goal.attachments ?? []) {
+			if (att.name) {
+				out.push({
+					id: "goal:" + att.id,
+					name: att.name,
+					isImage: isImageMime(att.mime),
+				});
+			}
+		}
+		return out;
+	}, [files, goal.attachments]);
+
+	function onDragOver(e: DragEvent<HTMLFormElement>) {
+		if (!Array.from(e.dataTransfer.types).includes("Files")) return;
+		e.preventDefault();
+		setDragging(true);
+	}
+	function onDragLeave(e: DragEvent<HTMLFormElement>) {
+		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+		setDragging(false);
+	}
+	function onDrop(e: DragEvent<HTMLFormElement>) {
+		setDragging(false);
+		const dropped = Array.from(e.dataTransfer.files);
+		if (!dropped.length) return;
+		e.preventDefault();
+		onAttachFiles(draftKey, dropped);
+	}
+	const save = useMutation({
+		mutationFn: async (payload: SubmitPayload) => {
+			const encoded = payload.attachments.length
+				? await encodeDraftAttachments(payload.attachments)
+				: undefined;
+			return api<{ id: string }>("/comments", {
+				id: goal.id,
+				thread: payload.thread,
+				turnId: payload.turnId,
+				quote: payload.quote,
+				quoteStart: payload.quoteStart,
+				body: payload.body,
+				attachments: encoded,
+				send: true,
+			});
+		},
+		onSuccess: ({ id }, payload) => {
+			onSubmitted(payload.key);
+			choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });
+		},
+	});
+
+	useEffect(() => {
+		if (!open || !target || (target.thread && !active)) return;
+		const frame = requestAnimationFrame(() => {
+			const box = editor.current;
+			box?.focus({ preventScroll: true });
+			box?.scrollIntoView({ block: "nearest" });
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [open, target, active?.id, editor]);
+
+	const agent = agentName(goal.agent);
+	const disabled = save.isPending || (!body.trim() && !files.length);
+	const label = goal.busy
+		? tr("本轮结束后发给 %@", agent)
+		: !goal.session
+			? tr("发送并启动 %@", agent)
+			: goal.status === "resting"
+				? tr("发给 %@ 并恢复", agent)
+				: tr("发给 %@", agent);
+
+	return (
+		<form
+			ref={formRef}
+			className="compose"
+			data-dragging={dragging || undefined}
+			onDragOver={onDragOver}
+			onDragLeave={onDragLeave}
+			onDrop={onDrop}
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (!disabled) {
+					save.mutate({
+						key: draftKey,
+						thread: active?.id,
+						turnId: entry?.id ?? target?.turnId,
+						quote: target?.quote,
+						quoteStart: target?.quoteStart,
+						body: body.trim(),
+						attachments: [...files],
+					});
+				}
+			}}
+		>
+			{target && !active && (
+				<div className="actions quoted">
+					<span className="clip" title={quoteLabel}>
+						{quoteLabel}
+					</span>
+					<Action name="close" label={tr("取消引用")} run={clear} />
+				</div>
+			)}
+			<DraftAttachmentList
+				drafts={files}
+				disabled={save.isPending}
+				onRemoveDraft={(id) => onRemoveFile(draftKey, id)}
+			/>
+			<MentionInput
+				ref={editor}
+				draftKey={draftKey}
+				value={body}
+				onChange={(next) => onBodyChange(draftKey, next)}
+				projectId={goal.project}
+				cwd={goal.execution?.cwd}
+				attachments={mentionAttachments}
+				ariaLabel={tr("评论内容")}
+				placeholder={placeholder}
+				disabled={save.isPending}
+				submitOnEnter
+				onSubmit={() => {
+					if (!disabled) formRef.current?.requestSubmit();
+				}}
+				onPasteFiles={(list) => onAttachFiles(draftKey, list)}
+			/>
+			<input
+				ref={picker}
+				type="file"
+				multiple
+				hidden
+				onChange={(e) => {
+					if (e.target.files?.length) onAttachFiles(draftKey, e.target.files);
+					e.target.value = "";
+				}}
+			/>
+			<div className="line">
+				<span className="actions recipient">
+					<AgentMark name={goal.agent} />
+					<span className="clip">{label}</span>
+				</span>
+				<div className="actions composeTools">
+					<Action
+						name="mention"
+						label={tr("引用文件 (@)")}
+						disabled={save.isPending}
+						run={() => editor.current?.openMention()}
+					/>
+					<Action
+						name="attach"
+						label={tr("添加文件")}
+						disabled={save.isPending || files.length >= maxAttachments}
+						run={() => picker.current?.click()}
+					/>
+					<Button
+						busy={save.isPending}
+						className="submitComment"
+						aria-label={label}
+						type="submit"
+						tip={label + " (Enter)"}
+						disabled={disabled}
+					>
+						<Icon name="send" />
+					</Button>
+				</div>
+			</div>
+			<Problem error={fileError || save.error} />
+		</form>
+	);
+}
+
+export function Comments({
+	goal,
+	entry,
+	items,
+	view,
+	turns,
+	target,
+	choose,
+	clear,
+	open,
+	close,
+}: {
+	goal: Goal;
+	entry?: ExecutionTurn;
+	items: Entry[];
+	view: (id: string, tab?: "body" | "tools") => void;
+	turns: ExecutionTurn[];
+	target?: CommentTarget;
+	choose: (target: CommentTarget) => void;
+	clear: () => void;
+	open: boolean;
+	close: () => void;
+}) {
+	const lang = useLanguage();
+	const editor = useRef<MentionInputHandle>(null);
+	const [preview, setPreview] = useState<{ id: string; name: string }>();
+	const [resolvedOpen, setResolvedOpen] = useState(false);
+
+	// Keep drafts in Comments (keyed by goal.id) so switching threads or jumping to a cited turn never wipes them.
+	const [drafts, setDrafts] = useState<Record<string, string>>({});
+	const [draftFiles, setDraftFiles] = useState<Record<string, DraftAttachment[]>>({});
+	const draftFilesRef = useRef(draftFiles);
+	draftFilesRef.current = draftFiles;
+	const [fileError, setFileError] = useState<unknown>();
+
+	useEffect(() => {
+		return () => {
+			for (const list of Object.values(draftFilesRef.current)) {
+				revokeDraftPreviews(list);
+			}
+		};
+	}, []);
+
+	const active = items.find((c) => c.id === target?.thread && !c.resolved);
+	const stale = !!target?.thread && !active;
+
+	useEffect(() => {
+		if (stale) clear();
+	}, [stale, clear]);
+
+	const draftKey =
+		active?.id ??
+		JSON.stringify([
+			entry?.id ?? "",
+			target?.turnId ?? "",
+			target?.quoteStart ?? null,
+			target?.quote ?? "",
+		]);
+
+	function attachFiles(key: string, list: Iterable<File>) {
+		setFileError(undefined);
+		const incoming = Array.from(list);
+		if (!incoming.length) return;
+		const existing = draftFilesRef.current[key] ?? [];
+		if (existing.length + incoming.length > maxAttachments) {
+			setFileError(Error(tr("最多上传 6 个附件")));
+			return;
+		}
+		const added: DraftAttachment[] = [];
+		try {
+			for (const file of incoming) added.push(validateAttachmentFile(file));
+		} catch (e) {
+			revokeDraftPreviews(added);
+			setFileError(e);
+			return;
+		}
+		setDraftFiles((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), ...added] }));
+	}
+
+	function removeFile(key: string, id: string) {
+		setFileError(undefined);
+		const current = draftFilesRef.current[key] ?? [];
+		const removed = current.find((item) => item.id === id);
+		if (removed) revokeDraftPreviews([removed]);
+		setDraftFiles((prev) => ({
+			...prev,
+			[key]: (prev[key] ?? []).filter((item) => item.id !== id),
+		}));
+	}
+
+	function clearSubmittedDraft(key: string) {
+		setFileError(undefined);
+		revokeDraftPreviews(draftFilesRef.current[key] ?? []);
+		setDrafts((prev) => ({ ...prev, [key]: "" }));
+		setDraftFiles((prev) => ({ ...prev, [key]: [] }));
+	}
+
+	const { roots, resolved, threads, sources, turnsByComment } = useMemo(() => {
+		const rootList = items.filter((c) => !c.thread).reverse();
+		const resolvedList = rootList.filter((c) => c.resolved);
+		const threadMap = new Map<string, Entry[]>();
+		for (const item of items) {
+			if (!item.thread) continue;
+			const responses = threadMap.get(item.thread) ?? [];
+			responses.push(item);
+			threadMap.set(item.thread, responses);
+		}
+		const sourceMap = new Map(turns.map((p) => [p.id, turnLabel(p)]));
+		const byComment = new Map<string, ExecutionTurn>();
+		for (const t of turns) {
+			if (t.commentId && !byComment.has(t.commentId)) byComment.set(t.commentId, t);
+		}
+		return {
+			roots: rootList,
+			resolved: resolvedList,
+			threads: threadMap,
+			sources: sourceMap,
+			turnsByComment: byComment,
+		};
+	}, [items, turns, lang]);
+
+	const replyHint = (root: Entry) =>
+		(threads.get(root.id)?.at(-1) ?? root).author === "我" ? tr("补充评论…") : tr("回复…");
+	const change = useMutation({
+		mutationFn: ({ action, id }: { action: string; id: string }) =>
+			api("/comments/" + action, { id: goal.id, comment: id }),
+		onSuccess: (_, { action, id }) => {
+			if (action === "resolve" && active?.id === id) clear();
+			if (action === "reopen")
+				choose({ thread: id, turnId: items.find((c) => c.id === id)?.turnId ?? "" });
+		},
+	});
+	const archived = goal.status === "archived";
+	const agent = agentName(goal.agent);
+	const composer = (
+		<CommentComposer
+			goal={goal}
+			entry={entry}
+			active={active}
+			target={target}
+			quoteLabel={target ? (target.quote ?? sources.get(target.turnId)) : undefined}
+			placeholder={active ? replyHint(active) : entry || target ? tr("评论本轮…") : tr("添加评论…")}
+			open={open}
+			editor={editor}
+			draftKey={draftKey}
+			body={drafts[draftKey] ?? ""}
+			files={draftFiles[draftKey] ?? []}
+			fileError={fileError}
+			onBodyChange={(key, next) => setDrafts((prev) => ({ ...prev, [key]: next }))}
+			onAttachFiles={attachFiles}
+			onRemoveFile={removeFile}
+			onSubmitted={clearSubmittedDraft}
+			choose={choose}
+			clear={clear}
+		/>
+	);
+	function card(root: Entry) {
+		const selected = active?.id === root.id;
+		const replies = threads.get(root.id) ?? [];
+		const messages = [root, ...replies];
+		const attachedRuns = new Map<string, ExecutionTurn>();
+		for (let i = 0; i < messages.length; i++) {
+			const msg = messages[i];
+			const triggered = turnsByComment.get(msg.id);
+			if (!triggered) continue;
+			const next = messages[i + 1];
+			const hostId =
+				next && next.author !== "我" && next.created >= triggered.started / 1000 - 2
+					? next.id
+					: msg.id;
+			attachedRuns.set(hostId, triggered);
+		}
+		const closed = !!root.resolved;
+		const toggle = closed ? "reopen" : "resolve";
+		const openReply = () => choose({ turnId: root.turnId ?? "", thread: root.id });
+		return (
+			<section className="threadCard" key={root.id} data-selected={selected}>
+				{root.turnId && (
+					<button
+						className="citation"
+						title={tr("查看原文")}
+						onClick={() => {
+							if (root.turnId) view(root.turnId, "body");
+							if (!closed) openReply();
+							if (window.matchMedia("(max-width: 1199px)").matches) close();
+							requestAnimationFrame(() => revealComment(root));
+						}}
+					>
+						{root.quote || sources.get(root.turnId) || tr("轮次")}
+					</button>
+				)}
+				<div className="threadMessages">
+					{messages.map((c, index) => {
+						const hasNext = index < messages.length - 1;
+						const run = attachedRuns.get(c.id);
+						const runParts: string[] = [];
+						if (run) {
+							if (run.callCount > 0) runParts.push(tr("%@ 次调用", run.callCount));
+							if (run.ended != null && run.ended > run.started) {
+								runParts.push(formatDuration(run.ended - run.started));
+							}
+							runParts.push(tr("查看执行"));
+						}
+						return (
+							<div key={c.id} className="commentRow" data-connected={hasNext || undefined}>
+								<div className="commentRail">
+									<span className="avatar" data-kind={c.author === "我" ? "person" : "agent"}>
+										<AgentMark name={c.author} />
+									</span>
+									{hasNext && <span className="threadLine" aria-hidden="true" />}
+								</div>
+								<div className="commentMain">
+									<div className="author">
+										<span className="authorName">{agentName(c.author)}</span>
+										<time>{date(c.created)}</time>
+										{c === root && !archived && (
+											<span className="push">
+												<Action
+													name={closed ? "undo" : "check"}
+													label={closed ? tr("重新打开讨论") : tr("解决讨论")}
+													disabled={change.isPending}
+													run={() => change.mutate({ action: toggle, id: root.id })}
+												/>
+											</span>
+										)}
+									</div>
+									{c.body && (
+										<Clamp
+											watch={c.body}
+											wrapperClassName="commentBody"
+											contentClassName="commentCopy"
+											scrollBackOnCollapse
+										>
+											<Text body={c.body} />
+										</Clamp>
+									)}
+									{!!c.attachments?.length && (
+										<AttachmentList
+											items={c.attachments}
+											onOpenImage={(id, name) => setPreview({ id, name })}
+										/>
+									)}
+									{run && (
+										<button
+											type="button"
+											className="commentRun"
+											onClick={() => view(run.id, run.callCount > 0 ? "tools" : "body")}
+										>
+											<Icon name="tool" />
+											<span className="commentRunMeta">
+												{runParts.map((part, idx) => (
+													<span key={idx}>{part}</span>
+												))}
+											</span>
+										</button>
+									)}
+									{!archived && !closed && !c.delivery && c.author === "我" && (
+										<span className="actions delivery">
+											<button
+												disabled={change.isPending}
+												onClick={() => change.mutate({ action: "retry", id: c.id })}
+											>
+												{tr("发给 %@", agent)}
+											</button>
+										</span>
+									)}
+									{c.delivery === "failed" && (
+										<span className="actions delivery failed" role="alert">
+											{tr("执行中断")}
+											{!archived && !closed && (
+												<button
+													disabled={change.isPending}
+													onClick={() => change.mutate({ action: "retry", id: c.id })}
+												>
+													{tr("重新发送")}
+												</button>
+											)}
+										</span>
+									)}
+									{(c.delivery === "running" || c.delivery === "queued") && (
+										<span className="actions delivery" role="status">
+											{c.delivery === "running" ? (
+												<>
+													<Loader />
+													{tr("%@ 正在处理", agent)}
+												</>
+											) : (
+												tr("等待 %@ 空闲", agent)
+											)}
+										</span>
+									)}
+								</div>
+							</div>
+						);
+					})}
+				</div>
+				{!archived &&
+					!closed &&
+					(selected ? (
+						composer
+					) : (
+						<button className="replyHere" onClick={openReply}>
+							{replyHint(root)}
+						</button>
+					))}
+			</section>
+		);
+	}
+	return (
+		<aside className="rightPane comments" data-open={open} inert={!open}>
+			<header data-tauri-drag-region="deep">
+				{entry ? tr("轮次评论") : tr("评论")}
+				{roots.length - resolved.length > 0 && (
+					<span className="muted">{roots.length - resolved.length}</span>
+				)}
+				<div className="push actions">
+					{target?.thread && (
+						<Action
+							name="plus"
+							label={tr("新评论")}
+							run={() => {
+								clear();
+								requestAnimationFrame(() => editor.current?.focus());
+							}}
+						/>
+					)}
+					<Action name="close" className="rightPaneClose" label={tr("关闭评论")} run={close} />
+				</div>
+			</header>
+			<div
+				className="scroll discussion"
+				tabIndex={items.length ? 0 : undefined}
+				role="region"
+				aria-label={tr("评论列表")}
+			>
+				{resolved.length > 0 && (
+					<details
+						className="resolvedThreads"
+						onToggle={(e) => setResolvedOpen(e.currentTarget.open)}
+					>
+						<summary>{tr("已解决 %@", resolved.length)}</summary>
+						{resolvedOpen && resolved.map(card)}
+					</details>
+				)}
+				{roots.length ? (
+					roots.filter((c) => !c.resolved).map(card)
+				) : (
+					<div className="empty muted">
+						<Icon name="comment" />
+						{entry ? tr("本轮还没有评论") : tr("这个目标还没有评论")}
+					</div>
+				)}
+			</div>
+			<Problem error={change.error} />
+			{archived ? (
+				<p className="archivedNotice">{tr("已归档目标为只读，取消归档后可继续讨论")}</p>
+			) : (
+				!active && composer
+			)}
+			{preview && (
+				<Sheet title={preview.name} size="lg" close={() => setPreview(undefined)}>
+					<AttachmentPreview id={preview.id} name={preview.name} />
+				</Sheet>
+			)}
+		</aside>
+	);
+}

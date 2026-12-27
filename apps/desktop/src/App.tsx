@@ -1,0 +1,518 @@
+import { tr, useLanguage } from "./i18n";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Menu } from "@base-ui/react/menu";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { open } from "@tauri-apps/plugin-dialog";
+import { api, subscribe, type State } from "./api";
+import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
+import { GoalForm } from "./goals/GoalForm";
+import { ProjectForm } from "./projects/ProjectForm";
+import { Structure } from "./projects/Structure";
+import { Navigator } from "./projects/Navigator";
+import { Details } from "./goals/Details";
+import { TurnDetail, type CommentTarget } from "./goals/Turn";
+import { Comments } from "./goals/Comments";
+import { Settings } from "./settings/Settings";
+import mark from "./one.svg";
+
+type Modal = "create" | "goal" | "edit" | "";
+const compactWindow = matchMedia("(max-width: 1199px)");
+const sideWindow = matchMedia("(max-width: 939px)");
+const narrowWindow = matchMedia("(max-width: 680px)");
+function subscribeLayout(update: () => void) {
+	compactWindow.addEventListener("change", update);
+	sideWindow.addEventListener("change", update);
+	narrowWindow.addEventListener("change", update);
+	return () => {
+		compactWindow.removeEventListener("change", update);
+		sideWindow.removeEventListener("change", update);
+		narrowWindow.removeEventListener("change", update);
+	};
+}
+
+export default function App() {
+	useLanguage();
+	const [project, setProject] = useState(localStorage.getItem("project") || "");
+	const [pane, setPanel] = useState<"files" | "comments" | "closed" | "auto">("closed");
+	const [selected, setSelected] = useState("");
+	const [target, setTarget] = useState<CommentTarget>();
+	const [turnId, setTurnId] = useState("");
+	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
+	const [showCommentTurns, setShowCommentTurns] = useState<Record<string, boolean>>({});
+	const [modal, show] = useState<Modal>("");
+	const [editingGoalId, setEditingGoalId] = useState("");
+	const [settings, setSettings] = useState(false);
+	const [collapsed, setCollapsed] = useState(false);
+	const [side, setSide] = useState(false);
+	const [narrowList, setList] = useState(true);
+	const state = useQuery({
+		queryKey: ["state", project],
+		queryFn: () => api<State>("/state?project=" + encodeURIComponent(project)),
+	});
+	// Empty projects have no goal list, leaving more room for a docked sidebar.
+	const overlay = useSyncExternalStore(subscribeLayout, () =>
+		state.data?.goals.length ? compactWindow.matches : narrowWindow.matches,
+	);
+	const isSideOverlay = useSyncExternalStore(subscribeLayout, () => sideWindow.matches);
+	useEffect(() => {
+		if (!isSideOverlay && side) setSide(false);
+	}, [isSideOverlay, side]);
+	const panel = pane === "auto" ? (overlay ? "closed" : "comments") : pane;
+	const drawer = overlay && panel !== "closed";
+	const opener = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		if (!drawer) return;
+		const button = opener.current;
+		document.querySelector<HTMLElement>('.rightPane[data-open="true"] .rightPaneClose')?.focus();
+		return () => button?.focus();
+	}, [drawer, panel]);
+	useEffect(subscribe, []);
+	function manage() {
+		setSide(false);
+		setSettings(true);
+	}
+	useEffect(() => {
+		const shortcut = (event: KeyboardEvent) => {
+			if (isIMEEvent(event) || event.defaultPrevented) return;
+			if (settings && event.key === "Escape") {
+				event.preventDefault();
+				setSettings(false);
+			} else if ((event.metaKey || event.ctrlKey) && event.key === "," && !modal) {
+				event.preventDefault();
+				manage();
+			}
+		};
+		window.addEventListener("keydown", shortcut);
+		return () => window.removeEventListener("keydown", shortcut);
+	}, [modal, settings]);
+	const selectProject = (id: string) => {
+		localStorage.setItem("project", id);
+		setProject(id);
+		setTarget(undefined);
+		setSelected("");
+		setTurnId("");
+		setSide(false);
+		setPanel("closed");
+		setList(true);
+	};
+	const pick = useMutation({
+		mutationFn: async () => {
+			const path = await open({ directory: true });
+			if (path) selectProject((await api("/projects/open", { path })).id);
+		},
+	});
+	const retryGoal = useMutation({
+		mutationFn: (id: string) => api("/goals/start", { id }),
+		onSuccess: () => setTurnId(""),
+	});
+	const close = () => {
+		show("");
+		setEditingGoalId("");
+	};
+	const d = state.data;
+	const goal = d
+		? (d.goals.find((g) => g.id === selected) ??
+			d.goals.find((g) => g.status === "active") ??
+			d.goals.find((g) => g.status === "resting") ??
+			d.goals[0])
+		: undefined;
+	const editingGoal =
+		modal === "edit" && d ? d.goals.find((g) => g.id === editingGoalId) : undefined;
+	useEffect(() => {
+		if (modal === "edit" && d && !editingGoal) {
+			show("");
+			setEditingGoalId("");
+		}
+	}, [modal, d, editingGoal]);
+	const entry = d ? d.turns.find((p) => p.id === turnId && p.goal === goal?.id) : undefined;
+	const commentsOpen = !!goal && panel === "comments";
+	const comments = useMemo(
+		() =>
+			d ? d.comments.filter((c) => c.goal === goal?.id && (!entry || c.turnId === entry.id)) : [],
+		[d, goal?.id, entry?.id],
+	);
+	const anchors = useMemo(
+		() =>
+			comments
+				.filter((c) => !c.thread && !c.resolved)
+				.map((c) => ({ ...c, active: commentsOpen && target?.thread === c.id })),
+		[comments, commentsOpen, target?.thread],
+	);
+	if (!d)
+		return (
+			<div className="empty" data-tauri-drag-region>
+				{state.error ? (
+					<>
+						<h1>{tr("无法连接本地服务")}</h1>
+						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
+							{tr("重试连接")}
+						</Button>
+					</>
+				) : (
+					<Loader />
+				)}
+			</div>
+		);
+	const current = d.projects.find((p) => p.id === d.project);
+	const filesOpen = panel === "files";
+	const closePanel = () => setPanel("closed");
+	const dismiss = () => {
+		setSide(false);
+		closePanel();
+	};
+	const filesLabel = filesOpen ? tr("收起右侧栏") : tr("目录与命令");
+	const filesButton = (
+		<Button
+			className="icon filesToggle"
+			tip={filesLabel}
+			aria-label={filesLabel}
+			aria-expanded={filesOpen}
+			aria-controls="projectTools"
+			onClick={(event) => {
+				opener.current = event.currentTarget;
+				setPanel(filesOpen ? "closed" : "files");
+			}}
+		>
+			<Icon name="sidebar" />
+		</Button>
+	);
+	const turns = d.turns.filter((p) => p.goal === goal?.id);
+	function select(id: string, round = "", tab: "body" | "tools" = "body") {
+		setSelected(id);
+		setTarget(undefined);
+		setTurnId(round);
+		setTurnTab(tab);
+		setList(false);
+		const hasOpenTurnComments =
+			!!round &&
+			!!d?.comments.some((c) => c.goal === id && !c.thread && !c.resolved && c.turnId === round);
+		setPanel(hasOpenTurnComments ? "auto" : "closed");
+	}
+	function comment(next: CommentTarget) {
+		opener.current = document.querySelector<HTMLButtonElement>(".commentToggle");
+		setTarget(next);
+		setPanel("comments");
+	}
+	const back = (
+		<div className="mobile">
+			<Action name="back" label={tr("返回列表")} run={() => setList(true)} />
+		</div>
+	);
+	const tools = (
+		<div className="actions detailActions">
+			<Button
+				className="commentToggle"
+				aria-label={tr("评论")}
+				tip={tr("评论")}
+				aria-pressed={commentsOpen}
+				onClick={(event) => {
+					opener.current = event.currentTarget;
+					setPanel(commentsOpen ? "closed" : "comments");
+				}}
+			>
+				<Icon name="comment" />
+				{anchors.length > 0 && <span className="toolbarCount">{anchors.length}</span>}
+			</Button>
+			{filesButton}
+		</div>
+	);
+	const settingsButton = (
+		<button
+			className={current ? "nav" : undefined}
+			onClick={manage}
+			aria-keyshortcuts="Meta+, Control+,"
+		>
+			<Icon name="settings" />
+			{tr("设置")}
+		</button>
+	);
+	const projectButtons = (
+		<>
+			<button className={!current ? "primary" : "nav"} onClick={() => show("create")}>
+				<Icon name="plus" />
+				{tr("新建项目")}
+			</button>
+			<Button
+				busy={pick.isPending}
+				className={!current ? "secondary" : "nav"}
+				onClick={() => pick.mutate()}
+			>
+				<Icon name="folder" />
+				{tr("打开项目")}
+			</Button>
+		</>
+	);
+	const menu = (
+		<span className="compact">
+			<Action
+				name="sidebar"
+				label={tr("展开项目列表")}
+				run={() => {
+					setCollapsed(false);
+					setSide(isSideOverlay);
+				}}
+			/>
+		</span>
+	);
+	return (
+		<>
+			<Reveal open={settings} className="settingsLayer">
+				<Settings
+					agents={d.agents}
+					projects={d.projects}
+					close={() => setSettings(false)}
+					backLabel={
+						modal === "goal"
+							? tr("返回新建目标")
+							: modal === "edit"
+								? tr("返回编辑目标")
+								: current
+									? tr("返回项目")
+									: tr("返回首页")
+					}
+				/>
+			</Reveal>
+			<main
+				inert={settings}
+				className={[
+					"layout",
+					side ? "openSide" : "",
+					overlay ? "overlayPane" : "",
+					narrowList || !goal ? "showList" : "",
+					filesOpen || commentsOpen ? "openPane" : "",
+					collapsed ? "collapsed" : "",
+				].join(" ")}
+				onKeyDown={(e) => {
+					if (e.key === "Escape" && !e.defaultPrevented && !isIMEEvent(e.nativeEvent) && !modal)
+						dismiss();
+				}}
+			>
+				<button className="scrim" aria-label={tr("收起面板")} onClick={dismiss} />
+				{current && (
+					<aside className="projects" inert={drawer}>
+						<header data-tauri-drag-region="deep">
+							<span className="push">
+								<Action
+									name="sidebar"
+									label={tr("收起项目列表")}
+									run={() => {
+										setSide(false);
+										if (!isSideOverlay) setCollapsed(true);
+									}}
+								/>
+							</span>
+						</header>
+						<div className="group projectGroup">
+							<span>{tr("项目")}</span>
+							<span className="actions push">
+								<Menu.Root>
+									<Tip label={tr("添加项目")}>
+										<Menu.Trigger
+											className="icon"
+											aria-label={tr("添加项目")}
+											disabled={pick.isPending}
+										>
+											<Icon name="plus" />
+										</Menu.Trigger>
+									</Tip>
+									<Menu.Portal>
+										<Menu.Positioner className="over" sideOffset={4} align="end">
+											<Menu.Popup className="menu goalMenu" aria-label={tr("添加项目")}>
+												<Menu.Item className="option" onClick={() => pick.mutate()}>
+													<Icon name="folder" />
+													{tr("打开项目")}
+												</Menu.Item>
+												<Menu.Item className="option" onClick={() => show("create")}>
+													<Icon name="plus" />
+													{tr("新建项目")}
+												</Menu.Item>
+											</Menu.Popup>
+										</Menu.Positioner>
+									</Menu.Portal>
+								</Menu.Root>
+							</span>
+						</div>
+						<nav className="scroll padded">
+							{d.projects.map((p) => (
+								<button
+									key={p.id}
+									title={p.path}
+									className="nav"
+									aria-current={p.id === current.id}
+									onClick={() => selectProject(p.id)}
+								>
+									<Icon name="folder" />
+									<span className="clip">{p.name}</span>
+									{p.running && (
+										<span title={tr("命令运行中")}>
+											<Loader />
+										</span>
+									)}
+									{p.total > 0 && (
+										<small
+											className="push"
+											title={tr("%@ 个活跃，共 %@ 个目标", p.active, p.total)}
+										>
+											{p.active}/{p.total}
+										</small>
+									)}
+								</button>
+							))}
+						</nav>
+						<div className="padded settingsLink">{settingsButton}</div>
+					</aside>
+				)}
+				{!current ? (
+					<section className="first scroll" data-tauri-drag-region>
+						<div className="welcome">
+							<img className="brand" src={mark} alt="" />
+							<h1>One IDE</h1>
+							<p>{tr("从本地打开项目，或用 One CLI 创建新项目。")}</p>
+							<div className="actions">{projectButtons}</div>
+							{settingsButton}
+						</div>
+					</section>
+				) : (
+					<Navigator
+						inert={drawer}
+						filesButton={filesButton}
+						project={current}
+						key={d.project}
+						goals={d.goals}
+						goal={goal}
+						select={select}
+						menu={menu}
+						create={() => show("goal")}
+					/>
+				)}
+				{current && goal && (
+					<>
+						<section className="detail" inert={drawer}>
+							{entry ? (
+								<>
+									<header data-tauri-drag-region="deep">
+										{back}
+										<button
+											className="crumb"
+											onClick={() => {
+												if (entry.source === "comment") {
+													setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
+												}
+												select(goal.id);
+												requestAnimationFrame(() =>
+													document.getElementById("row-" + entry.id)?.focus(),
+												);
+											}}
+										>
+											<Icon name="chevron-left" />
+											<span className="clip">{goal.title}</span>
+										</button>
+										{tools}
+									</header>
+									<article
+										className="scroll"
+										key={entry.id}
+										tabIndex={0}
+										aria-label={tr("轮次详情")}
+									>
+										<TurnDetail
+											entry={entry}
+											agent={goal.agent}
+											comments={anchors}
+											comment={comment}
+											tab={turnTab}
+											onTabChange={setTurnTab}
+											onRetry={
+												entry.id === turns[0]?.id &&
+												(entry.status === "failed" || entry.status === "interrupted") &&
+												!goal.busy &&
+												goal.status !== "archived" &&
+												d.agents.some(
+													(a) =>
+														a.name === goal.agent && a.version && !a.installing && !a.loggingIn,
+												)
+													? () => retryGoal.mutate(goal.id)
+													: undefined
+											}
+											retrying={retryGoal.isPending}
+										/>
+									</article>
+								</>
+							) : (
+								<Details
+									key={goal.id}
+									back={back}
+									tools={tools}
+									installed={d.agents.some(
+										(a) => a.name === goal.agent && a.version && !a.installing && !a.loggingIn,
+									)}
+									goal={goal}
+									turns={turns}
+									comments={anchors}
+									showComments={!!showCommentTurns[goal.id]}
+									onShowCommentsChange={(next) =>
+										setShowCommentTurns((prev) => ({ ...prev, [goal.id]: next }))
+									}
+									view={(id) => select(goal.id, id)}
+									edit={() => {
+										setEditingGoalId(goal.id);
+										show("edit");
+									}}
+									manage={manage}
+									onDeleted={() => {
+										setSelected("");
+										setTurnId("");
+										setTarget(undefined);
+										setPanel("closed");
+									}}
+								/>
+							)}
+						</section>
+						<Comments
+							key={goal.id}
+							goal={goal}
+							entry={entry}
+							items={comments}
+							view={(id, tab) => select(goal.id, id, tab)}
+							turns={turns}
+							target={target}
+							choose={comment}
+							clear={() => setTarget(undefined)}
+							open={commentsOpen}
+							close={closePanel}
+						/>
+					</>
+				)}
+				{current && (
+					<Reveal open={filesOpen} className="rightPane toolsPane" id="projectTools">
+						<Structure key={current.id} project={current} close={closePanel} />
+					</Reveal>
+				)}
+				{modal === "create" && <ProjectForm close={close} select={selectProject} />}
+
+				{current && (modal === "goal" || (modal === "edit" && editingGoal)) && (
+					<GoalForm
+						suspended={settings}
+						manage={manage}
+						project={current}
+						goal={modal === "edit" ? editingGoal : undefined}
+						agents={d.agents}
+						close={close}
+						select={select}
+					/>
+				)}
+
+				{pick.error && (
+					<Sheet title={tr("打开项目失败")} close={pick.reset}>
+						<Problem error={pick.error} />
+					</Sheet>
+				)}
+				<Reveal open={state.isError} className="offlineLayer">
+					<Button busy={state.isFetching} className="offline" onClick={() => state.refetch()}>
+						{tr("本地服务连接中断，重试")}
+					</Button>
+				</Reveal>
+			</main>
+		</>
+	);
+}

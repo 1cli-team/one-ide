@@ -1,0 +1,307 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
+)
+
+type mobileServer struct {
+	sync.Mutex
+	server               *http.Server
+	invite, problem, pin string
+	expires              time.Time
+}
+
+var overlay = netip.MustParsePrefix("100.64.0.0/10")
+
+func privateIP(ip netip.Addr) bool {
+	return ip.Is4() && (ip.IsPrivate() || overlay.Contains(ip) || ip.IsLoopback())
+}
+
+func mobileHosts() []string {
+	hosts := []string{}
+	addresses, _ := net.InterfaceAddrs()
+	for _, a := range addresses {
+		prefix, err := netip.ParsePrefix(a.String())
+		if err == nil && privateIP(prefix.Addr()) {
+			hosts = append(hosts, prefix.Addr().String())
+		}
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts)
+}
+
+const mobileCertLifetime = 365 * 24 * time.Hour
+
+// Preserve the QR fingerprint across restarts while the certificate is usable.
+func identity(host string, saved []byte) (tls.Certificate, []byte, error) {
+	var der [2][]byte
+	now := time.Now()
+	if len(saved) > 0 {
+		if err := json.Unmarshal(saved, &der); err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		leaf, err := x509.ParseCertificate(der[0])
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		if !now.Before(leaf.NotAfter) {
+			saved = nil
+		}
+	}
+	if len(saved) == 0 {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		start := now.Add(-time.Hour)
+		cert := &x509.Certificate{
+			SerialNumber: serial,
+			NotBefore:    start,
+			NotAfter:     start.Add(mobileCertLifetime),
+			IPAddresses:  []net.IP{net.ParseIP(host)},
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der[0], err = x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		der[1], err = x509.MarshalECPrivateKey(key)
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		saved, err = json.Marshal(der)
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+	}
+	key, err := x509.ParseECPrivateKey(der[1])
+	return tls.Certificate{Certificate: [][]byte{der[0]}, PrivateKey: key}, saved, err
+}
+
+func (a *app) resumeMobile() {
+	var addr string
+	if a.db.QueryRow("SELECT address FROM mobile_listener WHERE enabled=1").Scan(&addr) == nil {
+		m := &a.mobile
+		m.Lock()
+		defer m.Unlock()
+		if err := a.startMobile(addr); err != nil {
+			m.problem = err.Error()
+		}
+	}
+}
+func (a *app) stopMobile() {
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	m.close()
+}
+func (m *mobileServer) close() {
+	if m.server != nil {
+		m.server.Close()
+		m.server = nil
+	}
+	m.invite = ""
+	m.problem = ""
+}
+
+// Caller holds m.Lock().
+func (a *app) startMobile(address string) error {
+	m := &a.mobile
+	if m.server != nil {
+		return errors.New("请先关闭当前连接")
+	}
+	endpoint, err := netip.ParseAddrPort(address)
+	if err != nil || endpoint.Port() < 1024 || !slices.Contains(mobileHosts(), endpoint.Addr().String()) {
+		return errors.New("请选择本机可用的内网地址和 1024 到 65535 的端口")
+	}
+	host := endpoint.Addr().String()
+	var saved []byte
+	var previous string
+	if err = a.db.QueryRow("SELECT address,identity FROM mobile_listener").Scan(&previous, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if previous != address {
+		saved = nil
+	}
+	cert, data, err := identity(host, saved)
+	if err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp4", address)
+	if err != nil {
+		return fmt.Errorf("无法监听该地址，请检查网卡和端口：%w", err)
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	defer tx.Rollback()
+	if previous != address || (len(saved) > 0 && !bytes.Equal(saved, data)) {
+		_, err = tx.Exec("DELETE FROM mobile_devices")
+	}
+	if err == nil {
+		_, err = tx.Exec("INSERT OR REPLACE INTO mobile_listener VALUES(1,?,1,?)", address, data)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	pin := sha256.Sum256(cert.Certificate[0])
+	m.pin = base64.RawURLEncoding.EncodeToString(pin[:])
+	m.problem = ""
+	srv := &http.Server{Addr: address, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0)}
+	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.mobileRequest(srv, w, r) })
+	m.server = srv
+	listener := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
+	go func() {
+		err := srv.Serve(listener)
+		m.Lock()
+		defer m.Unlock()
+		if m.server == srv {
+			m.close()
+			m.problem = err.Error()
+		}
+	}()
+	return nil
+}
+
+func (a *app) mobileStatus() (object, error) {
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	devices, err := a.rows("SELECT id,name,created,root,commands FROM mobile_devices ORDER BY created DESC")
+	if err != nil {
+		return nil, err
+	}
+	var address string
+	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
+	return object{"hosts": mobileHosts(), "address": address, "running": m.server != nil, "problem": m.problem, "devices": devices, "inviting": m.invite != "" && time.Now().Before(m.expires)}, nil
+}
+
+func (a *app) manageMobile(path string, p input) (any, error) {
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	switch path {
+	case "/mobile/access":
+		return nil, a.setMobileAccess(p)
+	case "/mobile/start":
+		return nil, a.startMobile(p.Path)
+	case "/mobile/stop":
+		m.close()
+		_, err := a.db.Exec("UPDATE mobile_listener SET enabled=0")
+		return nil, err
+	case "/mobile/revoke":
+		_, err := a.db.Exec("DELETE FROM mobile_devices WHERE id=?", p.ID)
+		return nil, err
+	case "/mobile/cancel":
+		m.invite = ""
+	case "/mobile/invite":
+		if m.server == nil {
+			return nil, errors.New("请先开启手机连接")
+		}
+		nonce := rand.Text()
+		code := "oneide:1:" + m.server.Addr + ":" + m.pin + ":" + nonce
+		png, err := qrcode.Encode(code, qrcode.Medium, 360)
+		if err != nil {
+			return nil, err
+		}
+		m.invite = nonce
+		m.expires = time.Now().Add(2 * time.Minute)
+		return object{"code": code, "png": base64.StdEncoding.EncodeToString(png), "expires": m.expires.Unix()}, nil
+	}
+	return nil, nil
+}
+
+func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
+	var req struct{ Code, Name string }
+	if json.NewDecoder(r.Body).Decode(&req) != nil || strings.TrimSpace(req.Name) == "" || len(req.Name) > 128 {
+		http.Error(w, "invalid request", 400)
+		return
+	}
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	if m.server != srv || m.invite == "" || !time.Now().Before(m.expires) || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
+		http.Error(w, "invalid invitation", 401)
+		return
+	}
+	token := rand.Text() + rand.Text()
+	digest := sha256.Sum256([]byte(token))
+	if _, err := a.db.Exec("INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?)", rand.Text(), req.Name, digest[:]); err != nil {
+		http.Error(w, "cannot save device", 500)
+		return
+	}
+	m.invite = ""
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(object{"token": token})
+}
+
+// This listener never accepts a desktop or MCP credential. Keep the route list explicit.
+func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Request) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || !privateIP(peer.Addr()) || r.Host != srv.Addr || r.Header.Get("Origin") != "" {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r))
+	route := r.Method + " " + r.URL.Path
+	if route == "POST /pair" {
+		a.pair(srv, w, r)
+		return
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	digest := sha256.Sum256([]byte(token))
+	var phone mobileAccess
+	if !ok || a.db.QueryRow("SELECT root,commands FROM mobile_devices WHERE digest=?", digest[:]).Scan(&phone.Root, &phone.Commands) != nil {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	switch route {
+	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments", "GET /agents/options", "POST /agents/options", "POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause", "POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete", "POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen", "POST /permission",
+		"GET /projects/tree", "GET /projects/files", "GET /templates", "GET /projects/folders", "POST /projects/create", "POST /projects/open":
+		a.route(w, r, &phone)
+	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
+		if !phone.Commands {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		a.route(w, r, &phone)
+	default:
+		http.Error(w, "forbidden", 403)
+	}
+}

@@ -1,0 +1,43 @@
+# One IDE Server
+
+单个 Go 进程管理 SQLite、One CLI、ACP 会话和周期提醒。默认仅监听随机回环端口，桌面端从启动管道读取连接信息。禁止记录启动管道内容。桌面进程退出后，服务通过 stdin 关闭信号结束。
+
+正式版传入 `--desktop`，使用 `~/.one-ide/one-ide.db`。开发版另传 `--dev`，使用 `~/.one-ide-test/one-ide.db`。独立服务默认使用开发库，冒烟通过 `ONE_IDE_HOME` 指定临时目录。
+
+目标分为 `active`（活跃）、`resting`（已暂停）和 `archived`（已归档）。只保存的新目标处于暂停状态。手动执行或发送评论会激活目标。已配置提醒的活跃目标在每轮结束后重新计时。暂停与归档会停止执行和提醒，取消归档后回到暂停状态。
+
+服务端在发送 ACP Prompt 前事务性地分配轮号并写入 `turns`。`turn_events` 保存 Agent 追加的关键记录，`turn_steps` 保存按序号排列的执行步骤。桌面和已配对手机通过 `GET /turns/trace?turn=<id>` 查询当前轮次，也可用 `GET /turns/trace?goal=<id>` 查询整个目标。两个参数只能选一个。
+
+首次启动时创建 SQLite 数据库，当前 `user_version` 为 10。服务拒绝打开其他非零版本的库，不执行旧版迁移。重启时把上次运行中断的轮次与步骤标为中断，把未送达的评论标为失败，并为已建立会话且启用提醒的活跃目标恢复计时。
+
+用户通过 `POST /comments` 发送评论。回复携带根评论的 `thread`，服务端从同一目标的根评论继承关联的 `turnId`。每个目标用现有会话依次处理用户评论，`delivery` 记录 queued、running、sent 或 failed。Agent 的 add_comment 直接归入当前讨论，未使用此工具时以本轮最终文字回复。Agent 回复不会触发执行。中断的评论可用 `/comments/retry` 手动发送，`/comments/resolve` 和 `/comments/reopen` 控制讨论的收起与恢复。
+
+桌面端通过 GET /mobile 和 POST /mobile/{start,stop,invite,cancel,revoke,access} 管理独立的 TLS 1.3 监听器。仅接受本机 RFC 1918、100.64.0.0/10 或模拟器回环 IPv4 地址和 1024–65535 的端口。SQLite 的 mobile_listener 保存地址、开启状态和私有证书身份，mobile_devices 保存名称、设备标识、凭据摘要、项目目录 root 和命令权限 commands。请保护应用数据目录和备份。监听失败时不切换到其他网卡。
+
+二维码由本地服务生成，包含地址、证书指纹和两分钟有效的一次性随机凭据。iPhone 核对指纹后用 POST /pair 换取独立令牌。每次请求检查设备和授权。手机可访问所有已打开项目、统计和目标，包括触发 Agent 执行。设备管理、Agent 安装登录和 MCP 接口不对手机开放。
+
+手机端使用 `GET /state?overview=1` 获取跨项目的目标、创建时间及状态，轮次与评论数组为空。进入具体项目或目标后，`GET /state?project=<id>` 返回该项目的完整记录、评论和执行配置。两种请求均按创建时间倒序返回目标，同秒创建的目标按写入顺序倒排。
+
+POST /mobile/access 按设备 id 独立更新 root 或 commands，省略的项保持原值。新增设备默认为空目录和关闭命令。手机 GET /state 返回当前设备的 mobile 权限。GET /projects/folders 和 POST /projects/{create,open} 的 path 相对 root，拒绝越界和符号链接。创建前校验模板 ID。commands 控制已打开项目的 tasks、run、stop 和 runs 接口，输出在内存中每条命令保留最后 32 KiB。这两项权限不限制 Agent 自身的工作区权限。
+
+工作区状态通过 GET /state 查询，GET /events 只发送变更通知。写操作使用带 Bearer 认证的 POST 请求。没有独立的任务队列或运行历史表。Agent 安装状态从应用私有目录读取。
+
+GET /agents/options 优先使用在线会话状态或同版本内存缓存，未命中时根据 ACP 能力调用 session/options；不支持 session/options 的 Agent（如 Antigravity）会自动探测一次 session/new 并立即关闭空会话，结果按 Agent 版本缓存在内存中，安装、卸载或重新登录时清空。Antigravity 的「完全访问」（`full-access`）通过进程参数 `--dangerously-skip-permissions` 实现，在空闲时切换该权限会自动重连原会话。goals.execution 用 JSON 保存工作目录和选项键值，空目录表示项目根目录。每轮发送前校验路径并应用 session/set_config_option，旧版模式走 session/set_mode。模型优先于依赖它的其他选项，Agent 未确认配置时停止发送并关闭提醒。
+
+GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /projects/tasks 在 One CLI 工作区根目录执行 `one run --list -o json`。POST /projects/run 重新核对任务 ID 并用 One CLI 启动任务，POST /projects/stop 停止对应进程。GET /projects/runs 返回该项目每条命令最近一次的状态与输出尾部。命令状态和输出只在服务内存中保留。
+
+设置页通过 `GET /usage` 读取各目标的累计统计。`goal_usage` 为每个执行过的目标保存一行汇总，开始时累计轮次，结束时累计耗时和 `ACP PromptResponse.usage.totalTokens`。查询时补入当前轮次已用的时长。`timed` 和 `reported` 分别记录有时长和 Token 数据的轮数。上下文占用量不参与统计。
+
+安装先在临时目录解析适配器及配套 CLI，npm 将实际版本锁定在 package-lock.json。新包需要通过 CLI 版本检查和 ACP initialize 才能替换原目录。启动时为 Codex 指定 CODEX_PATH，为 Claude 指定 CLAUDE_CODE_EXECUTABLE，Antigravity 直接运行受管 CLI。CLI 缺失时不回退到系统安装。
+
+设置页按需请求 GET /agents/status?agent=Codex，读取受管 CLI 版本和认证命令退出状态。POST /agents/login 在后台运行厂商的浏览器登录命令，POST /agents/login/cancel 可取消等待。服务不转发登录输出，也不存储账号令牌。
+
+同一个可执行文件以 `mcp` 参数运行时提供 stdio 工具。每个 ACP 会话分配单独的临时凭据。`get_project` 和 `list_goals` 读取所属项目，`get_goal`、`list_comments` 和 `add_comment` 仅作用于绑定目标。`record_event` 为当前轮次追加一条判断、选择、行为或总结。MCP 工具不提供目标状态变更操作。操作系统文件访问由厂商 Agent 和本机权限决定。
+
+从工作区根目录运行 `one run smoke`。全仓固定的 10 条冒烟用例覆盖本地访问、工作区模板、ACP 和 MCP、定时提醒、评论转交、重启恢复、项目隔离、草稿编辑、并行目标和 Agent 卸载。冒烟不会登录厂商账号。
+
+## 共享记忆
+
+只有桌面可以调用 `GET /memory`、`POST /memory` 和 `POST /memory/probe`。SQLite 只保存设置、当前库目录名和钥匙串引用。MemoryH 自行管理 `memoryh/store-*` 下的数据与索引。
+
+启用后，每个目标通过带独立会话凭据的 stdio 桥访问 `/memory-mcp`。本地服务按需启动一个 MemoryH 进程，按请求顺序转发 MCP，避免并发打开同一份库。更换模型不更改目标会话。启用或停用工具时，在下一轮重新连接对应 ACP 会话。推理和迁移进程随本地服务退出。

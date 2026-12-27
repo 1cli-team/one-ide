@@ -1,0 +1,16 @@
+# binaries
+bin/
+
+# test output
+
+# environment
+.env
+.env.local
+configs/config.yaml
+configs/config.local.yaml
+
+# logs
+logs/
+
+# misc
+.DS_Store

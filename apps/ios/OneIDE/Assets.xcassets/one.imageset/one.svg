@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1024" height="1024" fill="#ea580c" role="img" aria-label="One IDE">
+  <title>One IDE</title>
+  <!-- The chevron bends around (404, 500) with radii 24 and 96.
+       Its 72-unit width matches the cursor and the space on either side of it. -->
+  <path d="M133.467 339.833 A400 400 0 0 0 133.467 660.167
+           A36 36 0 0 0 186.586 675.597 L417.421 519.897 A24 24 0 0 0 417.421 480.103
+           L186.586 324.403 A36 36 0 0 0 133.467 339.833Z"/>
+  <path fill-rule="evenodd"
+        d="M224.278 210.212 A400 400 0 1 1 224.278 789.788
+           A36 36 0 0 1 228.962 733.862 L457.683 579.588 A96 96 0 0 0 457.683 420.412
+           L228.962 266.138 A36 36 0 0 1 224.278 210.212Z
+           M608 464 H792 A36 36 0 0 1 792 536 H608 A36 36 0 0 1 608 464Z"/>
+</svg>

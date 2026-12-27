@@ -1,0 +1,82 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+// Only the loopback desktop endpoint can change these grants.
+type mobileAccess struct {
+	Root     string `json:"root"`
+	Commands bool   `json:"commands"`
+}
+
+func (a *app) setMobileAccess(p input) error {
+	if p.Root != nil && *p.Root != "" {
+		dir, err := filepath.EvalSymlinks(*p.Root)
+		if err != nil || !filepath.IsAbs(dir) || filepath.Dir(dir) == dir {
+			return errors.New("请选择具体的项目目录")
+		}
+		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+			return errors.New("项目目录不可用")
+		}
+		p.Root = &dir
+	}
+	result, err := a.db.Exec("UPDATE mobile_devices SET root=COALESCE(?,root),commands=COALESCE(?,commands) WHERE id=?", p.Root, p.Commands, p.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return errors.New("设备已移除")
+	}
+	return nil
+}
+
+func (access mobileAccess) projectPath(relative string) (string, error) {
+	if access.Root == "" {
+		return "", errors.New("请先在电脑的 iPhone 连接设置中为此设备选择项目目录")
+	}
+	if relative != "" && (!filepath.IsLocal(relative) || filepath.Clean(relative) != relative) {
+		return "", errors.New("请选择授权目录内的文件夹")
+	}
+	path := filepath.Join(access.Root, relative)
+	actual, err := filepath.EvalSymlinks(path)
+	if err != nil || actual != path {
+		return "", errors.New("目录已移动或包含符号链接，请重新选择")
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("目录不可用")
+	}
+	return path, nil
+}
+
+func (access mobileAccess) folders(relative string) ([]string, error) {
+	if _, err := access.projectPath(relative); err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(access.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(filepath.Clean(relative))
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	result := []string{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			result = append(result, entry.Name())
+		}
+	}
+	slices.Sort(result)
+	return result, nil
+}

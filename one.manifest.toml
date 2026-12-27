@@ -1,0 +1,20 @@
+version = 2
+
+[workspace]
+id = 'one-ide-c0ae0a'
+name = 'one-ide'
+
+[projects.desktop]
+path = 'apps/desktop'
+
+toolchain = 'node'
+
+[projects.server]
+path = 'services/server'
+
+toolchain = 'go'
+
+[projects.ios]
+path = 'apps/ios'
+
+toolchain = 'swift'

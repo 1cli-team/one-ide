@@ -1,0 +1,20 @@
+{
+	"fill": { "solid": "srgb:1.00000,1.00000,1.00000,1.00000" },
+	"groups": [
+		{
+			"layers": [
+				{
+					"name": "One IDE",
+					"hidden": false,
+					"image-name": "one.svg",
+					"glass": false,
+					"position": { "scale": 0.825, "translation-in-points": [0, 0] }
+				}
+			],
+			"specular": false,
+			"shadow": { "kind": "neutral", "opacity": 0 },
+			"translucency": { "enabled": false, "value": 0 }
+		}
+	],
+	"supported-platforms": { "squares": ["macOS"], "circles": [] }
+}

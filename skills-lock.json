@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "find-skills": {
+      "source": "vercel-labs/skills",
+      "ref": "3694740352eeef5cdd689af694c485f1ff62eec3",
+      "sourceType": "github",
+      "skillPath": "skills/find-skills/SKILL.md",
+      "computedHash": "913b9d37d0d54047dd65222bb8c67b2bf04e3cb87dcad1729068d7a8b2c8c396"
+    },
+    "one-cli": {
+      "source": "./.agents/skills",
+      "sourceType": "local",
+      "computedHash": "e0111970d86ad420684ba7222a2ca2880f7cec4671fd6534f5cd4fa7ddd186fb"
+    }
+  }
+}

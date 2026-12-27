@@ -1,0 +1,766 @@
+import SwiftUI
+
+private enum GoalSection: Hashable { case turns, comments }
+private enum TurnSection: Hashable { case body, tools, comments }
+
+private struct DayGroup: Identifiable {
+  let id: String
+  let label: String
+  let turns: [ExecutionTurn]
+}
+
+struct GoalPage: View {
+  let board: Board
+  let goal: Goal
+  let data: Snapshot
+  let thread: String?
+  var onDeleted: () -> Void = {}
+
+  @Environment(\.dismiss) private var dismiss
+  @State private var section: GoalSection = .turns
+  @State private var turnSection: TurnSection
+  @State private var showCommentTurns = false
+  @State private var replying = ""
+  @State private var commentText = ""
+  @State private var commentDrafts = AttachmentDrafts()
+  @State private var focusTick = 0
+  @State private var editing = false
+  @State private var archiveConfirm = false
+  @State private var deleteConfirm = false
+
+  init(
+    board: Board, goal: Goal, data: Snapshot, thread: String?, initialTools: Bool = false,
+    onDeleted: @escaping () -> Void = {}
+  ) {
+    self.board = board
+    self.goal = goal
+    self.data = data
+    self.thread = thread
+    self.onDeleted = onDeleted
+    _turnSection = State(initialValue: initialTools ? .tools : .body)
+  }
+
+  private var project: Project? { data.projects.first { $0.id == data.project } }
+  private var ready: Bool { data.agents.first { $0.name == goal.agent }?.ready == true }
+  private var allGoalTurns: [ExecutionTurn] { data.turns.filter { $0.goal == goal.id } }
+  private var commentTurns: [ExecutionTurn] { allGoalTurns.filter { $0.source == "comment" } }
+  private var visibleTurns: [ExecutionTurn] {
+    showCommentTurns ? allGoalTurns : allGoalTurns.filter { $0.source != "comment" }
+  }
+  private var turnsByComment: [String: ExecutionTurn] {
+    var map: [String: ExecutionTurn] = [:]
+    for t in allGoalTurns {
+      if let cid = t.commentId, map[cid] == nil { map[cid] = t }
+    }
+    return map
+  }
+  private var discussions: [Entry] {
+    data.comments.filter {
+      $0.goal == goal.id && $0.thread == nil && (thread == nil || $0.turnId == thread)
+    }
+  }
+  private var openDiscussions: [Entry] { discussions.filter { $0.resolved != 1 } }
+  private var responses: [String: [Entry]] {
+    Dictionary(
+      grouping: data.comments.filter { $0.goal == goal.id && $0.thread != nil },
+      by: { $0.thread ?? "" })
+  }
+  private var activeReplying: String {
+    guard !replying.isEmpty, openDiscussions.contains(where: { $0.id == replying }) else {
+      return ""
+    }
+    return replying
+  }
+  private var commentHint: String {
+    if !activeReplying.isEmpty,
+      let last = data.comments.last(where: {
+        $0.thread == activeReplying || $0.id == activeReplying
+      })
+    {
+      return last.replyHint
+    }
+    return thread == nil ? tr("添加评论…") : tr("评论本轮…")
+  }
+  private var recipient: String {
+    if goal.busy == true { return tr("本轮结束后发给 %@", goal.label) }
+    if !goal.hasSession { return tr("发送并启动 %@", goal.label) }
+    return goal.isResting ? tr("发给 %@ 并恢复", goal.label) : tr("发给 %@", goal.label)
+  }
+  private var showComposer: Bool {
+    guard !goal.isArchived else { return false }
+    return thread == nil ? section == .comments : turnSection == .comments
+  }
+  private var showArchivedBanner: Bool {
+    goal.isArchived && (thread == nil ? section == .comments : turnSection == .comments)
+  }
+  private var reminderText: String? {
+    guard !goal.isArchived, goal.minutes > 0 else { return nil }
+    let detail: String
+    if goal.isActive && goal.busy == true {
+      detail = tr("本轮结束后计时")
+    } else if goal.isActive, let next = goal.next, next > 0 {
+      let time = Date(timeIntervalSince1970: next).formatted(
+        .dateTime.hour().minute().locale(Preferences.shared.locale))
+      detail = tr("下次 %@", time)
+    } else if goal.isActive && !goal.hasSession {
+      detail = tr("执行后开始提醒")
+    } else {
+      detail = tr("提醒已暂停")
+    }
+    let sep = Preferences.shared.language == .english ? ", " : "，"
+    return tr("每 %@ 分钟", goal.minutes) + sep + detail
+  }
+
+  private func groupedByDay(_ turns: [ExecutionTurn]) -> [DayGroup] {
+    let locale = Preferences.shared.locale
+    let currentYear = Calendar.current.component(.year, from: Date())
+    let sorted = turns.sorted {
+      $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp : $0.turn > $1.turn
+    }
+    var order: [String] = []
+    var buckets: [String: [ExecutionTurn]] = [:]
+    for turn in sorted {
+      let date = Date(timeIntervalSince1970: turn.timestamp)
+      let year = Calendar.current.component(.year, from: date)
+      let label =
+        year == currentYear
+        ? date.formatted(.dateTime.month().day().locale(locale))
+        : date.formatted(.dateTime.year().month().day().locale(locale))
+      if buckets[label] == nil { order.append(label) }
+      buckets[label, default: []].append(turn)
+    }
+    return order.map { DayGroup(id: $0, label: $0, turns: buckets[$0] ?? []) }
+  }
+
+  var body: some View {
+    let currentTurn = thread.flatMap { id in data.turns.first { $0.id == id } }
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        if let approval = goal.approval { authorization(approval) }
+        if thread != nil {
+          if let entry = currentTurn {
+            turnDetail(entry)
+          } else {
+            Text(tr("暂无执行记录"))
+              .font(.subheadline).foregroundStyle(.inkTertiary)
+              .padding(.vertical, Deernova.space6)
+          }
+        } else {
+          goalRoot
+        }
+      }
+      .padding(.horizontal, Deernova.pageMargin)
+      .padding(.bottom, Deernova.space6)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    .background(.surface)
+    .navigationTitle(currentTurn.map { tr("第 %@ 轮", $0.turn) } ?? goal.title)
+    .navigationBarTitleDisplayMode(.inline)
+    .toolbar {
+      if thread == nil {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          if goal.busy == true {
+            Button {
+              board.action("/goals/pause", ["id": goal.id])
+            } label: {
+              Image(systemName: "stop").font(.subheadline).foregroundStyle(.danger)
+            }
+            .accessibilityLabel(goal.minutes > 0 ? tr("停止本轮并暂停提醒") : tr("停止本轮"))
+            .disabled(board.working)
+          } else if goal.isArchived {
+            Button {
+              board.action("/goals/unarchive", ["id": goal.id])
+            } label: {
+              Image(systemName: "arrow.uturn.backward").font(.subheadline).foregroundStyle(.ink)
+            }
+            .accessibilityLabel(tr("取消归档"))
+            .disabled(board.working)
+          } else if ready {
+            Button {
+              board.action("/goals/start", ["id": goal.id])
+            } label: {
+              Image(systemName: "play").font(.subheadline).foregroundStyle(.ink)
+            }
+            .accessibilityLabel(
+              goal.isActive ? tr("立即运行") : !goal.hasSession ? tr("开始") : tr("恢复")
+            )
+            .disabled(board.working)
+          }
+          Menu {
+            if !goal.isArchived {
+              Button {
+                editing = true
+              } label: {
+                Label(tr("编辑目标"), systemImage: "pencil")
+              }
+              if goal.isActive && goal.busy != true {
+                Button {
+                  board.action("/goals/pause", ["id": goal.id])
+                } label: {
+                  Label(tr("暂停提醒"), systemImage: "pause")
+                }
+              }
+              if goal.isResting && ready {
+                Button {
+                  board.action("/goals/start", ["id": goal.id])
+                } label: {
+                  Label(tr("恢复"), systemImage: "play")
+                }
+              }
+              Divider()
+              Button {
+                archiveConfirm = true
+              } label: {
+                Label(tr("归档"), systemImage: "clock.arrow.circlepath")
+              }
+            } else {
+              Button {
+                board.action("/goals/unarchive", ["id": goal.id])
+              } label: {
+                Label(tr("取消归档"), systemImage: "arrow.uturn.backward")
+              }
+            }
+            Divider()
+            Button(role: .destructive) {
+              deleteConfirm = true
+            } label: {
+              Label(tr("删除目标"), systemImage: "trash")
+            }
+          } label: {
+            Image(systemName: "ellipsis")
+          }
+          .accessibilityLabel(tr("目标操作"))
+          .disabled(board.working)
+        }
+      }
+    }
+    .sheet(isPresented: $editing) {
+      if let project {
+        GoalForm(board: board, project: project, agents: data.agents, goal: goal) { _ in
+          editing = false
+        }
+      }
+    }
+    .confirmationDialog(
+      tr("归档会停止执行和提醒，保留全部历史记录供只读查阅。"), isPresented: $archiveConfirm, titleVisibility: .visible
+    ) {
+      Button(tr("归档")) { board.action("/goals/archive", ["id": goal.id]) }
+    }
+    .confirmationDialog(
+      tr("删除后将永久清除该目标的全部执行记录和评论，无法恢复。"), isPresented: $deleteConfirm, titleVisibility: .visible
+    ) {
+      Button(tr("确认删除"), role: .destructive) {
+        Task {
+          var deleted = false
+          await board.perform {
+            try await board.api.write("/goals/delete", ["id": goal.id])
+            deleted = true
+          }
+          if deleted { onDeleted() }
+        }
+      }
+    }
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if showComposer {
+        CommentComposer(
+          board: board,
+          goal: goal,
+          thread: thread,
+          text: $commentText,
+          drafts: commentDrafts,
+          replying: Binding(get: { activeReplying }, set: { replying = $0 }),
+          replySource: data.comments.first(where: { $0.id == activeReplying }).map {
+            $0.quote ?? $0.body
+          },
+          commentHint: commentHint,
+          recipient: recipient,
+          focusTick: focusTick
+        )
+      } else if showArchivedBanner {
+        HStack(spacing: Deernova.space2) {
+          Text(tr("已归档目标为只读，取消归档后可继续讨论"))
+            .font(.caption).foregroundStyle(.inkTertiary)
+          Spacer(minLength: 0)
+          Button(tr("取消归档")) {
+            board.action("/goals/unarchive", ["id": goal.id])
+          }
+          .font(.caption.weight(.medium)).foregroundStyle(Color.link)
+          .disabled(board.working)
+        }
+        .padding(.horizontal, Deernova.pageMargin).padding(.vertical, Deernova.space3)
+        .background(.surface)
+        .overlay(alignment: .top) { Divider() }
+      }
+    }
+  }
+
+  @ViewBuilder private var goalRoot: some View {
+    goalSummary
+    if !goal.error.isEmpty {
+      HStack(alignment: .top, spacing: Deernova.space2) {
+        Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
+        Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        if !goal.isArchived && goal.busy != true && ready {
+          Button {
+            board.action("/goals/start", ["id": goal.id])
+          } label: {
+            Label(tr("重试"), systemImage: "arrow.clockwise")
+              .font(.footnote.weight(.medium))
+          }
+          .buttonStyle(.plain)
+          .disabled(board.working)
+        }
+      }
+      .foregroundStyle(.danger)
+      .padding(Deernova.space3)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
+      .padding(.bottom, Deernova.space3)
+    } else if !ready && goal.busy != true && !goal.isArchived {
+      Text(tr("执行前，请先在电脑上安装并登录 %@。", goal.label))
+        .font(.footnote).foregroundStyle(.inkSecondary)
+        .padding(.bottom, Deernova.space3)
+    }
+    UnderlineTabBar(
+      items: [
+        UnderlineTab(.turns, title: tr("执行记录"), count: visibleTurns.count),
+        UnderlineTab(.comments, title: tr("评论"), count: openDiscussions.count),
+      ],
+      selection: $section
+    )
+    .padding(.bottom, Deernova.space2)
+
+    if section == .turns {
+      turnsList
+    } else {
+      commentsList
+    }
+  }
+
+  private var goalSummary: some View {
+    let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return VStack(alignment: .leading, spacing: Deernova.space2) {
+      if !promptText.isEmpty {
+        CollapsibleText(text: promptText, lineLimit: 2)
+      }
+      if let atts = goal.attachments, !atts.isEmpty {
+        SavedAttachmentStrip(api: board.api, items: atts)
+      }
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Deernova.space2) {
+          summaryAgentMeta
+          Spacer(minLength: Deernova.space2)
+          summaryReminder
+        }
+        VStack(alignment: .leading, spacing: Deernova.space1) {
+          summaryAgentMeta
+          summaryReminder
+        }
+      }
+    }
+    .padding(.top, Deernova.space3)
+    .padding(.bottom, Deernova.space2)
+  }
+
+  private var summaryAgentMeta: some View {
+    HStack(spacing: Deernova.space2) {
+      HStack(spacing: 5) {
+        if goal.stateKind == .running {
+          ProgressView().controlSize(.mini).tint(.brand)
+        } else {
+          Circle().fill(goal.stateTone).frame(width: 6, height: 6)
+        }
+        Text(goal.stateLabel)
+      }
+      .font(.caption.weight(.medium))
+      .foregroundStyle(goal.stateTone)
+      .fixedSize()
+      HStack(spacing: 4) {
+        Mark(agentLogoName(goal.agent), size: 12)
+        Text(goal.modelName.map { "\(goal.label) / \($0)" } ?? goal.label).lineLimit(1)
+      }
+      .font(.caption).foregroundStyle(.inkTertiary)
+    }
+  }
+
+  @ViewBuilder private var summaryReminder: some View {
+    if let reminderText {
+      Button {
+        editing = true
+      } label: {
+        HStack(spacing: 4) {
+          Image(systemName: "bell").font(.caption2)
+          Text(reminderText).lineLimit(1)
+        }
+        .font(.caption).monospacedDigit()
+        .foregroundStyle(goal.scheduled ? .inkSecondary : .inkTertiary)
+      }
+      .buttonStyle(.plain)
+      .fixedSize()
+    }
+  }
+
+  @ViewBuilder private var turnsList: some View {
+    let linked = Dictionary(
+      grouping: openDiscussions.filter { $0.turnId != nil }, by: { $0.turnId ?? "" })
+    if !commentTurns.isEmpty {
+      HStack {
+        Spacer(minLength: 0)
+        Button {
+          showCommentTurns.toggle()
+        } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "text.bubble").font(.caption2)
+            Text("\(tr("含评论")) (\(commentTurns.count))")
+          }
+          .font(.caption.weight(showCommentTurns ? .medium : .regular)).monospacedDigit()
+          .foregroundStyle(showCommentTurns ? .ink : .inkTertiary)
+          .padding(.vertical, 4)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+      }
+    }
+    if visibleTurns.isEmpty {
+      VStack(alignment: .leading, spacing: Deernova.space2) {
+        Text(commentTurns.isEmpty ? tr("暂无执行记录") : tr("暂无目标推进记录"))
+          .font(.subheadline).foregroundStyle(.inkTertiary)
+        if !commentTurns.isEmpty {
+          Button(tr("显示 %@ 条评论执行", commentTurns.count)) {
+            showCommentTurns = true
+          }
+          .font(.footnote).foregroundStyle(Color.link)
+        }
+      }
+      .padding(.vertical, Deernova.space4)
+    } else {
+      ForEach(groupedByDay(visibleTurns)) { group in
+        Text(group.label)
+          .font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
+          .padding(.top, Deernova.space3).padding(.bottom, Deernova.space1)
+        Divider()
+        ForEach(group.turns) { item in
+          TurnRow(item: item, goal: goal, count: linked[item.id]?.count ?? 0)
+          if item.id != group.turns.last?.id { Divider() }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var commentsList: some View {
+    let replies = responses
+    let closed = discussions.filter { $0.resolved == 1 }
+    let byComment = turnsByComment
+    if !closed.isEmpty {
+      DisclosureGroup(tr("已解决 %@", closed.count)) {
+        ForEach(closed) { item in
+          discussion(item, replies[item.id] ?? [], byComment)
+          if item.id != closed.last?.id { Divider() }
+        }
+      }
+      .font(.footnote).foregroundStyle(.inkSecondary)
+      .padding(.vertical, Deernova.space2)
+      Divider()
+    }
+    if openDiscussions.isEmpty && closed.isEmpty {
+      Text(thread == nil ? tr("这个目标还没有评论") : tr("本轮还没有评论"))
+        .foregroundStyle(.inkTertiary).font(.subheadline)
+        .padding(.vertical, Deernova.space6)
+    }
+    ForEach(openDiscussions) { root in
+      discussion(root, replies[root.id] ?? [], byComment)
+      if root.id != openDiscussions.last?.id { Divider() }
+    }
+  }
+
+  @ViewBuilder private func discussion(
+    _ item: Entry, _ replies: [Entry], _ byComment: [String: ExecutionTurn]
+  ) -> some View {
+    let source = item.turnId.flatMap { id in data.turns.first { $0.id == id }?.title }
+    CommentThread(
+      board: board, goal: goal, root: item, context: thread == nil ? source : nil,
+      replies: replies, turnsByComment: byComment,
+      reply: {
+        replying = item.id
+        focusTick += 1
+      }
+    )
+  }
+
+  @ViewBuilder private func turnDetail(_ entry: ExecutionTurn)
+    -> some View
+  {
+    HStack(spacing: Deernova.space3) {
+      Text(entry.sourceLabel)
+      Text(entry.outcome).foregroundStyle(entry.tone)
+      if let elapsed = entry.elapsedText {
+        Text(elapsed)
+      }
+      Spacer(minLength: 0)
+      EntryTime(created: entry.timestamp)
+    }
+    .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+    .padding(.top, Deernova.space3)
+    .padding(.bottom, Deernova.space1)
+
+    UnderlineTabBar(
+      items: [
+        UnderlineTab(.body, title: tr("执行记录")),
+        UnderlineTab(.tools, title: tr("执行过程"), count: entry.callCount),
+        UnderlineTab(.comments, title: tr("评论"), count: openDiscussions.count),
+      ],
+      selection: $turnSection
+    )
+    .padding(.bottom, Deernova.space3)
+
+    switch turnSection {
+    case .body:
+      let canRetry =
+        entry.id == allGoalTurns.first?.id
+        && (entry.status == "failed" || entry.status == "interrupted")
+        && !goal.isArchived && goal.busy != true && ready
+      TurnBody(
+        item: entry,
+        onOpenTools: { turnSection = .tools },
+        onRetry: canRetry
+          ? {
+            board.action("/goals/start", ["id": goal.id])
+            dismiss()
+          } : nil,
+        retrying: board.working
+      ).padding(.bottom, Deernova.space4)
+    case .tools:
+      ToolTimeline(board: board, entry: entry).id(entry.id)
+        .padding(.bottom, Deernova.space4)
+    case .comments:
+      commentsList
+    }
+  }
+
+  private func authorization(_ approval: Approval) -> some View {
+    VStack(alignment: .leading, spacing: Deernova.space2) {
+      HStack(spacing: 6) {
+        Circle().fill(.warning).frame(width: 7, height: 7)
+        Text(tr("请求授权")).font(.subheadline.weight(.semibold))
+      }
+      Text(approval.title).font(.footnote).textSelection(.enabled)
+        .padding(Deernova.space2)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
+      HStack(spacing: Deernova.space2) {
+        ForEach(approval.options, id: \.optionId) { opt in
+          let primary = opt.kind == "allow_once"
+          Button {
+            board.action(
+              "/permission", ["id": goal.id, "request": approval.id, "option": opt.optionId])
+          } label: {
+            Text(
+              primary ? tr("仅允许这次") : opt.kind == "reject_once" ? tr("拒绝这次") : opt.name
+            )
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .foregroundStyle(primary ? .onAccent : .ink)
+            .background(primary ? Color.ink : Color.surfaceRaised, in: Capsule())
+          }.buttonStyle(.plain).disabled(board.working)
+        }
+      }
+    }
+    .padding(Deernova.space3)
+    .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
+    .padding(.top, Deernova.space2)
+  }
+}
+
+private struct CommentComposer: View {
+  let board: Board
+  let goal: Goal
+  let thread: String?
+  @Binding var text: String
+  @Bindable var drafts: AttachmentDrafts
+  @Binding var replying: String
+  let replySource: String?
+  let commentHint: String
+  let recipient: String
+  let focusTick: Int
+  @State private var dismissedMentionAt: Int?
+  @FocusState private var composing: Bool
+
+  private var hasDraftContent: Bool {
+    !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.items.isEmpty
+  }
+
+  private var activeMention: ActiveMentionMatch? {
+    guard let match = activeMentionMatch(in: text) else { return nil }
+    if dismissedMentionAt == match.startOffset { return nil }
+    return match
+  }
+
+  private var mentionAttachments: [MentionAttachmentItem] {
+    var list: [MentionAttachmentItem] = drafts.items.map {
+      MentionAttachmentItem(id: $0.id.uuidString, name: $0.name, isImage: $0.isImage)
+    }
+    for att in goal.attachments ?? [] {
+      list.append(
+        MentionAttachmentItem(id: "goal:\(att.id)", name: att.displayName, isImage: att.isImage))
+    }
+    return list
+  }
+
+  var body: some View {
+    VStack(spacing: Deernova.space2) {
+      if let match = activeMention {
+        MentionSuggestBar(
+          api: board.api,
+          projectId: goal.project,
+          cwd: goal.execution?.cwd ?? "",
+          query: match.query,
+          attachments: mentionAttachments,
+          onSelect: { path in
+            applyMention(path, to: &text)
+            dismissedMentionAt = nil
+          },
+          onDismiss: {
+            dismissedMentionAt = match.startOffset
+          }
+        )
+      }
+      if let source = replySource {
+        HStack(spacing: Deernova.space2) {
+          Text(source).font(.caption).foregroundStyle(.inkSecondary).lineLimit(1)
+          Spacer()
+          Button {
+            replying = ""
+          } label: {
+            Image(systemName: "xmark").font(.caption).foregroundStyle(.inkTertiary)
+              .frame(width: 32, height: 32)
+          }.accessibilityLabel(tr("取消回复"))
+        }
+        .padding(.leading, Deernova.space3)
+        .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
+      }
+      DraftAttachmentStrip(
+        api: nil,
+        existing: [],
+        drafts: drafts.items,
+        onRemoveExisting: nil,
+        onRemoveDraft: drafts.remove
+      )
+      if let fileError = drafts.error {
+        Text(fileError)
+          .font(.caption).foregroundStyle(.danger)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, Deernova.space2)
+      }
+      if composing || hasDraftContent {
+        Text(recipient).font(.caption).foregroundStyle(.inkTertiary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Deernova.space2)
+      }
+      HStack(alignment: .bottom, spacing: Deernova.space1) {
+        let remaining = max(0, maxUploadAttachments - drafts.items.count)
+        Menu {
+          Button {
+            drafts.pickingPhotos = true
+          } label: {
+            Label(tr("选择照片"), systemImage: "photo")
+          }
+          Button {
+            drafts.pickingFiles = true
+          } label: {
+            Label(tr("选择文件"), systemImage: "paperclip")
+          }
+        } label: {
+          Image(systemName: "plus")
+            .font(.body)
+            .foregroundStyle(remaining > 0 ? .inkSecondary : .inkTertiary)
+            .frame(width: 34, height: 36)
+            .contentShape(.rect)
+        }
+        .disabled(board.working || remaining == 0)
+        .padding(.leading, Deernova.space1)
+        .accessibilityLabel(tr("添加文件"))
+
+        TextField(commentHint, text: $text, axis: .vertical)
+          .font(.callout)
+          .lineLimit(1...5).focused($composing)
+          .padding(.vertical, 8).padding(.leading, Deernova.space1).frame(minHeight: 36)
+
+        Button {
+          dismissedMentionAt = nil
+          insertMentionTrigger(into: &text)
+          composing = true
+        } label: {
+          Image(systemName: "at")
+            .font(.subheadline)
+            .foregroundStyle(.inkSecondary)
+            .frame(width: 32, height: 36)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(board.working)
+        .accessibilityLabel(tr("引用文件"))
+
+        let allowed = !board.working && hasDraftContent
+        Button {
+          comment()
+        } label: {
+          Image(systemName: "arrow.up")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(allowed ? Color.onAccent : Color.inkTertiary)
+            .frame(width: 30, height: 30)
+            .background(allowed ? Color.ink : Color.canvas, in: Circle())
+            .frame(width: 36, height: 36).contentShape(.rect)
+        }.accessibilityLabel(recipient).buttonStyle(.plain).disabled(!allowed)
+      }
+      .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.composerRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: Deernova.composerRadius).strokeBorder(
+          .line, lineWidth: Deernova.strokeLine
+        ).allowsHitTesting(false)
+      }
+    }
+    .padding(.horizontal, Deernova.space3).padding(.vertical, Deernova.space2)
+    .background(.surface)
+    .overlay(alignment: .top) { Divider() }
+    .onChange(of: focusTick) { _, _ in
+      composing = true
+    }
+    .onChange(of: text) { _, newValue in
+      if let dismissed = dismissedMentionAt,
+        activeMentionMatch(in: newValue)?.startOffset != dismissed
+      {
+        dismissedMentionAt = nil
+      }
+    }
+    .attachmentPickers(drafts, existingCount: 0)
+  }
+
+  private func comment() {
+    let content = text
+    let targetReply = replying
+    let pendingItems = drafts.items
+    let sentIds = Set(pendingItems.map(\.id))
+    Task {
+      await board.perform {
+        let uploads = await encodeDraftUploads(pendingItems)
+        let fields = Comment(
+          id: goal.id, body: content, turnId: thread ?? "", thread: targetReply,
+          attachments: uploads.isEmpty ? nil : uploads)
+        let reply: Reply = try await board.api.post("/comments", body: fields)
+        if text == content { text = "" }
+        if replying == targetReply { replying = "" }
+        drafts.remove(ids: sentIds)
+        board.notice = reply.warning.map(Preferences.shared.language.diagnostic)
+      }
+    }
+  }
+
+  private struct Comment: Encodable, Sendable {
+    let id, body, turnId: String
+    let thread: String
+    let attachments: [FileUpload]?
+    let send = true
+  }
+  private struct Reply: Decodable { let warning: String? }
+}

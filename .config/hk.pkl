@@ -1,0 +1,61 @@
+// one:begin config/schema
+amends "package://github.com/jdx/hk/releases/download/v2.0.0/hk@2.0.0#/Config.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.0.0/hk@2.0.0#/Builtins.pkl"
+
+min_hk_version = "2.0.0"
+
+local one = read?("env:ONE_BINARY_PATH") ?? "one"
+
+// one:end config/schema
+// one:insert config
+
+// Shared by local checks, explicit fixes, and the pre-commit hook.
+steps {
+// one:begin steps/desktop:format
+  ["desktop:format"] = (Builtins.oxfmt) {
+    dir = "apps/desktop"
+    prefix = List("mise", "exec", "--", "pnpm", "exec")
+    exclude = List("**/.mise/**", "**/node_modules/**", "**/dist/**", "**/pnpm-lock.yaml", "**/package-lock.json")
+    check_list_files = null
+  }
+// one:end steps/desktop:format
+// one:begin steps/desktop:lint
+  ["desktop:lint"] = (Builtins.ox_lint) {
+    dir = "apps/desktop"
+    prefix = List("mise", "exec", "--", "pnpm", "exec")
+    exclude = List("**/.mise/**", "**/node_modules/**", "**/dist/**", "**/pnpm-lock.yaml", "**/package-lock.json")
+  }
+// one:end steps/desktop:lint
+// one:begin steps/server:format
+  ["server:format"] {
+    dir = "services/server"
+    glob = "**/*.go"
+    exclude = List("**/vendor/**")
+    check = new Command { argv = List("mise", "exec", "--", one, "__hook-gofmt", "--", "{{files}}") }
+    fix = new Command { argv = List("mise", "exec", "--", "gofmt", "-w", "--", "{{files}}") }
+  }
+// one:end steps/server:format
+// one:insert steps
+}
+
+hooks {
+// one:begin hooks/pre-commit
+  ["pre-commit"] {
+    fix = false
+    stage = false
+    stash = "git"
+  }
+// one:end hooks/pre-commit
+// one:begin hooks/commit-msg
+  ["commit-msg"] {
+    steps {
+      ["conventional-commit"] {
+        check = new Command { argv = List("hk", "util", "check-conventional-commit", "{{commit_msg_file}}") }
+      }
+    }
+  }
+// one:end hooks/commit-msg
+// one:insert hooks
+}
+
+// one:managed-v1 {"config/schema":"69e451bbf6d77cac6821e2d628f34e6849b9c4f9e26c88fb2aa723b0b9c0cf15","hooks/commit-msg":"2a04967bcb57cc3d30a4760383c24ff3a145195cce40e3bcd1fa0dd403a6756e","hooks/pre-commit":"c8099cef37636b3ffeae71149af8ed21fa2521539aab47a9abfa079bad7daf63","steps/desktop:format":"ae76edbc3588933f2bf6e0348c5ec5cddfab2ac193e23851c36c68bc9f34f6a8","steps/desktop:lint":"779df29f6de583002f8e781afd56a53bf3f2c6563f4cab91dbbf234f5fc147a0","steps/server:format":"8b53d9cf624562ef12a1757a7f66a89c16c4ff59bb3b0ef53a90624dafa8eb0e"}

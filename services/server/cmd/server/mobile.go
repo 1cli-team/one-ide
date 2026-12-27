@@ -33,6 +33,7 @@ import (
 type mobileServer struct {
 	sync.Mutex
 	server               *http.Server
+	retry                *time.Timer
 	legacyCertificate    bool
 	invite, problem, pin string
 	expires              time.Time
@@ -119,24 +120,56 @@ func identity(host string, saved []byte, paired bool) (tls.Certificate, []byte, 
 	return tls.Certificate{Certificate: [][]byte{der[0]}, PrivateKey: key, Leaf: leaf}, saved, err
 }
 
+var errMobileListen = errors.New("无法监听该地址，请检查网卡和端口")
+
 func (a *app) resumeMobile() {
 	var addr string
 	if a.db.QueryRow("SELECT address FROM mobile_listener WHERE enabled=1").Scan(&addr) == nil {
 		m := &a.mobile
 		m.Lock()
 		defer m.Unlock()
-		if err := a.startMobile(addr); err != nil {
-			m.problem = err.Error()
-		}
+		a.restoreMobile(addr, time.Second)
 	}
 }
+
+// Wi-Fi and VPN addresses may appear after the desktop starts. Retry only
+// the saved endpoint, never an alternate interface. Caller holds m.Lock().
+func (a *app) restoreMobile(address string, delay time.Duration) {
+	m := &a.mobile
+	err := a.startMobile(address)
+	if err == nil {
+		return
+	}
+	m.problem = err.Error()
+	if !errors.Is(err, errMobileListen) {
+		return
+	}
+	var retry *time.Timer
+	retry = time.AfterFunc(delay, func() {
+		m.Lock()
+		defer m.Unlock()
+		// Stop may have raced a callback already waiting for the lock.
+		if m.retry != retry || a.ctx.Err() != nil {
+			return
+		}
+		m.retry = nil
+		a.restoreMobile(address, min(2*delay, 30*time.Second))
+	})
+	m.retry = retry
+}
+
 func (a *app) stopMobile() {
 	m := &a.mobile
 	m.Lock()
 	defer m.Unlock()
 	m.close()
 }
+
 func (m *mobileServer) close() {
+	if m.retry != nil {
+		m.retry.Stop()
+		m.retry = nil
+	}
 	if m.server != nil {
 		m.server.Close()
 		m.server = nil
@@ -149,14 +182,17 @@ func (m *mobileServer) close() {
 // Caller holds m.Lock().
 func (a *app) startMobile(address string) error {
 	m := &a.mobile
-	if m.server != nil {
+	if m.server != nil || m.retry != nil {
 		return errors.New("请先关闭当前连接")
 	}
 	endpoint, err := netip.ParseAddrPort(address)
-	if err != nil || endpoint.Port() < 1024 || !slices.Contains(mobileHosts(), endpoint.Addr().String()) {
+	if err != nil || endpoint.Port() < 1024 || !privateIP(endpoint.Addr()) {
 		return errors.New("请选择本机可用的内网地址和 1024 到 65535 的端口")
 	}
 	host := endpoint.Addr().String()
+	if !slices.Contains(mobileHosts(), host) {
+		return errMobileListen
+	}
 	var saved []byte
 	var previous string
 	var paired bool
@@ -172,7 +208,7 @@ func (a *app) startMobile(address string) error {
 	}
 	ln, err := net.Listen("tcp4", address)
 	if err != nil {
-		return fmt.Errorf("无法监听该地址，请检查网卡和端口：%w", err)
+		return fmt.Errorf("%w：%w", errMobileListen, err)
 	}
 	tx, err := a.db.Begin()
 	if err != nil {
@@ -224,7 +260,7 @@ func (a *app) mobileStatus() (object, error) {
 	var address string
 	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
 	return object{
-		"hosts": mobileHosts(), "address": address, "running": m.server != nil,
+		"hosts": mobileHosts(), "address": address, "running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
 		"inviting": m.invite != "" && time.Now().Before(m.expires),
 	}, nil

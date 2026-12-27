@@ -214,8 +214,24 @@ try {
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
   const reserve = createServer().listen(0, "127.0.0.1");
   await once(reserve, "listening");
-  const address = "127.0.0.1:" + reserve.address().port;
+  const port = reserve.address().port;
+  const address = "127.0.0.1:" + port;
   await new Promise((resolve) => reserve.close(resolve));
+  async function restartWithBusyPort(whileWaiting) {
+    await stopServer();
+    reserve.listen(port, "127.0.0.1");
+    await once(reserve, "listening");
+    try {
+      await boot();
+      const pending = await request("/mobile");
+      assert.equal(pending.address, address);
+      assert.equal(pending.running, false);
+      assert.equal(pending.retrying, true);
+      return await whileWaiting();
+    } finally {
+      await new Promise((resolve) => reserve.close(resolve));
+    }
+  }
   await request("/mobile/start", { path: address });
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
@@ -743,9 +759,12 @@ createInterface({input:process.stdin}).on('line',line=>{
   }
   await request("/goals/archive", { id });
   const lastView = await phoneAPI("/state");
-  await stopServer();
-  await boot();
-  const persisted = await request("/state");
+  // The desktop can open while the phone port is still occupied. The paired
+  // Android client must reconnect without a new invitation once it is free.
+  const persisted = await restartWithBusyPort(() => request("/state"));
+  const restored = await waitFor((s) => s.running, "/mobile");
+  assert.equal(restored.address, address);
+  assert.equal(restored.retrying, false);
   assert.equal((await phoneAPI("/state?since=" + lastView.mobile.revision)).goals[0].id, id);
   assert.equal(persisted.goals[0].status, "archived");
   await assert.rejects(
@@ -957,7 +976,12 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   await request("/mobile/revoke", { id: deviceID });
   assert.equal((await androidRequest("/state")).status, 401);
-  await request("/mobile/stop", {});
+  await restartWithBusyPort(() => request("/mobile/stop", {}));
+  assert.equal((await request("/mobile")).retrying, false);
+  // The next startup must respect the user's decision even with the port free.
+  await stopServer();
+  await boot();
+  assert.equal((await request("/mobile")).running, false);
   await assert.rejects(androidRequest("/state"));
   passed(
     "Save a phone draft in a subfolder and edit it on desktop without starting the agent or timer",

@@ -8,6 +8,7 @@ import { Action, Button, Choice, date, Problem, Reveal } from "../ui";
 type Status = {
 	hosts: string[];
 	running: boolean;
+	retrying: boolean;
 	inviting: boolean;
 	legacyCertificate: boolean;
 	address: string;
@@ -32,7 +33,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 		queryKey: ["mobile"],
 		enabled: active || !!invite,
 		queryFn: () => api<Status>("/mobile"),
-		refetchInterval: invite ? 1500 : false,
+		refetchInterval: (query) => (invite || query.state.data?.retrying ? 1500 : false),
 	});
 	const data = status.data;
 	const [saved, previous] = data?.address.split(":") ?? [];
@@ -121,19 +122,23 @@ export function MobileSettings({ active }: { active: boolean }) {
 						<span />
 					</div>
 				)}
-				{data?.running ? (
+				{data?.running || data?.retrying ? (
 					<div className="line">
 						<div className="networkStatus">
-							<h2>{tr("%@已开启", tr(network(saved)))}</h2>
+							<h2 aria-live="polite">
+								{data.retrying ? tr("正在等待网络或端口恢复") : tr("%@已开启", tr(network(saved)))}
+							</h2>
 							<small>https://{data.address}</small>
 						</div>
-						<button
-							className="primary"
-							disabled={manage.isPending || !!invite}
-							onClick={() => manage.mutate("invite")}
-						>
-							{tr("配对手机")}
-						</button>
+						{data.running && (
+							<button
+								className="primary"
+								disabled={manage.isPending || !!invite}
+								onClick={() => manage.mutate("invite")}
+							>
+								{tr("配对手机")}
+							</button>
+						)}
 						<button disabled={manage.isPending} onClick={() => manage.mutate("stop")}>
 							{tr("关闭连接")}
 						</button>
@@ -206,10 +211,13 @@ export function MobileSettings({ active }: { active: boolean }) {
 							: tr("请关闭并重新开启连接以更新旧证书，再配对安卓手机。")}
 					</small>
 				)}
-				{!data?.running && !!data?.devices.length && data.address !== address && (
-					<small>{tr("更换地址或端口后，所有手机都需要重新配对。")}</small>
-				)}
-				{data?.problem && (
+				{!data?.running &&
+					!data?.retrying &&
+					!!data?.devices.length &&
+					data.address !== address && (
+						<small>{tr("更换地址或端口后，所有手机都需要重新配对。")}</small>
+					)}
+				{data?.problem && !data.retrying && (
 					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{invite && data?.inviting && (

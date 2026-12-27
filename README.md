@@ -4,7 +4,7 @@
 
 # One IDE
 
-**Run coding agents on your Mac. Follow their work from your iPhone.**
+**Guide your projects with long-term goals. Keep your attention on the decisions that matter.**
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -13,16 +13,28 @@
 [![ACP agents](https://img.shields.io/badge/ACP-Codex_%C2%B7_Claude_%C2%B7_Antigravity-EA580C)](apps/desktop/README.md)
 [![MemoryH](https://img.shields.io/badge/MemoryH-MCP-11786B)](https://github.com/dumboai-studio/MemoryH)
 
-[Download](#download) · [Quick start](#quick-start) · [Pair an iPhone](#pair-an-iphone) · [Build from source](#build-from-source)
+[One goal over time](#one-goal-over-time) · [Download](#download) · [Quick start](#quick-start) · [Pair an iPhone](#pair-an-iphone) · [Build from source](#build-from-source)
 
 </div>
 
+One IDE is a workspace for **long-horizon development** with coding agents. Work is organized by **project → goal → turn**. You decide what should improve and how to measure it. Each goal has its own agent session. With reminders enabled, the agent revisits that goal over days or weeks without a fresh prompt from you each time.
+
+**Come back to the project on your own schedule.** Even days later, you can open a goal and see what changed, why, and what still needs a decision. Comment directly on a finding to steer the next turn without searching old chats or explaining the project again.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/en-dark.png">
-  <img src="docs/images/en-light.png" width="100%" alt="An example project in One IDE. Codex investigates slow map loading and answers a follow-up about offline use.">
+  <img src="docs/images/en-light.png" width="100%" alt="The Speed up the map goal in the sample project atlas. The first turn finds that only 6 of 48 requested trails are visible. A comment asks about offline access.">
 </picture>
 
-One IDE keeps a **goal**, its agent session, and the decisions behind each change together. Open a local folder, give Codex, Claude, or Antigravity a task, and follow up on a specific turn. The Mac runs the agent and keeps the history. A paired iPhone can review the work and answer permission requests.
+## One goal over time
+
+In the sample project `atlas` above, *Speed up the map* and *Review offline sync* are separate goals. Today you're looking at the first one. Can people see the map sooner and still have every trail available offline?
+
+1. **Find the bottleneck.** In the first turn, Codex finds that the map requests 48 trails when only 6 are visible. The other 42 downloads could wait. No code has changed yet, so the speedup is still unknown.
+2. **Make the trade-off explicit.** You ask “Would this still work offline?” alongside the proposal. You decide to change only the initial online request and keep the full offline download.
+3. **Check the outcome.** In the next turn, ask the agent to make the change, compare time to first visible trail under the same network conditions, then open a downloaded map offline. Use the results to decide whether to keep improving, pause, or archive the goal.
+
+The **Execution log** keeps the findings and summary for each turn. Open **Process** when you want to check the commands and output behind a number. Your Mac runs the agent. A paired iPhone lets you review progress, comment, and respond to permission requests.
 
 ## Download
 
@@ -38,15 +50,15 @@ To check a download, run `shasum -a 256 <filename>` and compare the result with 
 
 ## Quick start
 
-1. Open a trusted project folder on your Mac. In **Settings → Local agents**, install an agent and sign in with its provider.
-2. Choose **New goal** and select the agent, working directory, and permissions. Turn off **Reminders** for a single run. By default, the next run starts 30 minutes after the last one ends.
-3. Try this prompt in a repository you know, then choose **Create and run**.
+1. Open a trusted project folder on your Mac. In **Settings → Local agents**, install Codex, Claude, or Antigravity and sign in.
+2. Choose **New goal** and select the agent, working directory, and permissions. Name the outcome you want, such as *Speed up the map*. In the prompt, describe what to improve, what to preserve, and how to check the result.
 
-   > Trace one user action from the UI to its storage layer. List the files involved, explain where failures surface, and leave the code unchanged.
+   > Help people on mobile see the first trail sooner while keeping the full map available offline. Measure the current load time, identify the most promising change, and wait for my approval before editing code. After each change, repeat the measurement under the same conditions. Record the difference and anything you couldn't verify.
 
-4. Open the turn. **Execution log** shows key findings. **Process** shows tool inputs, outputs, and failures. Select a finding and ask “Which step would you measure first?” in a comment to continue the same session.
+3. Set **Reminders** before you select **Create and run**. By default, a new turn starts 30 minutes after the last one ends. For the **Reminder prompt**, try “Review the last measurements, make the next approved change, and record the new results.” Turn reminders off to start each turn yourself.
+4. When you return, select a proposal in the **Execution log** and comment “Approved. Change only the initial online request and keep the full offline download.” The comment continues the goal's session once the current turn finishes.
 
-Use `@` to reference project files or attachments. Comments wait for the current turn to finish. Pause a goal to stop execution and reminders, or archive it to keep a read-only history. Concurrent goals can edit the same files, so use separate worktrees for overlapping changes.
+Use `@` to reference files or attachments. Pause a goal to stop execution and reminders, or archive it to keep a read-only history. Concurrent goals can edit the same files, so use separate worktrees for overlapping changes.
 
 ## Pair an iPhone
 

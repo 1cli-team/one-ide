@@ -38,7 +38,7 @@ struct GoalPage: View {
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
-  @State private var showInfo = false
+  @State private var infoOverride: Bool?
   @State private var okrTarget: OKRTarget?
   @State private var scrollTarget: String?
   @State private var replying = ""
@@ -57,7 +57,6 @@ struct GoalPage: View {
     self.data = data
     self.thread = thread
     self.onDeleted = onDeleted
-    _showInfo = State(initialValue: !data.turns.contains { $0.goal == goal.id })
     _turnSection = State(initialValue: initialTools ? .tools : .body)
   }
 
@@ -387,7 +386,7 @@ struct GoalPage: View {
         .font(.footnote).foregroundStyle(.inkSecondary)
         .padding(.bottom, Deernova.space3)
     }
-    goalSummary
+    goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
       OKRBoard(goal: goal, turns: goalTurns) { target in
         replying = ""
@@ -413,7 +412,13 @@ struct GoalPage: View {
     }
   }
 
-  private var goalSummary: some View {
+  private func goalSummary(hasTurns: Bool) -> some View {
+    let showByDefault =
+      !hasTurns && goal.okr?.summary == nil && (goal.okr?.keyResults.isEmpty ?? true)
+    let showInfo = Binding(
+      get: { infoOverride ?? showByDefault },
+      set: { infoOverride = $0 }
+    )
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     return VStack(alignment: .leading, spacing: Deernova.space2) {
       ViewThatFits(in: .horizontal) {
@@ -427,7 +432,7 @@ struct GoalPage: View {
           summaryReminder
         }
       }
-      DisclosureGroup(isExpanded: $showInfo) {
+      DisclosureGroup(isExpanded: showInfo) {
         if !promptText.isEmpty {
           Text(promptText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }

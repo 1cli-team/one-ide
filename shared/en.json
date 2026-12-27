@@ -242,6 +242,8 @@
     "刷新网络地址": "Refresh addresses",
     "远程连接时，两端需接入同一私有网络，如 Tailscale。": "For remote access, connect both devices to the same private network, such as Tailscale.",
     "已配对的手机可查看全部项目、执行目标和批准 Agent 请求。": "Paired phones can see all projects, run goals and approve agent requests.",
+    "旧证书可能导致安卓配对失败。更新证书需先撤销所有设备的访问，再关闭并重新开启连接。所有手机都要重新配对。": "An older certificate may prevent Android pairing. To update it, revoke access for all devices, then turn the connection off and back on. All phones will need to pair again.",
+    "请关闭并重新开启连接以更新旧证书，再配对安卓手机。": "Turn the connection off and back on to update the certificate before pairing an Android phone.",
     "更换地址或端口后，所有手机都需要重新配对。": "Changing the address or port requires pairing all phones again.",
     "取消启动时自动连接": "Disable connection at startup",
     "One IDE 一次性配对二维码": "One-time pairing code for One IDE",

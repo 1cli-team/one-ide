@@ -9,6 +9,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -32,6 +33,7 @@ import (
 type mobileServer struct {
 	sync.Mutex
 	server               *http.Server
+	legacyCertificate    bool
 	invite, problem, pin string
 	expires              time.Time
 }
@@ -57,19 +59,22 @@ func mobileHosts() []string {
 
 const mobileCertLifetime = 365 * 24 * time.Hour
 
-// Preserve the QR fingerprint across restarts while the certificate is usable.
-func identity(host string, saved []byte) (tls.Certificate, []byte, error) {
+// Existing phones pin the exact leaf. Keep a valid legacy identity until
+// all devices have been unpaired, even when a newer client cannot parse it.
+func identity(host string, saved []byte, paired bool) (tls.Certificate, []byte, error) {
 	var der [2][]byte
+	var leaf *x509.Certificate
+	var err error
 	now := time.Now()
 	if len(saved) > 0 {
 		if err := json.Unmarshal(saved, &der); err != nil {
 			return tls.Certificate{}, nil, err
 		}
-		leaf, err := x509.ParseCertificate(der[0])
+		leaf, err = x509.ParseCertificate(der[0])
 		if err != nil {
 			return tls.Certificate{}, nil, err
 		}
-		if !now.Before(leaf.NotAfter) {
+		if !now.Before(leaf.NotAfter) || (!paired && len(leaf.Issuer.Names) == 0) {
 			saved = nil
 		}
 	}
@@ -85,13 +90,19 @@ func identity(host string, saved []byte) (tls.Certificate, []byte, error) {
 		start := now.Add(-time.Hour)
 		cert := &x509.Certificate{
 			SerialNumber: serial,
-			NotBefore:    start,
-			NotAfter:     start.Add(mobileCertLifetime),
-			IPAddresses:  []net.IP{net.ParseIP(host)},
-			KeyUsage:     x509.KeyUsageDigitalSignature,
-			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			// The subject also supplies the issuer of a self-signed leaf.
+			Subject:     pkix.Name{CommonName: "One IDE"},
+			NotBefore:   start,
+			NotAfter:    start.Add(mobileCertLifetime),
+			IPAddresses: []net.IP{net.ParseIP(host)},
+			KeyUsage:    x509.KeyUsageDigitalSignature,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}
 		der[0], err = x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+		if err != nil {
+			return tls.Certificate{}, nil, err
+		}
+		leaf, err = x509.ParseCertificate(der[0])
 		if err != nil {
 			return tls.Certificate{}, nil, err
 		}
@@ -105,7 +116,7 @@ func identity(host string, saved []byte) (tls.Certificate, []byte, error) {
 		}
 	}
 	key, err := x509.ParseECPrivateKey(der[1])
-	return tls.Certificate{Certificate: [][]byte{der[0]}, PrivateKey: key}, saved, err
+	return tls.Certificate{Certificate: [][]byte{der[0]}, PrivateKey: key, Leaf: leaf}, saved, err
 }
 
 func (a *app) resumeMobile() {
@@ -132,6 +143,7 @@ func (m *mobileServer) close() {
 	}
 	m.invite = ""
 	m.problem = ""
+	m.legacyCertificate = false
 }
 
 // Caller holds m.Lock().
@@ -147,13 +159,14 @@ func (a *app) startMobile(address string) error {
 	host := endpoint.Addr().String()
 	var saved []byte
 	var previous string
-	if err = a.db.QueryRow("SELECT address,identity FROM mobile_listener").Scan(&previous, &saved); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var paired bool
+	if err = a.db.QueryRow("SELECT address,identity,EXISTS(SELECT 1 FROM mobile_devices) FROM mobile_listener").Scan(&previous, &saved, &paired); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if previous != address {
 		saved = nil
 	}
-	cert, data, err := identity(host, saved)
+	cert, data, err := identity(host, saved, paired)
 	if err != nil {
 		return err
 	}
@@ -182,6 +195,7 @@ func (a *app) startMobile(address string) error {
 	}
 	pin := sha256.Sum256(cert.Certificate[0])
 	m.pin = base64.RawURLEncoding.EncodeToString(pin[:])
+	m.legacyCertificate = len(cert.Leaf.Issuer.Names) == 0
 	m.problem = ""
 	srv := &http.Server{Addr: address, ReadHeaderTimeout: 10 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 45 * time.Second, MaxHeaderBytes: 16384, ErrorLog: log.New(io.Discard, "", 0)}
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { a.mobileRequest(srv, w, r) })
@@ -209,7 +223,11 @@ func (a *app) mobileStatus() (object, error) {
 	}
 	var address string
 	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
-	return object{"hosts": mobileHosts(), "address": address, "running": m.server != nil, "problem": m.problem, "devices": devices, "inviting": m.invite != "" && time.Now().Before(m.expires)}, nil
+	return object{
+		"hosts": mobileHosts(), "address": address, "running": m.server != nil,
+		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
+		"inviting": m.invite != "" && time.Now().Before(m.expires),
+	}, nil
 }
 
 func (a *app) manageMobile(path string, p input) (any, error) {

@@ -30,10 +30,10 @@ android {
 
 preBuild.dependsOn(launcher)
 
+apply from: 'transport.gradle'
+
 dependencies {
     implementation 'androidx.activity:activity:1.9.3'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
-    implementation 'com.google.zxing:core:3.5.3'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 }

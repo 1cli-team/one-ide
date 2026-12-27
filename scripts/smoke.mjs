@@ -1,12 +1,21 @@
 // Run against a private desktop service and real One CLI. The disposable ACP
 // peer holds a turn open so the busy/idle reminder boundary is reproducible.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, execSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { request as https } from "node:https";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
 import { X509Certificate, createHash } from "node:crypto";
-import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+} from "node:fs";
+import { createInterface } from "node:readline";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,7 +29,99 @@ function passed(name) {
 
 const windows = process.platform === "win32";
 const home = mkdtempSync(join(tmpdir(), "one-ide-smoke-"));
-let server, url, token, db;
+let server, url, token, db, android;
+
+// Use the app's real QR decoder and HTTP client, without an emulator or Android SDK.
+// Only the PNG and workspace requests pass through stdin. The token stays in the JVM.
+function prepareAndroid() {
+  const dir = join(home, "phone");
+  const src = join(dir, "src/main/java/dev/onecli/ide");
+  mkdirSync(src, { recursive: true });
+  copyFileSync("apps/android/src/main/java/dev/onecli/ide/Desktop.java", join(src, "Desktop.java"));
+  copyFileSync("apps/android/transport.gradle", join(dir, "transport.gradle"));
+  writeFileSync(join(dir, "settings.gradle"), "rootProject.name = 'phone'");
+  writeFileSync(
+    join(dir, "build.gradle"),
+    `
+    plugins { id 'application' }
+    repositories { mavenCentral() }
+    apply from: 'transport.gradle'
+    // Android supplies org.json at runtime.
+    dependencies { implementation 'com.vaadin.external.google:android-json:0.0.20131108.vaadin1' }
+    application { mainClass = 'dev.onecli.ide.Phone' }
+  `,
+  );
+  writeFileSync(
+    join(src, "Phone.java"),
+    `
+    package dev.onecli.ide;
+    import com.google.zxing.*;
+    import com.google.zxing.common.HybridBinarizer;
+    import com.google.zxing.qrcode.QRCodeReader;
+    import java.io.*;
+    import java.util.Base64;
+    import javax.imageio.ImageIO;
+    import javax.net.ssl.SSLException;
+    import org.json.JSONObject;
+    import static java.nio.charset.StandardCharsets.UTF_8;
+
+    class Phone {
+      public static void main(String[] args) throws Exception {
+        ImageIO.setUseCache(false);
+        var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
+        var out = new PrintWriter(System.out, true, UTF_8);
+        String png = in.readLine();
+        if (png == null) return;
+        var qr = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
+        int w = qr.getWidth(), h = qr.getHeight();
+        var pixels = new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
+        String code = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText();
+        String[] wrong = code.split(":");
+        wrong[4] = (wrong[4].startsWith("A") ? "B" : "A") + wrong[4].substring(1);
+        try {
+          Desktop.pair(String.join(":", wrong), "Android");
+          throw new AssertionError("Incorrect certificate accepted");
+        } catch (SSLException expected) {}
+        try (var desktop = new Desktop(Desktop.pair(code, "Android"))) {
+          out.println("paired");
+          for (String line; (line = in.readLine()) != null;) {
+            var msg = new JSONObject(line);
+            try {
+              out.println(desktop.request(msg.getString("path"), msg.optString("body", null)));
+            } catch (java.net.ConnectException offline) { out.println("offline"); }
+          }
+        }
+      }
+    }
+  `,
+  );
+  execSync("gradle --no-daemon --max-workers=2 --quiet installDist", {
+    cwd: dir,
+    stdio: "inherit",
+  });
+  android = spawn(
+    "java",
+    [
+      "-Xmx128m",
+      "-Djava.awt.headless=true",
+      "-cp",
+      "build/install/phone/lib/*",
+      "dev.onecli.ide.Phone",
+    ],
+    {
+      cwd: dir,
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
+  const replies = createInterface({ input: android.stdout })[Symbol.asyncIterator]();
+  return async (line) => {
+    android.stdin.write(line + "\n");
+    const reply = await replies.next();
+    if (reply.done) throw Error("Android transport stopped unexpectedly");
+    if (reply.value === "offline") throw Error("Desktop offline");
+    return reply.value;
+  };
+}
 async function boot() {
   server = spawn(join("services", "server", "bin", windows ? "server.exe" : "server"), {
     env: { ...process.env, ONE_IDE_HOME: home, ONE_HOME: home + "/one" },
@@ -52,6 +153,7 @@ async function waitFor(predicate, path = "/state") {
 }
 
 try {
+  const exchange = prepareAndroid();
   await boot();
   assert.equal((await fetch(url + "/state")).status, 401);
   assert.equal(
@@ -99,15 +201,14 @@ try {
       req.end(body ? JSON.stringify(body) : undefined);
     });
   }
-  const pair = () => phone("/pair", null, { code, name: "Android" });
-  const paired = await pair();
-  assert.equal(paired.status, 200);
-  const device = JSON.parse(paired.data).token;
-  assert.equal((await pair()).status, 401);
+  assert.equal(await exchange(invitation.png), "paired");
+  const androidRequest = async (path, body) =>
+    JSON.parse(await exchange(JSON.stringify({ path, body: JSON.stringify(body) })));
+  assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
   assert.equal((await phone("/state", token)).status, 401);
-  assert.equal((await phone("/projects/run", device, {})).status, 403);
-  assert.equal((await phone("/mobile/invite", device, {})).status, 403);
-  assert.equal((await phone("/state", device)).status, 200);
+  assert.equal((await androidRequest("/projects/run", {})).status, 403);
+  assert.equal((await androidRequest("/mobile/invite", {})).status, 403);
+  assert.equal((await androidRequest("/state")).status, 200);
   const secondPhone = await request("/mobile/invite", {});
   const other = await phone("/pair", null, {
     code: secondPhone.code.split(":").at(-1),
@@ -117,10 +218,10 @@ try {
   const iphone = JSON.parse(other.data).token;
   const devices = (await request("/mobile")).devices;
   const deviceID = devices.find((d) => d.name === "Android").id;
-  passed("Desktop access and independent Android and iPhone pairing");
+  passed("Desktop QR pairing, Android certificate pinning and independent iPhone access");
 
   const phoneAPI = async (path, body) => {
-    const result = await phone(path, device, body);
+    const result = await androidRequest(path, body);
     assert.equal(result.status, 200);
     return JSON.parse(result.data);
   };
@@ -128,10 +229,10 @@ try {
   const polling = "/state?since=" + initial.mobile.revision;
   assert.equal(await phoneAPI(polling), null);
   assert.equal(
-    (await phone("/mobile/access", device, { id: deviceID, root: home, commands: true })).status,
+    (await androidRequest("/mobile/access", { id: deviceID, root: home, commands: true })).status,
     403,
   );
-  assert.equal((await phone("/projects/open", device, { path: home })).status, 400);
+  assert.equal((await androidRequest("/projects/open", { path: home })).status, 400);
   await request("/mobile/access", { id: deviceID, root: home });
   await request("/mobile/access", { id: deviceID, commands: true });
   const granted = (await phoneAPI(polling)).mobile;
@@ -146,9 +247,9 @@ try {
   assert.equal((await phone("/projects/runs", iphone)).status, 403);
   await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
   assert.equal((await phone("/state?since=" + otherView.mobile.revision, iphone)).status, 401);
-  assert.equal((await phone("/projects/open", device, { path: ".." })).status, 400);
+  assert.equal((await androidRequest("/projects/open", { path: ".." })).status, 400);
   assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
-  const badName = await phone("/projects/create", device, {
+  const badName = await androidRequest("/projects/create", {
     title: "ai影视剧",
     path: "",
     template: "",
@@ -189,10 +290,10 @@ try {
   for (let n = 0; n < 65 && (await latest()).status === "stopping"; n++) await sleep(100);
   assert.equal((await latest()).status, "stopped");
   await request("/mobile/access", { id: deviceID, commands: false });
-  assert.equal((await phone("/projects/runs?project=" + project, device)).status, 403);
+  assert.equal((await androidRequest("/projects/runs?project=" + project)).status, 403);
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
   await request("/mobile/access", { id: deviceID, root: "" });
-  assert.equal((await phone("/projects/folders", device)).status, 400);
+  assert.equal((await androidRequest("/projects/folders")).status, 400);
   passed("One CLI template, reopen, browse and control a workspace task");
 
   const agent = join(home, "agents/AGY");
@@ -368,7 +469,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   const memory = (await request("/memory")).config;
   assert.equal(memory.enabled, false);
-  assert.equal((await phone("/memory", device)).status, 403);
+  assert.equal((await androidRequest("/memory")).status, 403);
   await request("/memory", { ...memory, enabled: true, mode: "basic" });
   const execution = { options: { model: "large", mode: "read-only" } };
   const { id } = await request("/goals", {
@@ -624,12 +725,12 @@ createInterface({input:process.stdin}).on('line',line=>{
   });
   await phoneAPI("/goals/archive", { id });
   const manual = { id, title: "手动进展", body: "已在手机上验收" };
-  assert.equal((await phone("/turns", device, manual)).status, 403);
+  assert.equal((await androidRequest("/turns", manual)).status, 403);
   await assert.rejects(request("/turns", manual));
   const reviewed = await request("/state");
   assert.equal(reviewed.goals[0].title, "Shipped");
   assert.deepEqual(reviewed.turns, persisted.turns);
-  const overview = JSON.parse((await phone("/state?overview=1", device)).data);
+  const overview = JSON.parse((await androidRequest("/state?overview=1")).data);
   assert.equal(overview.project, "");
   assert.equal(overview.goals[0].project, project);
   assert.equal(overview.goals[0].created, persisted.goals[0].created);
@@ -784,9 +885,9 @@ createInterface({input:process.stdin}).on('line',line=>{
     0,
   );
   await request("/mobile/revoke", { id: deviceID });
-  assert.equal((await phone("/state", device)).status, 401);
+  assert.equal((await androidRequest("/state")).status, 401);
   await request("/mobile/stop", {});
-  await assert.rejects(phone("/state", device));
+  await assert.rejects(androidRequest("/state"));
   passed(
     "Save a phone draft in a subfolder and edit it on desktop without starting the agent or timer",
   );
@@ -826,6 +927,11 @@ createInterface({input:process.stdin}).on('line',line=>{
 
   assert.equal(count, 10, "One IDE 固定保留 10 条关键冒烟用例");
 } finally {
+  if (android?.exitCode === null && !android.signalCode) {
+    const exited = once(android, "exit");
+    android.stdin.end();
+    await exited;
+  }
   db?.close();
   await stopServer();
   rmSync(home, { recursive: true, force: true, maxRetries: 3 });

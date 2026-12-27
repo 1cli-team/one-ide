@@ -30,7 +30,7 @@ one run dev
 | `one run prod` | 构建并启动正式版，使用 `~/.one-ide/one-ide.db` |
 | `one run check` | 检查 TypeScript、格式、前端 lint 和 Go vet |
 | `one run build` | 构建 React 静态资源和独立 Go 服务 |
-| `one run smoke` | 在临时目录中运行全仓固定的 10 条关键冒烟用例，使用真实 One CLI 和可控的本地 ACP 对端 |
+| `one run smoke` | 在临时目录运行 10 条关键冒烟，使用真实 One CLI、可控 ACP 对端和安卓网络层。mise 准备 JDK 17 和 Gradle 8.9，无需 Android SDK |
 | `one run memoryh` | 构建 MemoryH 和迁移工具，macOS 还会构建本地 Metal 推理组件 |
 | `one run package` | Windows x64 生成 NSIS 安装包，macOS 使用 Xcode 26 或更新版本生成应用 |
 | `one run windows-server` | 生成 Windows x64 服务，macOS 上通过 Zig 交叉构建 |

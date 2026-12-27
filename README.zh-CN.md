@@ -38,7 +38,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 下载
 
-[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。下方已发布的预览版仅包含 Apple 平台。
+[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。**配对安卓手机时，请用同一版本的源码[构建桌面端](#从源码构建)。** 下方 Mac 预览版尚未包含安卓配对证书修复。
 
 [**0.6.0 预览版 · 构建 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
 
@@ -101,7 +101,7 @@ one run dev
 | 命令 | 结果 |
 | --- | --- |
 | `one run check` | TypeScript、前端 lint、格式和 Go vet 检查 |
-| `one run smoke` | 在临时目录使用可控的 ACP 对端运行 10 条关键冒烟 |
+| `one run smoke` | 运行 10 条关键冒烟，含可控 ACP 对端与安卓网络层。mise 准备 JDK 17 和 Gradle 8.9，无需 Android SDK |
 | `one run build` | 桌面静态资源和独立 Go 服务 |
 | `one run windows-server` | 生成带 SQLite 的 Windows x64 服务，macOS 上使用 Zig 交叉编译 |
 | `one run android-check` | Android Lint |

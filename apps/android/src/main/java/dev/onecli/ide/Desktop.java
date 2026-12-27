@@ -1,6 +1,5 @@
 package dev.onecli.ide;
 
-import android.util.Base64;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.Proxy;
@@ -8,6 +7,7 @@ import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLContext;
@@ -23,10 +23,11 @@ import okhttp3.TlsVersion;
 import org.json.JSONObject;
 
 /** Native transport for the existing mobile listener. Each client belongs to one pinned endpoint. */
-final class Desktop {
+final class Desktop implements AutoCloseable {
     private static final MediaType JSON = MediaType.get("application/json");
     private final HttpUrl endpoint;
-    private final OkHttpClient http;
+    private final OkHttpClient reads;
+    private final OkHttpClient writes;
     private final String token;
     private volatile boolean closed;
 
@@ -36,17 +37,20 @@ final class Desktop {
         X509TrustManager trust = new PinnedCertificate(saved.getString("pin"));
         SSLContext tls = SSLContext.getInstance("TLS");
         tls.init(null, new X509TrustManager[] {trust}, null);
-        http = new OkHttpClient.Builder()
+        reads = new OkHttpClient.Builder()
                 .sslSocketFactory(tls.getSocketFactory(), trust)
                 .connectionSpecs(Collections.singletonList(new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
                         .tlsVersions(TlsVersion.TLS_1_3).build()))
                 .proxy(Proxy.NO_PROXY)
-                .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+                .followRedirects(false).followSslRedirects(false)
                 .connectTimeout(8, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
                 .build();
+        // Share the pool and dispatcher. A GET can recover a stale socket after
+        // desktop restart. Never replay an invitation or mutation on failure.
+        writes = reads.newBuilder().retryOnConnectionFailure(false).build();
     }
 
-    static Desktop pair(String invitation, String name, PairingStore store) throws Exception {
+    static JSONObject pair(String invitation, String name) throws Exception {
         String[] parts = invitation.trim().split(":", -1);
         if (parts.length != 6 || !parts[0].equals("oneide") || !parts[1].equals("1")
                 || !privateAddress(parts[2]) || !parts[3].matches("[1-9][0-9]{3,4}")
@@ -54,18 +58,14 @@ final class Desktop {
                 || !parts[4].matches("[a-zA-Z0-9_-]{43}") || !parts[5].matches("[A-Z2-7]{26,64}")
                 || name.trim().isEmpty()) throw new IllegalArgumentException();
         JSONObject saved = new JSONObject().put("address", parts[2] + ":" + parts[3]).put("pin", parts[4]);
-        Desktop candidate = new Desktop(saved);
         JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim());
-        try (Response response = candidate.execute("/pair", body.toString())) {
+        try (Desktop candidate = new Desktop(saved);
+             Response response = candidate.execute("/pair", body.toString())) {
             if (response.code() == 401) throw new IOException("expired");
             if (!response.isSuccessful()) throw new IOException();
             String token = new JSONObject(response.body().string()).getString("token");
             if (token.isEmpty()) throw new IOException();
-            saved.put("token", token);
-            store.save(saved);
-            return new Desktop(saved);
-        } finally {
-            candidate.close();
+            return saved.put("token", token);
         }
     }
 
@@ -88,7 +88,7 @@ final class Desktop {
         Request.Builder request = new Request.Builder().url(url);
         if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
         if (body != null) request.post(RequestBody.create(body, JSON));
-        return http.newCall(request.build()).execute();
+        return (body == null ? reads : writes).newCall(request.build()).execute();
     }
 
     void download(String path, OutputStream out) throws IOException {
@@ -107,16 +107,16 @@ final class Desktop {
             JSONObject result = new JSONObject().put("status", response.code());
             if (path.startsWith("/attachments?") && response.isSuccessful()) {
                 return result.put("mime", response.header("Content-Type"))
-                        .put("data", Base64.encodeToString(response.body().bytes(), Base64.NO_WRAP));
+                        .put("data", Base64.getEncoder().encodeToString(response.body().bytes()));
             }
             return result.put("data", response.body().string());
         }
     }
 
-    void close() {
+    @Override public void close() {
         closed = true;
-        http.dispatcher().cancelAll();
-        http.connectionPool().evictAll();
+        reads.dispatcher().cancelAll();
+        reads.connectionPool().evictAll();
     }
 
     // OkHttp still checks the IP subjectAltName. The invitation pins the exact self-signed leaf.
@@ -124,7 +124,7 @@ final class Desktop {
         private final byte[] pin;
 
         PinnedCertificate(String fingerprint) {
-            pin = Base64.decode(fingerprint, Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+            pin = Base64.getUrlDecoder().decode(fingerprint);
         }
 
         @Override public void checkServerTrusted(X509Certificate[] chain, String authType)

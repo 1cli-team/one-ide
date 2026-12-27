@@ -171,7 +171,14 @@ public final class MainActivity extends ComponentActivity {
                     }
                     case "pair" -> {
                         if (source != null) throw new IllegalStateException();
-                        desktop = Desktop.pair(input.getString("code"), input.getString("name"), store);
+                        JSONObject saved = Desktop.pair(input.getString("code"), input.getString("name"));
+                        try {
+                            store.save(saved);
+                        } catch (Exception e) {
+                            reply.send(null, "storage");
+                            return;
+                        }
+                        desktop = new Desktop(saved);
                         reply.send(true, null);
                     }
                     case "forget" -> {

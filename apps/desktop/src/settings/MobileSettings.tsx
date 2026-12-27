@@ -9,6 +9,7 @@ type Status = {
 	hosts: string[];
 	running: boolean;
 	inviting: boolean;
+	legacyCertificate: boolean;
 	address: string;
 	problem: string;
 	devices: { id: string; name: string; created: number; root: string; commands: number }[];
@@ -195,6 +196,15 @@ export function MobileSettings({ active }: { active: boolean }) {
 				)}
 				{data && (
 					<p className="muted">{tr("已配对的手机可查看全部项目、执行目标和批准 Agent 请求。")}</p>
+				)}
+				{data?.legacyCertificate && (
+					<small>
+						{data.devices.length
+							? tr(
+									"旧证书可能导致安卓配对失败。更新证书需先撤销所有设备的访问，再关闭并重新开启连接。所有手机都要重新配对。",
+								)
+							: tr("请关闭并重新开启连接以更新旧证书，再配对安卓手机。")}
+					</small>
 				)}
 				{!data?.running && !!data?.devices.length && data.address !== address && (
 					<small>{tr("更换地址或端口后，所有手机都需要重新配对。")}</small>

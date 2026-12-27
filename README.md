@@ -38,7 +38,7 @@ The **Execution log** keeps the findings and summary for each turn. Open **Proce
 
 ## Download
 
-[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. The published preview below covers Apple devices.
+[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. **For Android pairing, [build the desktop app](#build-from-source) from the same revision.** The Mac preview below predates the Android pairing certificate fix.
 
 [**0.6.0 preview · build 19**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.3) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.3/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
 
@@ -101,7 +101,7 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | Command | Result |
 | --- | --- |
 | `one run check` | TypeScript, lint, formatting and Go vet |
-| `one run smoke` | Ten smoke scenarios using a temporary workspace and a controlled ACP peer |
+| `one run smoke` | Ten smoke scenarios with a controlled ACP peer and the Android transport on the JVM. Mise prepares JDK 17 and Gradle 8.9. No Android SDK required. |
 | `one run build` | Desktop web assets and standalone Go service |
 | `one run windows-server` | Windows x64 Go service with SQLite, cross-compiled with Zig on macOS |
 | `one run android-check` | Android Lint |

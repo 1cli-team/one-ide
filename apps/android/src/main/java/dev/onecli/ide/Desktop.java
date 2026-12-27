@@ -87,6 +87,8 @@ final class Desktop implements AutoCloseable {
         HttpUrl url = HttpUrl.get(endpoint.toString() + path.substring(1));
         Request.Builder request = new Request.Builder().url(url);
         if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
+        // Let the desktop check access before pulling the first file chunk from WebView.
+        if (body instanceof UploadBody) request.header("Expect", "100-continue");
         if (body != null) request.post(body);
         return (body == null ? reads : writes).newCall(request.build()).execute();
     }

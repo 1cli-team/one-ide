@@ -135,7 +135,7 @@ var mcpTools = []object{
 	},
 	{
 		"name":        "get_goal",
-		"description": "Read goal[0].okr (current keyResults, summary and versions) and the latest 20 execution turns",
+		"description": "Read goal[0].okr (current keyResults, summary and versions) and the latest 20 turns. An empty board may include goal[0].lastTurnSummary as historical context to verify.",
 		"annotations": toolAnnotations(true),
 		"inputSchema": object{"type": "object", "properties": object{}, "required": []string{}},
 	},

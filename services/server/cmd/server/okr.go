@@ -80,7 +80,25 @@ func (a *app) goalWithOKR(id string) ([]object, error) {
 	if len(goals) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	return goals, attachOKR(tx, goals, "goal=?", id)
+	if err = attachOKR(tx, goals, "goal=?", id); err != nil {
+		return nil, err
+	}
+	// Match the clients' fallback even when the last summary predates the 20-turn window.
+	// Keep this historical evidence separate from the versioned, writable board.
+	board := goals[0]["okr"].(*okrBoard)
+	if len(board.Results) == 0 && board.Summary == nil {
+		last, err := queryRows(tx, `SELECT e.turn,e.text FROM turn_events e
+ JOIN turns t ON t.goal=e.goal AND t.turn=e.turn
+ WHERE e.goal=? AND e.kind='summary' AND trim(e.text)<>'' AND t.source<>'comment'
+ ORDER BY e.turn DESC,e.created DESC,e.rowid DESC LIMIT 1`, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(last) > 0 {
+			goals[0]["lastTurnSummary"] = last[0]
+		}
+	}
+	return goals, nil
 }
 
 const keyPattern = "^[a-z0-9][a-z0-9_-]{0,47}$"

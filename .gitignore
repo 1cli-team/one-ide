@@ -18,6 +18,16 @@ coverage
 # a belt-and-suspenders entry for the workspace root)
 .secrets/keys/
 
+# Apple signing material and exports saved outside the build directories
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.xcarchive/
+*.app/
+*.ipa
+*.dmg
+
 # misc
 .DS_Store
 /apps/desktop/src-tauri/target/

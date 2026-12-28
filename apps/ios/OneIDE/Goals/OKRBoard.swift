@@ -25,9 +25,13 @@ struct OKRBoard: View {
       }
     }
     if let summary = goal.okr?.summary {
+      let needsReview = goal.okr?.summaryNeedsReview == true
       HStack {
-        Text(tr("当前现状")).font(.headline)
+        Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
         Spacer()
+        if needsReview {
+          Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
+        }
         source(summary.turn)
       }
       Grid(

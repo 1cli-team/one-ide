@@ -120,7 +120,8 @@ export function OkrBoard({
 			{summary && (
 				<>
 					<div className="okrHeading">
-						<h2>{tr("当前现状")}</h2>
+						<h2>{board.summaryNeedsReview ? tr("上次摘要") : tr("当前现状")}</h2>
+						{board.summaryNeedsReview && <span>{tr("关键结果有更新")}</span>}
 						{source(summary.turn)}
 					</div>
 					{(["progress", "decision", "nextFocus"] as const).map((key) => {

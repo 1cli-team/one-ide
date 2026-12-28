@@ -747,11 +747,6 @@ createInterface({input:process.stdin}).on('line',line=>{
   const update=update=>console.log(JSON.stringify({jsonrpc:'2.0',method:'session/update',params:{sessionId:params.sessionId,update}}))
   const isTick=body.endsWith('\\n\\ntick')
   if(isTick&&(!body.includes('当前目标：Ship\\nstart')||!body.includes('record_event')))process.exit(1)
-  if(isTick&&fs.existsSync('fail-once')){
-    fs.unlinkSync('fail-once')
-    console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'transient upstream timeout'}}))
-    return
-  }
   const runTurn=()=>{
    const call=(name,args={},fail=false)=>{
      const result=JSON.parse(spawnSync(tool.command,tool.args,{
@@ -786,12 +781,22 @@ createInterface({input:process.stdin}).on('line',line=>{
    if(isTick){
      const board=call('get_goal').goal[0].okr
      if(!body.includes('Offline routes')||!body.includes('Recheck offline')||!board.summary||board.keyResults.length!==1)process.exit(1)
+     const summary={progress:'All downloaded',decision:'Keep offline',nextFocus:'Recheck offline'}
+     if(fs.existsSync('fail-once')){
+       fs.unlinkSync('fail-once')
+       call('upsert_key_result',{...kr,progress:'47',expectedVersion:board.keyResults[0].version})
+       // A delayed retry of the prior summary write must not confirm the new measurement.
+       call('set_goal_summary',{...summary,expectedVersion:board.summary.version-1})
+       return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'transient upstream timeout'}}))
+     }
+     if(board.recentFailures&&(!board.summaryNeedsReview||!body.includes(JSON.stringify(board))))process.exit(1)
      call('upsert_key_result',{...kr,progress:'48',status:'achieved',expectedVersion:board.keyResults[0].version})
-     call('set_goal_summary',{progress:'All downloaded',decision:'Keep offline',nextFocus:'Recheck offline',expectedVersion:board.summary.version})
+     call('set_goal_summary',{...summary,expectedVersion:board.summary.version})
    }
    if(body.includes('用户评论：review KR')){
      if(!body.includes('routes.txt')||!body.includes('Offline routes')||!call('list_comments').some(c=>c.okrTarget?.key==='offline'))process.exit(1)
-     call('upsert_key_result',{...kr,progress:'46',expectedVersion:2})
+     const current=call('get_goal').goal[0].okr
+     call('upsert_key_result',{...kr,progress:'46',expectedVersion:current.keyResults[0].version})
      call('set_goal_summary',{progress:'Two routes missing',decision:'Keep offline',nextFocus:'Recover missing routes',expectedVersion:2})
    }
    if(body.endsWith('用户评论：review focus')){
@@ -998,7 +1003,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   const [usage] = await phoneAPI("/usage");
   assert.deepEqual([usage.turns, usage.timed, usage.reported, usage.tokens], [2, 2, 1, 100]);
   assert.ok(usage.elapsedMs > 0);
-  // Transient failure keeps the active goal scheduled and recovers on the next interval.
+  // A timeout between the KR and summary writes must leave the goal scheduled.
   writeFileSync(join(path, "fail-once"), "");
   due(id);
   let transient;
@@ -1015,7 +1020,9 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(transient.goals[0].next > Date.now() / 1000);
   assert.equal(transient.turns[0].status, "failed");
   assert.deepEqual(transient.goals[0].okr.recentFailures, { count: 1, turn: 3 });
-  assert.deepEqual(transient.goals[0].okr.keyResults, idle.goals[0].okr.keyResults);
+  assert.equal(transient.goals[0].okr.keyResults[0].progress, "47");
+  assert.deepEqual(transient.goals[0].okr.summary, idle.goals[0].okr.summary);
+  assert.equal(transient.goals[0].okr.summaryNeedsReview, true);
   due(id);
   let recovered;
   for (let i = 0; i < 100; i++) {
@@ -1031,6 +1038,10 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(recovered.goals[0].error, "");
   assert.equal(recovered.turns[0].status, "completed");
   assert.equal(recovered.goals[0].okr.recentFailures, undefined);
+  assert.equal(recovered.goals[0].okr.summaryNeedsReview, undefined);
+  assert.equal(recovered.goals[0].okr.keyResults[0].progress, "48");
+  assert.equal(recovered.goals[0].okr.summary.turn, 4);
+  assert.equal(recovered.goals[0].okr.summary.version, idle.goals[0].okr.summary.version);
   passed("Fixed-delay cooldown after finish, no busy trigger, and transient recovery");
 
   await request("/goals/archive", { id });
@@ -1093,7 +1104,11 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(turns[0].ended >= turns[0].steps.at(-1).ended);
   assert.ok(turns.some((turn) => turn.source === "comment"));
   const beforeKR = await phoneAPI("/state?project=" + project);
-  const target = { kind: "keyResult", key: "offline", version: 2 };
+  const target = {
+    kind: "keyResult",
+    key: "offline",
+    version: beforeKR.goals[0].okr.keyResults[0].version,
+  };
   await assert.rejects(
     request("/comments", { id, body: "old", okrTarget: { ...target, version: 1 } }),
   );

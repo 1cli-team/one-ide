@@ -120,7 +120,7 @@ func toolAnnotations(readOnly bool) object {
 
 var mcpTools = []object{
 	okrTool("upsert_key_result", "Create or refresh one measured key result in the current goal. Use single lines, reuse keys and read versions via get_goal.", resultFields, "key", "description", "progress", "status"),
-	okrTool("set_goal_summary", "Refresh all three single-line current conclusions for this goal. Use only confirmed facts. This does not change goal status.", summaryFields, "progress", "decision", "nextFocus"),
+	okrTool("set_goal_summary", "Refresh all three single-line conclusions with confirmed facts after checking the latest results. To reconfirm unchanged text, submit it with the current summary version. This does not change goal status.", summaryFields, "progress", "decision", "nextFocus"),
 	{
 		"name":        "get_project",
 		"description": "Read the current project",
@@ -135,7 +135,7 @@ var mcpTools = []object{
 	},
 	{
 		"name":        "get_goal",
-		"description": "Read goal[0].okr (current keyResults, summary, versions and optional recentFailures with consecutive failure count and latest failed turn) and the latest 20 turns. An empty board may include goal[0].lastTurnSummary as historical context to verify.",
+		"description": "Read goal[0].okr (keyResults, summary, versions and optional recentFailures with consecutive failure count and latest failed turn) and the latest 20 turns. If summaryNeedsReview is true, a result changed after the summary. An empty board may include goal[0].lastTurnSummary as historical context to verify.",
 		"annotations": toolAnnotations(true),
 		"inputSchema": object{"type": "object", "properties": object{}, "required": []string{}},
 	},

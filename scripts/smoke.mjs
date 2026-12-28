@@ -12,6 +12,7 @@ import {
   mkdtempSync,
   mkdirSync,
   realpathSync,
+  readFileSync,
   readdirSync,
   writeFileSync,
   existsSync,
@@ -724,6 +725,7 @@ createInterface({input:process.stdin}).on('line',line=>{
  }
  if(method==='session/prompt'){
   const body=params.prompt[0].text
+  if(body.endsWith('review @nested'))fs.writeFileSync('adapter.pid',String(process.pid))
   if(fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
   if(body==='review'&&!fs.existsSync('nested'))process.exit(1)
   const oldSession=params.sessionId==='old-session'
@@ -1515,6 +1517,9 @@ createInterface({input:process.stdin}).on('line',line=>{
   await waitFor((s) => s.goals.every((g) => !g.busy));
   await Promise.all([first, second].map((id) => request("/goals/archive", { id })));
   await uninstall();
+  const pausedAdapter = Number(readFileSync(join(cwd, "adapter.pid"), "utf8"));
+  assert.ok(Number.isSafeInteger(pausedAdapter) && pausedAdapter > 0);
+  assert.throws(() => process.kill(pausedAdapter, 0), { code: "ESRCH" });
   const after = await request("/state?project=" + local);
   assert.equal(after.agents.find((a) => a.name === "Codex").version, "");
   assert.equal(after.turns.length, 2);

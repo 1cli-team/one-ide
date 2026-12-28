@@ -243,12 +243,7 @@ func (a *app) agentOptions(parent context.Context, p input, forceRefresh bool) (
 	defer func() {
 		stop()
 		if probe.done != nil {
-			timer := time.NewTimer(2 * time.Second)
-			defer timer.Stop()
-			select {
-			case <-probe.done:
-			case <-timer.C:
-			}
+			waitForAdapters([]<-chan struct{}{probe.done})
 		}
 	}()
 	init, err := probe.initialize(dir)

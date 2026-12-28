@@ -190,6 +190,128 @@ function ConnectionForm({
 	);
 }
 
+function PairedDevice({
+	device,
+	refresh,
+}: {
+	device: Status["devices"][number];
+	refresh: () => Promise<unknown>;
+}) {
+	const { id, name, pairingRef, root, commands } = device;
+	const identity = "device-" + id;
+	const label = pairingRef ? name + " (" + tr("配对编号 %@", pairingRef) + ")" : name;
+	const [confirm, setConfirm] = useState<"enable" | "revoke">();
+	const access = useMutation({
+		mutationFn: async (action: "folder" | "clear" | "enable" | "disable" | "revoke") => {
+			if (action === "revoke") return api("/mobile/revoke", { id });
+			if (action === "enable" || action === "disable")
+				return api("/mobile/access", { id, commands: action === "enable" });
+			const folder =
+				action === "clear"
+					? ""
+					: await open({
+							directory: true,
+							defaultPath: root || undefined,
+							title: tr("允许 %@ 在此目录内打开和新建项目", label),
+						});
+			if (folder !== null) await api("/mobile/access", { id, root: folder });
+		},
+		onSuccess: refresh,
+	});
+	const busy = access.isPending;
+	const revoke = confirm === "revoke";
+	return (
+		<div className="pairedDevice" role="group" aria-labelledby={identity}>
+			<div className="line">
+				<div className="deviceIdentity" id={identity}>
+					<span className="clip" title={name}>
+						{name}
+					</span>
+					{pairingRef && <small>{tr("配对编号 %@", pairingRef)}</small>}
+				</div>
+				<small>{tr("%@ 配对", date(device.created))}</small>
+				<button
+					aria-label={tr("撤销 %@ 的访问权限", label)}
+					disabled={busy}
+					onClick={() => setConfirm("revoke")}
+				>
+					{tr("撤销访问")}
+				</button>
+			</div>
+			<div className="line">
+				<span className="clip" title={root}>
+					{root || tr("未授权项目目录")}
+				</span>
+				<button
+					className="secondary"
+					aria-describedby={identity}
+					disabled={busy}
+					onClick={() => access.mutate("folder")}
+				>
+					{root ? tr("更换目录") : tr("选择项目目录")}
+				</button>
+				{root && (
+					<button
+						aria-describedby={identity}
+						disabled={busy}
+						onClick={() => access.mutate("clear")}
+					>
+						{tr("移除目录")}
+					</button>
+				)}
+			</div>
+			{root && <small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>}
+			<div className="line">
+				<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
+				<button
+					type="button"
+					className="switch"
+					role="switch"
+					aria-label={tr("%@ 的命令权限", label)}
+					aria-checked={!!commands}
+					disabled={busy}
+					onClick={() => (commands ? access.mutate("disable") : setConfirm("enable"))}
+				>
+					<span />
+				</button>
+			</div>
+			<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
+			<Problem error={access.error} />
+			{confirm && (
+				<Sheet
+					title={revoke ? tr("撤销这台手机的访问权限？") : tr("允许运行命令和查看日志？")}
+					close={() => setConfirm(undefined)}
+				>
+					<p>
+						<strong>
+							<bdi>{name}</bdi>
+						</strong>
+					</p>
+					{pairingRef && <p>{tr("请核对手机上的配对编号 %@", pairingRef)}</p>}
+					<p>
+						{revoke
+							? tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。")
+							: tr("以当前电脑用户身份运行所有已打开项目的命令。")}
+					</p>
+					<footer>
+						<button onClick={() => setConfirm(undefined)}>{tr("取消")}</button>
+						<Button
+							className={revoke ? "danger" : "primary"}
+							busy={busy}
+							onClick={() => {
+								access.mutate(confirm);
+								setConfirm(undefined);
+							}}
+						>
+							{revoke ? tr("确认撤销") : tr("允许命令访问")}
+						</Button>
+					</footer>
+				</Sheet>
+			)}
+		</div>
+	);
+}
+
 export function MobileSettings({ active }: { active: boolean }) {
 	const [invite, setInvite] = useState<Invitation>();
 	const status = useQuery({
@@ -207,8 +329,6 @@ export function MobileSettings({ active }: { active: boolean }) {
 	const manage = useMutation({
 		gcTime: 0,
 		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
-			revoke.reset();
-			access.reset();
 			if (typeof action === "string") return api<Invitation | null>("/mobile/" + action, {});
 			const { pair, ...settings } = action;
 			await api("/mobile/start", settings);
@@ -224,40 +344,6 @@ export function MobileSettings({ active }: { active: boolean }) {
 			await status.refetch();
 			setInvite(result ?? undefined);
 		},
-	});
-	const revoke = useMutation({
-		mutationFn: (id: string) => {
-			manage.reset();
-			access.reset();
-			return api("/mobile/revoke", { id });
-		},
-		onSuccess: () => status.refetch(),
-	});
-	const access = useMutation({
-		mutationFn: async ({
-			device,
-			action,
-		}: {
-			device: Status["devices"][number];
-			action: "folder" | "clear" | "toggle";
-		}) => {
-			manage.reset();
-			revoke.reset();
-			if (action === "toggle") {
-				await api("/mobile/access", { id: device.id, commands: !device.commands });
-				return;
-			}
-			const root =
-				action === "clear"
-					? ""
-					: await open({
-							directory: true,
-							defaultPath: device.root || undefined,
-							title: tr("允许这台手机在此目录内打开和新建项目"),
-						});
-			if (root !== null) await api("/mobile/access", { id: device.id, root });
-		},
-		onSuccess: () => status.refetch(),
 	});
 	const invitingRef = useRef(false);
 	invitingRef.current = !!invite && !!data?.inviting;
@@ -340,63 +426,10 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<PairingInvite invite={invite} cancel={() => manage.mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
-				{data?.devices.map((d) => (
-					<div className="pairedDevice" key={d.id} role="group" aria-labelledby={"device-" + d.id}>
-						<div className="line">
-							<div className="deviceIdentity" id={"device-" + d.id}>
-								<span className="clip" title={d.name}>
-									{d.name}
-								</span>
-								{d.pairingRef && <small>{tr("配对编号 %@", d.pairingRef)}</small>}
-							</div>
-							<small>{tr("%@ 配对", date(d.created))}</small>
-							<button disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>
-								{tr("撤销访问")}
-							</button>
-						</div>
-						<div className="line">
-							<span className="clip" title={d.root}>
-								{d.root || tr("未授权项目目录")}
-							</span>
-							<button
-								className="secondary"
-								disabled={access.isPending}
-								onClick={() => access.mutate({ device: d, action: "folder" })}
-							>
-								{d.root ? tr("更换目录") : tr("选择项目目录")}
-							</button>
-							{d.root && (
-								<button
-									disabled={access.isPending}
-									onClick={() => access.mutate({ device: d, action: "clear" })}
-								>
-									{tr("移除目录")}
-								</button>
-							)}
-						</div>
-						{d.root && (
-							<small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>
-						)}
-						<div className="line">
-							<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
-							<button
-								type="button"
-								className="switch"
-								role="switch"
-								aria-label={tr("%@ 的命令权限", d.name)}
-								aria-checked={!!d.commands}
-								disabled={access.isPending}
-								onClick={() => access.mutate({ device: d, action: "toggle" })}
-							>
-								<span />
-							</button>
-						</div>
-						<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
-					</div>
+				{data?.devices.map((device) => (
+					<PairedDevice key={device.id} device={device} refresh={() => status.refetch()} />
 				))}
-				<Problem
-					error={status.error || manage.error || revoke.error || access.error || data?.problem}
-				/>
+				<Problem error={status.error || manage.error || data?.problem} />
 			</div>
 		</div>
 	);

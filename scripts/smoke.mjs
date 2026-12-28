@@ -517,7 +517,7 @@ async function pairFromCamera(exchange) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-function openPhoneSettings(device) {
+function openPhoneSettings(device, otherAndroid) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -543,9 +543,28 @@ function openPhoneSettings(device) {
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
-      $label = [Console]::ReadLine()
-      if (!$label) { throw 'Missing pairing ID label' }
-      $null = Wait-Control $label
+      $first = [Console]::ReadLine()
+      $second = [Console]::ReadLine()
+      if (!$first -or !$second) { throw 'Missing pairing IDs' }
+      $null = Wait-Control "Pairing ID $first"
+      $null = Wait-Control "Pairing ID $second"
+      # Both phones are named Android. Grant commands to the first one,
+      # cancel its removal and confirm removal of only the second one.
+      $commands = Wait-Control "Command access for Android (Pairing ID $first)"
+      $toggle = $null
+      if ($commands.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
+        $toggle.Toggle()
+      } else {
+        $commands.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      }
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Allow commands').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control "Revoke access for Android (Pairing ID $first)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control "Revoke access for Android (Pairing ID $second)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $second on the phone"
+      (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
@@ -582,7 +601,7 @@ function openPhoneSettings(device) {
       WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    input: pairingLabel(device) + "\n",
+    input: device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });
@@ -808,9 +827,26 @@ try {
     await new Promise((resolve) => reserve.close(resolve));
   }
   if (showDesktop) {
+    const extra = await request("/mobile/invite", {});
+    const paired = await phone("/pair", null, {
+      code: extra.code.split(":").at(-1),
+      name: "Android",
+    });
+    assert.equal(paired.status, 200);
+    const otherAndroid = (await request("/mobile")).devices.find(
+      (d) => d.name === "Android" && d.id !== deviceID,
+    );
+    assert.notEqual(pairingLabel(otherAndroid), pairingLabel(androidDevice));
     await stopServer();
-    openPhoneSettings(androidDevice);
+    openPhoneSettings(androidDevice, otherAndroid);
     await boot();
+    assert.equal((await phone("/state", JSON.parse(paired.data).token)).status, 401);
+    const kept = await androidRequest("/state");
+    assert.equal(kept.status, 200);
+    assert.equal(JSON.parse(kept.data).mobile.commands, true);
+    assert.equal(JSON.parse((await phone("/state", iphone)).data).mobile.commands, false);
+    await request("/mobile/access", { id: deviceID, commands: false });
+    console.log("Windows granted commands and revoked access for the intended same-name phones");
   }
   assert.equal((await request("/mobile")).address, address);
   assert.equal((await androidRequest("/state")).status, 200);

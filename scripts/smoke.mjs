@@ -98,13 +98,15 @@ function prepareAndroid() {
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
         if (args.length > 0) {
-          // Center the first invitation inside the scanner's camera crop.
+          // The Pixel 5 virtual camera crops the source before rotating its preview.
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
-          var frame = new java.awt.image.BufferedImage(640, 640, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+          var frame = new java.awt.image.BufferedImage(1280, 1280, java.awt.image.BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
-          g.drawImage(image, (frame.getWidth()-image.getWidth())/2, (frame.getHeight()-image.getHeight())/2, null);
+          int x = (frame.getWidth() - image.getWidth()) / 2;
+          for (int center : new int[] {272, 1008})
+            g.drawImage(image, x, center - image.getHeight() / 2, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");

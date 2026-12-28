@@ -15,8 +15,7 @@
         <!-- The scanner library otherwise forces landscape even when rotation is unlocked. -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="unspecified"
-            tools:replace="android:screenOrientation" />
+            tools:remove="android:screenOrientation" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode"

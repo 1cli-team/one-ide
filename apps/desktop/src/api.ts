@@ -41,7 +41,11 @@ export type OkrTarget = { version: number; text: string } & (
 	| { kind: "summary"; key: "progress" | "decision" | "nextFocus" }
 );
 export interface Goal {
-	okr?: { keyResults: KeyResult[]; summary: GoalSummary | null };
+	okr?: {
+		keyResults: KeyResult[];
+		summary: GoalSummary | null;
+		recentFailures?: { count: number; turn: number };
+	};
 	id: string;
 	project: string;
 	title: string;

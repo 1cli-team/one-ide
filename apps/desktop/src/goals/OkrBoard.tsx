@@ -37,6 +37,14 @@ export function okrLabel(target: OkrTarget) {
 	return label + (language === "en" ? " · " : "　") + target.text;
 }
 
+function latestSummary(turns: ExecutionTurn[]) {
+	for (const t of turns) {
+		if (t.source === "comment") continue;
+		const last = [...(t.events ?? [])].reverse().find((e) => e.kind === "summary" && e.text.trim());
+		if (last) return { turn: t.turn, text: last.text };
+	}
+}
+
 export function OkrBoard({
 	goal,
 	turns,
@@ -52,6 +60,7 @@ export function OkrBoard({
 }) {
 	const board = goal.okr;
 	const summary = board?.summary;
+	const failures = board?.recentFailures;
 	const results = board?.keyResults ?? [];
 	const risk = results.filter((r) => r.status === "at_risk").length;
 	const met = results.filter((r) => r.status === "achieved").length;
@@ -85,27 +94,29 @@ export function OkrBoard({
 			/>
 		);
 	};
-	if (!summary && !results.length) {
-		for (const t of turns) {
-			if (t.source === "comment") continue;
-			const last = [...(t.events ?? [])]
-				.reverse()
-				.find((e) => e.kind === "summary" && e.text.trim());
-			if (last)
-				return (
-					<section className="okrBoard">
-						<div className="okrHeading">
-							<h2>{tr("上轮总结")}</h2>
-							{source(t.turn)}
-						</div>
-						<p>{last.text}</p>
-					</section>
-				);
-		}
-		return null;
-	}
+	const previous = !summary && !results.length ? latestSummary(turns) : undefined;
+	if (!summary && !results.length && !previous && !failures) return null;
 	return (
 		<section className="okrBoard">
+			{failures && (
+				<div className="okrHeading">
+					<span className="okrFailure">
+						{failures.count === 1
+							? tr("最近一次推进失败")
+							: tr("连续 %@ 轮推进失败", failures.count)}
+					</span>
+					{source(failures.turn, "failure")}
+				</div>
+			)}
+			{previous && (
+				<>
+					<div className="okrHeading">
+						<h2>{tr("最近一次总结")}</h2>
+						{source(previous.turn)}
+					</div>
+					<p>{previous.text}</p>
+				</>
+			)}
 			{summary && (
 				<>
 					<div className="okrHeading">

@@ -17,6 +17,13 @@ struct OKRBoard: View {
   }
 
   var body: some View {
+    if let failures = goal.okr?.recentFailures {
+      HStack(spacing: Deernova.space2) {
+        Text(failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count))
+          .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(.ink)
+        source(failures.turn)
+      }
+    }
     if let summary = goal.okr?.summary {
       HStack {
         Text(tr("当前现状")).font(.headline)
@@ -32,7 +39,7 @@ struct OKRBoard: View {
       }
     } else if results.isEmpty, let (number, text) = previous {
       HStack {
-        Text(tr("上轮总结")).font(.headline)
+        Text(tr("最近一次总结")).font(.headline)
         Spacer()
         source(number)
       }

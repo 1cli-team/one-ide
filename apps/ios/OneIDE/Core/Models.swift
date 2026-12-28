@@ -33,6 +33,9 @@ struct Approval: Decodable, Equatable {
 }
 
 struct GoalOKR: Decodable, Equatable {
+  struct RecentFailures: Decodable, Equatable {
+    let count, turn: Int
+  }
   struct Summary: Decodable, Equatable {
     let progress, decision, nextFocus: String
     let version, turn, updatedAt: Int
@@ -48,6 +51,7 @@ struct GoalOKR: Decodable, Equatable {
         status: status)
     }
   }
+  let recentFailures: RecentFailures?
   let summary: Summary?
   let keyResults: [Result]
 

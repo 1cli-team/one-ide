@@ -102,10 +102,12 @@ function prepareAndroid() {
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
           var frame = new java.awt.image.BufferedImage(1280, 1280, java.awt.image.BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
-          g.setColor(java.awt.Color.WHITE);
-          g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
+          // Encode the source position in the background to measure the virtual camera crop.
+          for (int row = 0; row < frame.getHeight(); row++)
+            for (int col = 0; col < frame.getWidth(); col++)
+              frame.setRGB(col, row, new java.awt.Color(row/5, 160, col/5).getRGB());
           int x = (frame.getWidth() - image.getWidth()) / 2;
-          for (int center : new int[] {272, 1008})
+          for (int center : new int[] {456, 824})
             g.drawImage(image, x, center - image.getHeight() / 2, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
@@ -251,6 +253,15 @@ async function pairFromCamera(port, exchange) {
       const w = screenshot.readUInt32LE(0),
         h = screenshot.readUInt32LE(4);
       const counts = [0, 0, 0, 0];
+      for (const y of [840, 1080, 1390]) {
+        const sample = [];
+        for (const x of [145, 350, 575, 735, 915]) {
+          const pos = 16 + (w * y + x) * 4;
+          const [r, g, b] = screenshot.subarray(pos, pos + 3);
+          sample.push(g > 120 && g < 205 ? [r, g, b].join("/") : "-");
+        }
+        console.log("Viewfinder background:", y, sample.join(" "));
+      }
       const grid = Array.from({ length: 12 }, () => Array(8).fill(0));
       let left = w,
         top = h,

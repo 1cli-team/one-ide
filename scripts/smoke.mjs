@@ -58,6 +58,7 @@ const desktopEnv = {
   ...process.env,
   HOME: profile,
   USERPROFILE: profile,
+  XDG_CONFIG_HOME: join(profile, ".config"),
   ONE_HOME: join(profile, ".one"),
 };
 let service, server, url, token, db, android;
@@ -1069,16 +1070,26 @@ const fs=require('node:fs')
 const {spawnSync}=require('node:child_process')
 const command=process.argv.slice(2).join(' ')
 const login=__dirname+'/signed-in'
-if(command==='--version'){ console.log('1.5.32');process.exit(0) }
+if(command==='--version'){ console.log(require('node:path').basename(__dirname)==='OpenCode'?'opencode v2.6.6':'1.5.32');process.exit(0) }
 if(command==='login --status')process.exit(fs.existsSync(login)?0:1)
-if(command==='login'){
+if(command==='auth list --format json'){ console.log(JSON.stringify(fs.existsSync(login)?[{provider:'smoke'}]:[]));process.exit(0) }
+if(command==='login'||command==='auth login'){
  if(!fs.existsSync(__dirname+'/approve')){setInterval(()=>{},1000);return}
  fs.writeFileSync(login,'');process.exit(0)
 }
 const adapter=__filename.endsWith('index.js')
-if(!adapter&&(command!=='acp --process-per-session'||!fs.existsSync(login)))process.exit(1)
+const opencode=require('node:path').basename(__dirname)==='OpenCode'
+if(opencode){
+ if(command!=='acp'||!fs.existsSync(login))process.exit(1)
+}else if(!adapter&&(command!=='acp --process-per-session'||!fs.existsSync(login)))process.exit(1)
 let tool,memory,count=0
 const pending=new Map()
+let ocModel='venus/gemini-4-hydrogen',ocEffort='default',ocMode='build'
+const ocOptions=()=>[
+ {id:'model',type:'select',name:'Model',category:'model',currentValue:ocModel,options:[{value:'venus/gemini-4-hydrogen',name:'Gemini 4'},{value:'opencode/big-pickle',name:'Big Pickle'}]},
+ {id:'effort',type:'select',name:'Effort',category:'thought_level',currentValue:ocEffort,options:[{value:'default',name:'Default'},{value:'high',name:'High'}]},
+ {id:'mode',type:'select',name:'Session Mode',category:'mode',currentValue:ocMode,options:[{value:'build',name:'Build'},{value:'plan',name:'Plan'}]}
+]
 const configOptions=['model','mode'].map((id,i)=>{
  const values=i?['ask','read-only']:['small','large']
  return {id,type:'select',name:id,category:id,currentValue:values[0],options:values.map(value=>({name:value,value}))}
@@ -1088,26 +1099,35 @@ createInterface({input:process.stdin}).on('line',line=>{
  const {id,method,params}=msg
  if(!method&&pending.has(id)){const fn=pending.get(id);pending.delete(id);fn(msg);return}
  const respond=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
- if(method==='initialize')respond({protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{options:{},resume:{}}}})
+ if(method==='initialize')respond({protocolVersion:1,agentCapabilities:opencode?{loadSession:true,sessionCapabilities:{close:{},resume:{}}}:{loadSession:true,sessionCapabilities:{options:{},resume:{}}}})
  if(method==='session/options')respond({configOptions})
- if(method==='session/new'||method==='session/resume'){
+ if(method==='session/close')respond({})
+ if(method==='session/new'||method==='session/resume'||(opencode&&method==='session/load')){
   tool=params.mcpServers[0]
   memory=params.mcpServers.find(s=>s.name==='memoryh')
   if(params.cwd!==process.cwd())process.exit(1)
-  respond({sessionId:'original',configOptions})
+  respond(opencode?{sessionId:'original',configOptions:ocOptions()}:{sessionId:'original',configOptions})
  }
- if(method==='session/load')process.exit(1)
+ if(!opencode&&method==='session/load')process.exit(1)
  if(method==='session/set_config_option'){
-  configOptions.find(f=>f.id===params.configId).currentValue=params.value
-  respond({configOptions})
+  if(opencode){
+   if(params.configId==='model')ocModel=params.value
+   if(params.configId==='effort')ocEffort=params.value
+   if(params.configId==='mode')ocMode=params.value
+   respond({configOptions:ocOptions()})
+  }else{
+   configOptions.find(f=>f.id===params.configId).currentValue=params.value
+   respond({configOptions})
+  }
  }
  if(method==='session/prompt'){
   const body=params.prompt[0].text
   if(body.endsWith('review @nested'))fs.writeFileSync('adapter.pid',String(process.pid))
-  if(fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
+  if(opencode&&(ocModel!=='opencode/big-pickle'||ocEffort!=='high'||ocMode!=='plan'))process.exit(1)
+  if(!opencode&&fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
   if(body==='review'&&!fs.existsSync('nested'))process.exit(1)
   const oldSession=params.sessionId==='old-session'
-  if(!count&&!oldSession){
+  if(!opencode&&!count&&!oldSession){
    const save=body.endsWith('start')&&method==='session/prompt'&&!fs.existsSync('ready')
    if(save){
     const discover=spawnSync(memory.command,memory.args,{
@@ -1240,7 +1260,7 @@ createInterface({input:process.stdin}).on('line',line=>{
    const finish=()=>respond({stopReason:'end_turn',usage:isTick?undefined:{inputTokens:80,outputTokens:20,totalTokens:100}})
    if(body.endsWith('用户评论：feedback')){
     const poll=setInterval(()=>{if(fs.existsSync('feedback-ready')){clearInterval(poll);finish()}},50)
-   }else if(!count++&&!fs.existsSync('ready')){
+   }else if(!opencode&&!count++&&!fs.existsSync('ready')){
     const poll=setInterval(()=>{if(fs.existsSync('ready')){clearInterval(poll);finish()}},50)
    }else finish()
   }
@@ -1751,6 +1771,55 @@ createInterface({input:process.stdin}).on('line',line=>{
     );
     copyFileSync(join(agent, windows ? "peer.cjs" : "antigravity"), join(dist, "index.js"));
   }
+  const ocDir = join(home, "agents", "OpenCode");
+  mkdirSync(ocDir, { recursive: true });
+  writeFileSync(join(ocDir, "version"), "smoke");
+  if (windows) {
+    copyFileSync(join(agent, "antigravity.exe"), join(ocDir, "opencode.exe"));
+    copyFileSync(join(agent, "peer.cjs"), join(ocDir, "peer.cjs"));
+  } else {
+    copyFileSync(join(agent, "antigravity"), join(ocDir, "opencode"));
+  }
+  assert.deepEqual(await request("/agents/status?agent=OpenCode"), {
+    auth: "signedOut",
+    cliVersion: "2.6.6",
+  });
+  writeFileSync(join(ocDir, "signed-in"), "");
+  assert.deepEqual(await request("/agents/status?agent=OpenCode"), {
+    auth: "signedIn",
+    cliVersion: "2.6.6",
+  });
+  const ocOptions = await request("/agents/options?project=" + local + "&agent=OpenCode");
+  assert.deepEqual(
+    ocOptions.options.map((f) => [f.id, f.current, f.values.map((v) => v.value)]),
+    [
+      ["model", "venus/gemini-4-hydrogen", ["venus/gemini-4-hydrogen", "opencode/big-pickle"]],
+      ["effort", "default", ["default", "high"]],
+      ["mode", "build", ["build", "plan"]],
+    ],
+  );
+  const ocGoal = (
+    await request("/goals", {
+      project: local,
+      title: "OpenCode check",
+      agent: "OpenCode",
+      prompt: "opencode-turn",
+      execution: { options: { model: "opencode/big-pickle", effort: "high", mode: "plan" } },
+      send: true,
+    })
+  ).id;
+  const ocDone = await waitFor(
+    (s) =>
+      s.goals.some(
+        (g) =>
+          g.id === ocGoal &&
+          !g.busy &&
+          s.turns.some((t) => t.goal === ocGoal && t.status === "completed"),
+      ),
+    "/state?project=" + local,
+  );
+  assert.ok(ocDone.turns.some((t) => t.goal === ocGoal && t.body.endsWith("opencode-turn")));
+  await request("/goals/delete", { id: ocGoal });
   const draft = { project: local, title: "Draft", agent: "Codex", prompt: "review @nested" };
   const cwd = join(empty.projects.find((p) => p.id === local).path, "src", "开发 目录");
   mkdirSync(cwd, { recursive: true });

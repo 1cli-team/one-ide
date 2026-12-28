@@ -610,6 +610,8 @@
     "Agent 进程尚未退出，请稍后再试": "The agent process is still running. Try again shortly.",
     "当前平台没有符合 Antigravity 原生 ACP 启动要求的安装包": "No compatible Antigravity native ACP package for this platform",
     "Antigravity 安装包校验失败": "Antigravity package verification failed",
+    "当前平台没有符合 OpenCode 原生 ACP 启动要求的安装包": "No compatible OpenCode native ACP package for this platform",
+    "OpenCode 安装包校验失败": "OpenCode package verification failed",
     "请先安装 Agent": "Install the agent first.",
     "浏览器授权超时，请重新登录": "Browser authorization timed out. Sign in again.",
     "未能完成登录，请检查默认浏览器或更新 CLI 后重试": "Sign-in failed. Check the default browser or update the CLI and try again.",

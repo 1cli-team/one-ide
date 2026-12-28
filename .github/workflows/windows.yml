@@ -25,22 +25,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows:
-    runs-on: windows-2025
+  platforms:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            runner: windows-2025
+          - platform: android
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Bootstrap the pinned One CLI
+        shell: pwsh
         run: |
           $release = Get-Content scripts/one-cli.json -Raw | ConvertFrom-Json
-          $asset = $release.archives.'windows-x64'
+          $asset = $release.archives."$($env:RUNNER_OS.ToLower())-x64"
           $archive = Join-Path $env:RUNNER_TEMP $asset.name
           $bin = Join-Path $env:RUNNER_TEMP 'one-cli'
           Invoke-WebRequest "https://github.com/1cli-team/one-cli/releases/download/$($release.tag)/$($asset.name)" -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'One CLI checksum mismatch' }
-          Expand-Archive -LiteralPath $archive -DestinationPath $bin
+          if ($IsWindows) {
+            Expand-Archive -LiteralPath $archive -DestinationPath $bin
+          } else {
+            New-Item -ItemType Directory -Path $bin | Out-Null
+            tar -xzf $archive -C $bin $asset.executable
+          }
           Add-Content $env:GITHUB_PATH $bin
       - name: Install workspace tools
         run: |
@@ -51,10 +66,20 @@ jobs:
       - name: Check workspace
         run: one run check --ui stream
       - name: Build Android debug APK
+        # mise looks up Gradle releases through the GitHub API on a fresh runner.
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
         run: one run android-build --ui stream
+      - name: Verify camera pairing and app restart in the Android emulator
+        if: runner.os == 'Linux'
+        run: |
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          one run smoke --ui stream
       - name: Build Windows x64 installer
+        if: runner.os == 'Windows'
         run: one run package --ui stream
       - name: Install and verify WebView2 phone settings and Android pairing
+        if: runner.os == 'Windows'
         run: |
           $installer = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }

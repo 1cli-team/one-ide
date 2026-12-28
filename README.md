@@ -124,7 +124,7 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |
 
-On Apple Silicon and Windows x64, the default smoke task downloads and verifies [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) on first use. The [Windows and Android workflow](.github/workflows/windows.yml) installs the Windows app and runs the same ten workflows with its bundled service, CLI and MemoryH.
+On Apple Silicon and Windows x64, the default smoke task downloads and verifies [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) on first use. The [Windows and Android workflow](.github/workflows/windows.yml) runs the same ten workflows on both runners. Windows uses the installed app and its bundled service, CLI and MemoryH. Linux also runs the debug APK on an Android 15 emulator to verify QR pairing, recovery after an app restart and access revocation.
 
 Both release commands produce local files. The preview DMG includes the same pinned CLI for Apple Silicon. Keep the development IPA private because it contains a provisioning profile.
 

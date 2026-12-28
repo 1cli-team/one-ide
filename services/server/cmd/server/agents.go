@@ -114,33 +114,17 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 			return errors.New("请先暂停正在运行的目标")
 		}
 	}
-	var stopped []<-chan struct{}
 	for id, s := range a.sessions {
 		if s.agent == name {
-			if s.done != nil {
-				stopped = append(stopped, s.done)
-			}
 			s.stop()
 			delete(a.sessions, id)
 		}
 	}
 	a.installing[name] = true
+	pending := a.stopAdaptersLocked(name)
 	delete(a.optionCache, name)
 	a.mu.Unlock()
 	a.notify()
-
-	if len(stopped) > 0 {
-		deadline := time.NewTimer(2 * time.Second)
-		defer deadline.Stop()
-	wait:
-		for _, ch := range stopped {
-			select {
-			case <-ch:
-			case <-deadline.C:
-				break wait
-			}
-		}
-	}
 
 	defer func() {
 		v := a.readVersionDisk(name)
@@ -151,6 +135,9 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 		a.mu.Unlock()
 		a.notify()
 	}()
+	if !waitForAdapters(pending) {
+		return errors.New("Agent 进程尚未退出，请稍后再试")
+	}
 	if path == "/agents/remove" {
 		return os.RemoveAll(dir)
 	}

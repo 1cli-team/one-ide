@@ -40,6 +40,8 @@ POST /mobile/access 按设备 id 独立更新 root 或 commands，省略的项�
 
 工作区状态通过 GET /state 查询，GET /events 只发送变更通知。写操作使用带 Bearer 认证的 POST 请求。没有独立的任务队列或运行历史表。Agent 安装状态从应用私有目录读取。
 
+目标暂停时，服务立即解除目标与会话的绑定，继续跟踪适配器进程直到退出。卸载或更新 Agent 前会等待该 Agent 的适配器及选项探测进程退出，超过两秒则保留原安装并提示稍后重试，避免 Windows 上删除仍在使用的文件。桌面退出时也会回收已暂停的适配器。
+
 GET /agents/options 优先使用在线会话状态或同版本内存缓存，未命中时根据 ACP 能力调用 session/options；不支持 session/options 的 Agent（如 Antigravity）会自动探测一次 session/new 并立即关闭空会话，结果按 Agent 版本缓存在内存中，安装、卸载或重新登录时清空。Antigravity 的「完全访问」（`full-access`）通过进程参数 `--dangerously-skip-permissions` 实现，在空闲时切换该权限会自动重连原会话。goals.execution 用 JSON 保存工作目录和选项键值，空目录表示项目根目录。每轮发送前校验路径并应用 session/set_config_option，旧版模式走 session/set_mode。模型优先于依赖它的其他选项，Agent 未确认配置时停止发送并关闭提醒。
 
 GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /projects/tasks 在 One CLI 工作区根目录执行 `one run --list -o json`。POST /projects/run 重新核对任务 ID 并用 One CLI 启动任务，POST /projects/stop 停止对应进程。GET /projects/runs 返回该项目每条命令最近一次的状态与输出尾部。命令状态和输出只在服务内存中保留。

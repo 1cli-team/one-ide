@@ -41,6 +41,7 @@ type app struct {
 	changed          chan struct{}
 	revision         string
 	sessions         map[string]*session
+	adapters         map[*session]struct{}
 	versions         map[string]string
 	installing       map[string]bool
 	logins           map[string]context.CancelFunc
@@ -218,6 +219,7 @@ func main() {
 		ctx:          appCtx,
 		cancel:       appCancel,
 		sessions:     map[string]*session{},
+		adapters:     map[*session]struct{}{},
 		versions:     map[string]string{},
 		changed:      make(chan struct{}),
 		revision:     rand.Text(),
@@ -254,33 +256,20 @@ func main() {
 	for _, cancel := range a.logins {
 		cancel()
 	}
-	var sessionDone []<-chan struct{}
 	var stoppedGoals []string
 	for id, s := range a.sessions {
 		delete(a.sessions, id)
 		stoppedGoals = append(stoppedGoals, s.goal)
-		if s.done != nil {
-			sessionDone = append(sessionDone, s.done)
-		}
 		s.halted.Store(true)
 		s.finishTurnLocked(nil, "interrupted", nil)
 		s.stop()
 	}
+	pending := a.stopAdaptersLocked("")
 	a.mu.Unlock()
 	for _, goal := range stoppedGoals {
 		_, _ = a.db.Exec("UPDATE goals SET next=unixepoch()+minutes*60 WHERE id=? AND status='active' AND session<>'' AND minutes>0 AND next=0", goal)
 	}
-	if len(sessionDone) > 0 {
-		deadline := time.NewTimer(2 * time.Second)
-		defer deadline.Stop()
-		for _, ch := range sessionDone {
-			select {
-			case <-ch:
-			case <-deadline.C:
-				return
-			}
-		}
-	}
+	waitForAdapters(pending)
 }
 func must(err error) {
 	if err != nil {

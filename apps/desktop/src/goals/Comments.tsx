@@ -196,53 +196,58 @@ function CommentComposer({
 				}
 			}}
 		>
-			{target && !active && !target.detachedDraft && (
-				<div className="actions quoted">
-					<span className="clip" title={quoteLabel}>
-						{quoteLabel}
-					</span>
-					<Action
-						name="close"
-						label={tr("取消引用")}
-						disabled={save.isPending}
-						run={() => {
-							if (quoted && (body || files.length)) {
-								resetSave();
-								choose({ turnId: "", detachedDraft: draftKey });
-								return;
-							}
-							onSubmitted(draftKey);
-							clear();
-						}}
-					/>
-				</div>
-			)}
-			{changed && (
-				<div className="actions quoted updatedQuote" role="status">
-					{current ? (
-						<>
-							<span title={okrLabel(current)}>{tr("现值 %@", okrLabel(current))}</span>
-							<button
-								type="button"
-								disabled={save.isPending}
-								onClick={() => {
+			<div
+				key={quoted && `${anchorId(quoted)}-${quoted.version}`}
+				className={quoted ? "okrContext" : undefined}
+			>
+				{target && !active && !target.detachedDraft && (
+					<div className="actions quoted">
+						<span className={quoted ? undefined : "clip"} title={quoteLabel}>
+							{quoteLabel}
+						</span>
+						<Action
+							name="close"
+							label={tr("取消引用")}
+							disabled={save.isPending}
+							run={() => {
+								if (quoted && (body || files.length)) {
 									resetSave();
-									choose({ turnId: "", okrTarget: current });
-								}}
-							>
-								{tr("引用新值")}
-							</button>
-						</>
-					) : (
-						tr("此项已清空，请取消引用")
-					)}
-				</div>
-			)}
-			<DraftAttachmentList
-				drafts={files}
-				disabled={save.isPending}
-				onRemoveDraft={(id) => onRemoveFile(draftKey, id)}
-			/>
+									choose({ turnId: "", detachedDraft: draftKey });
+									return;
+								}
+								onSubmitted(draftKey);
+								clear();
+							}}
+						/>
+					</div>
+				)}
+				{changed && (
+					<div className="actions quoted updatedQuote" role="status">
+						{current ? (
+							<>
+								<span title={okrLabel(current)}>{tr("现值 %@", okrLabel(current))}</span>
+								<button
+									type="button"
+									disabled={save.isPending}
+									onClick={() => {
+										resetSave();
+										choose({ turnId: "", okrTarget: current });
+									}}
+								>
+									{tr("引用新值")}
+								</button>
+							</>
+						) : (
+							tr("此项已清空，请取消引用")
+						)}
+					</div>
+				)}
+				<DraftAttachmentList
+					drafts={files}
+					disabled={save.isPending}
+					onRemoveDraft={(id) => onRemoveFile(draftKey, id)}
+				/>
+			</div>
 			<MentionInput
 				ref={editor}
 				draftKey={draftKey}

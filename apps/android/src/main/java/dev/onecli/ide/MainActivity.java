@@ -1,6 +1,7 @@
 package dev.onecli.ide;
 
 import android.annotation.SuppressLint;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.*;
@@ -13,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts.*;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.webkit.*;
+import com.google.zxing.client.android.Intents;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 import java.io.IOException;
@@ -45,7 +47,10 @@ public final class MainActivity extends ComponentActivity {
     private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(
             new ScanContract(), result -> {
                 if (scanReply == null) return;
-                scanReply.send(result.getContents(), null);
+                // Back cancels quietly. Only a permission denial needs guidance.
+                var intent = result.getOriginalIntent();
+                boolean denied = intent != null && intent.getBooleanExtra(Intents.Scan.MISSING_CAMERA_PERMISSION, false);
+                scanReply.send(result.getContents(), denied ? "cameraPermission" : null);
                 scanReply = null;
             });
 
@@ -180,9 +185,13 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         if ("scan".equals(action)) {
-            if (scanReply != null) { reply.send(null, "camera"); return; }
+            if (scanReply != null || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+                reply.send(null, "camera");
+                return;
+            }
             scanReply = reply;
             scanner.launch(new ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .addExtra(Intents.Scan.SHOW_MISSING_CAMERA_PERMISSION_DIALOG, false)
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt(input.optString("prompt")));
             return;
         }

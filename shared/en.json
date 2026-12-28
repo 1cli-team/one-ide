@@ -507,6 +507,7 @@
     "配对后可自动重连，电脑需保持唤醒并运行 One IDE。": "Your phone reconnects automatically. Keep your computer awake with One IDE running.",
     "连接设置": "Connection settings",
     "相机不可用，请粘贴电脑端的配对信息。": "Camera unavailable. Paste pairing details from your computer.",
+    "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。": "Camera access denied. Paste pairing details or allow camera access in Settings.",
     "无法验证电脑证书，请更新桌面端并重新扫码。": "Couldn’t verify the computer’s certificate. Update One IDE on your computer and scan a new code.",
     "电脑未响应，请确认手机连接已开启，且两端在同一局域网或 Tailscale 网络。": "No response. Enable phone connections and check that both devices are on the same LAN or Tailscale network.",
     "连接失败，请检查两端网络和本地网络权限。": "Connection failed. Check both networks and local network access.",

@@ -219,9 +219,7 @@ async function pairFromCamera(port, exchange) {
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
-  async function control(key) {
-    const label = english.messages[key];
-    assert.ok(label, "Missing Android label: " + key);
+  async function waitForControl(label, matches) {
     const deadline = Date.now() + 45_000;
     let tree = "";
     while (Date.now() < deadline) {
@@ -229,7 +227,7 @@ async function pairFromCamera(port, exchange) {
         "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
       );
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
-        if (!node.includes('package="' + pkg + '"') || !node.includes('="' + label + '"')) continue;
+        if (!matches(node)) continue;
         const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
         if (!bounds) continue;
         const [, x, y, right, bottom] = bounds.map(Number);
@@ -246,6 +244,23 @@ async function pairFromCamera(port, exchange) {
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
     );
   }
+  function control(key) {
+    const label = english.messages[key];
+    assert.ok(label, "Missing Android label: " + key);
+    return waitForControl(
+      label,
+      (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
+    );
+  }
+  function permissionButton(id) {
+    return waitForControl(
+      id,
+      (node) =>
+        /package="com\.(?:google\.)?android\.permissioncontroller"/.test(node) &&
+        node.includes(":id/" + id + '"'),
+    );
+  }
+  const tap = (point) => shell("input", "tap", ...point);
 
   // Generate the short-lived invitation after the SDK installation. Only the
   // camera frame in our private scratch directory contains the pairing code.
@@ -289,12 +304,21 @@ async function pairFromCamera(port, exchange) {
     }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
     adb("reverse", "tcp:" + port, "tcp:" + port);
-    adb("install", "-g", apk);
+    adb("install", apk);
     console.log("Android emulator booted and debug APK installed");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
     start();
-    shell("input", "tap", ...(await control("扫码连接电脑")));
-    console.log("Opened the Android QR scanner");
+    tap(await control("扫码连接电脑"));
+    tap(await permissionButton("permission_deny_button"));
+    await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
+    tap(await control("粘贴配对信息"));
+    tap(await control("返回扫码"));
+    const pending = await request("/mobile");
+    assert.ok(pending.inviting && pending.devices.length === 0, "Expected unused invitation");
+    console.log("Camera denial kept the invitation and manual pairing available");
+    tap(await control("扫码连接电脑"));
+    tap(await permissionButton("permission_allow_foreground_only_button"));
+    console.log("Allowed camera access while using the Android app");
     await control("设置");
     const { devices } = await request("/mobile");
     assert.equal(devices.length, 1);

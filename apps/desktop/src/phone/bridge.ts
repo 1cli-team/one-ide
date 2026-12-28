@@ -20,6 +20,7 @@ const errors = {
 	certificate: "无法验证电脑证书，请更新桌面端并重新扫码。",
 	invalid: "请使用 One IDE 设置中生成的配对信息。",
 	camera: "相机不可用，请粘贴电脑端的配对信息。",
+	cameraPermission: "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。",
 	network: "电脑未响应，请确认手机连接已开启，且两端在同一局域网或 Tailscale 网络。",
 	storage: "无法访问保存的连接，请重新配对。",
 	download: "下载附件失败",

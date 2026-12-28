@@ -100,7 +100,7 @@ function prepareAndroid() {
         if (args.length > 0) {
           // Center the first invitation inside the scanner's camera crop.
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
-          var frame = new java.awt.image.BufferedImage(1280, 720, java.awt.image.BufferedImage.TYPE_INT_RGB);
+          var frame = new java.awt.image.BufferedImage(640, 640, java.awt.image.BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
@@ -238,6 +238,40 @@ async function pairFromCamera(port, exchange) {
       tree.includes('="' + text + '"'),
     );
     const { devices, inviting } = await request("/mobile");
+    if (inviting) {
+      const sizes = shell(
+        "logcat -d -s CameraPreview CameraManager CameraConfigurationUtils",
+      ).match(/\b\d+x\d+\b/g);
+      console.log("Camera sizes:", [...new Set(sizes)]);
+      const screenshot = execFileSync(bridge, ["-s", serial, "exec-out", "screencap"], {
+        maxBuffer: 16 << 20,
+      });
+      const w = screenshot.readUInt32LE(0),
+        h = screenshot.readUInt32LE(4);
+      const counts = [0, 0, 0, 0];
+      let left = w,
+        top = h,
+        right = 0,
+        bottom = 0;
+      for (let y = h >> 3; y < h - (h >> 3); y += 4) {
+        for (let x = w >> 3; x < w - (w >> 3); x += 4) {
+          const green = screenshot[16 + (w * y + x) * 4 + 1];
+          counts[green >> 6]++;
+          if (green < 50) {
+            left = Math.min(x, left);
+            top = Math.min(y, top);
+            right = Math.max(x, right);
+            bottom = Math.max(y, bottom);
+          }
+        }
+      }
+      console.log("Viewfinder dimensions, histogram and dark bounds:", w, h, counts, [
+        left,
+        top,
+        right,
+        bottom,
+      ]);
+    }
     throw Error(
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
     );

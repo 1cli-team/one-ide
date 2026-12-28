@@ -22,9 +22,11 @@ import {
 	Tip,
 } from "../ui";
 
-function dayKey(at: Date) {
-	if (!Number.isFinite(at.getTime())) return "unknown";
-	return `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`;
+export function turnDayKey(turn: ExecutionTurn, at = new Date(turn.started)) {
+	const day = Number.isFinite(at.getTime())
+		? `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`
+		: "unknown";
+	return turn.goal + "/" + day;
 }
 
 function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>) {
@@ -36,7 +38,7 @@ function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>) {
 	});
 	const days = new Map<string, { key: string; label: string; rows: typeof records }>();
 	for (const record of records) {
-		const key = dayKey(record.at);
+		const key = turnDayKey(record.turn, record.at);
 		const group = days.get(key);
 		if (group) group.rows.push(record);
 		else days.set(key, { key, label: dayHeading(record.at), rows: [record] });
@@ -81,6 +83,8 @@ export function Details({
 	comments,
 	comment,
 	turns,
+	dayOpen,
+	onDayChange,
 	showComments,
 	onShowCommentsChange,
 	view,
@@ -96,6 +100,8 @@ export function Details({
 	comments: Entry[];
 	comment: (target: CommentTarget) => void;
 	turns: ExecutionTurn[];
+	dayOpen: Record<string, boolean>;
+	onDayChange: (key: string, open: boolean) => void;
 	showComments: boolean;
 	onShowCommentsChange: (next: boolean) => void;
 	view: (id: string, sourceId?: string) => void;
@@ -105,11 +111,6 @@ export function Details({
 	const [infoOverride, setInfoOverride] = useState<boolean>();
 	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
-	// Returning from a turn must mount its row before focus is restored.
-	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>(() => {
-		const row = focusId && turns.find((t) => "row-" + t.id === focusId);
-		return row ? { [dayKey(new Date(row.started))]: true } : {};
-	});
 	useLayoutEffect(() => {
 		if (focusId) document.getElementById(focusId)?.focus();
 	}, [focusId]);
@@ -405,7 +406,7 @@ export function Details({
 								open={expanded}
 								onToggle={(e) => {
 									const next = e.currentTarget.open;
-									if (next !== expanded) setDayOpen((prev) => ({ ...prev, [key]: next }));
+									if (next !== expanded) onDayChange(key, next);
 								}}
 							>
 								<summary>

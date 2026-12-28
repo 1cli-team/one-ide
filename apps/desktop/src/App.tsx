@@ -12,7 +12,7 @@ import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
 import { Structure } from "./projects/Structure";
 import { Navigator } from "./projects/Navigator";
-import { Details } from "./goals/Details";
+import { Details, turnDayKey } from "./goals/Details";
 import { TurnDetail, type CommentTarget } from "./goals/Turn";
 import { Comments } from "./goals/Comments";
 import { Settings } from "./settings/Settings";
@@ -43,6 +43,7 @@ export default function App() {
 	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
 	const turnBack = useRef<HTMLButtonElement>(null);
 	const [showCommentTurns, setShowCommentTurns] = useState<Record<string, boolean>>({});
+	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>({});
 	const [modal, show] = useState<Modal>("");
 	const [editingGoalId, setEditingGoalId] = useState("");
 	const [settings, setSettings] = useState(false);
@@ -212,6 +213,23 @@ export default function App() {
 			<Icon name="sidebar" />
 		</Button>
 	);
+	function changeDay(key: string, open: boolean) {
+		setDayOpen((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }));
+	}
+	function returnToGoal() {
+		if (!entry || !goal) return;
+		if (!sourceId) {
+			const includeComments = entry.source === "comment" || showCommentTurns[goal.id];
+			const latest = turns.find((t) => includeComments || t.source !== "comment");
+			const key = turnDayKey(entry);
+			// Only reveal a hidden row. Keep automatic expansion following the newest day.
+			if (!(dayOpen[key] ?? (latest && turnDayKey(latest) === key))) changeDay(key, true);
+			if (entry.source === "comment") {
+				setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
+			}
+		}
+		select(goal.id, "", "body", sourceId || "row-" + entry.id);
+	}
 	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
 		setSelected(id);
 		setTarget(undefined);
@@ -435,16 +453,7 @@ export default function App() {
 								<>
 									<header data-tauri-drag-region="deep">
 										{back}
-										<button
-											ref={turnBack}
-											className="crumb"
-											onClick={() => {
-												if (!sourceId && entry.source === "comment") {
-													setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
-												}
-												select(goal.id, "", "body", sourceId || "row-" + entry.id);
-											}}
-										>
+										<button ref={turnBack} className="crumb" onClick={returnToGoal}>
 											<Icon name="chevron-left" />
 											<span className="clip">{goal.title}</span>
 										</button>
@@ -493,6 +502,8 @@ export default function App() {
 									turns={turns}
 									comments={anchors}
 									comment={comment}
+									dayOpen={dayOpen}
+									onDayChange={changeDay}
 									showComments={!!showCommentTurns[goal.id]}
 									onShowCommentsChange={(next) =>
 										setShowCommentTurns((prev) => ({ ...prev, [goal.id]: next }))

@@ -1,13 +1,12 @@
 // Prepare artifacts locally. Never upload or register a device.
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
-  symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { installOneCLI } from "./one-cli.mjs";
+import { stageRelease } from "./release-files.mjs";
 
 const run = (tool, ...args) => execFileSync(tool, args, { stdio: "inherit" });
 const config = JSON.parse(readFileSync("apps/desktop/src-tauri/tauri.conf.json", "utf8"));
@@ -97,20 +96,9 @@ try {
   run("hdiutil", "create", "-quiet", "-volname", "One IDE " + version, "-srcfolder", stage, "-format", "UDZO", dmg);
   run("hdiutil", "verify", "-quiet", dmg);
 
-  mkdirSync(dest, {recursive:true});
-  copyFileSync(dmg, join(dest, dmgName));
-  copyFileSync(ipa, join(dest, ipaName));
-  const files = [dmgName, ipaName];
-  if (simulator) {
-    copyFileSync(join(work, simulator), join(dest, simulator));
-    files.push(simulator);
-  }
-  const hashes = files.map(name => {
-    const digest = createHash("sha256").update(readFileSync(join(dest, name))).digest("hex");
-    return digest + "  " + name;
-  });
-  writeFileSync(join(dest, "SHA256SUMS"), hashes.join("\n") + "\n");
-  console.log("Local trial packages in " + dest);
+  const files = { [dmgName]: dmg, [ipaName]: ipa };
+  if (simulator) files[simulator] = join(work, simulator);
+  stageRelease(dest, files);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

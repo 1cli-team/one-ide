@@ -196,7 +196,8 @@ async function pairFromCamera(port, exchange) {
   const avdHome = join(work, "avd");
   mkdirSync(avdHome);
   const env = { ...process.env, ANDROID_AVD_HOME: avdHome };
-  const pkg = "dev.onecli.ide";
+  const appId = "dev.onecli.ide";
+  let pkg = appId;
   const apk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
   assert.ok(existsSync(apk), "Build the debug APK before starting the emulator");
   execFileSync(join(tools, "sdkmanager"), ["emulator", image], { stdio: "inherit" });
@@ -304,6 +305,20 @@ async function pairFromCamera(port, exchange) {
     await control("设置");
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
+
+    // The trial app must install alongside a paired development build
+    // without seeing its saved computer or exposing a debug WebView.
+    pkg = appId + ".preview";
+    adb("install", "apps/android/build/outputs/apk/preview/OneIDE-preview.apk");
+    const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
+    assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
+    shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
+    await control("扫码连接电脑");
+    shell("am", "force-stop", pkg);
+    pkg = appId;
+    start();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    console.log("Android preview installed separately and opened without the saved pairing");
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );

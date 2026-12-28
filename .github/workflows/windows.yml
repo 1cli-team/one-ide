@@ -2,6 +2,11 @@ name: Windows and Android
 
 on:
   workflow_dispatch:
+    inputs:
+      keep_preview:
+        description: Keep the Windows installer and Android preview APK for 7 days (public repository)
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     paths:
@@ -65,6 +70,11 @@ jobs:
         run: one run setup --ui stream
       - name: Check workspace
         run: one run check --ui stream
+      - name: Build Android preview APK
+        if: runner.os == 'Linux'
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: one run android-preview --ui stream
       - name: Build Android debug APK
         # mise looks up Gradle releases through the GitHub API on a fresh runner.
         env:
@@ -75,13 +85,13 @@ jobs:
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           one run smoke --ui stream
-      - name: Build Windows x64 installer
+      - name: Build Windows x64 installer and matching Android preview
         if: runner.os == 'Windows'
-        run: one run package --ui stream
+        run: one run windows-preview --ui stream
       - name: Install and verify WebView2 phone settings and Android pairing
         if: runner.os == 'Windows'
         run: |
-          $installer = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe')
+          $installer = @(Get-ChildItem 'dist/*/windows-android/*-Windows-x64-setup.exe')
           if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
           $dest = Join-Path $env:RUNNER_TEMP 'One IDE 桌面'
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
@@ -89,3 +99,15 @@ jobs:
           if (!(Test-Path -LiteralPath "$dest\one-ide-server.exe")) { throw 'Service missing from installation' }
           $env:ONE_IDE_SMOKE_INSTALL_DIR = $dest
           one run smoke --ui stream
+      - name: Keep paired preview for manual device verification
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && inputs.keep_preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: One-IDE-Windows-Android-${{ github.sha }}
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/*/windows-android/*-Windows-x64-setup.exe
+            dist/*/windows-android/*-Android-preview.apk
+            dist/*/windows-android/SHA256SUMS

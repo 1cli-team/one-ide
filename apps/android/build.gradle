@@ -18,6 +18,17 @@ android {
         targetSdk 35
         versionName '0.6.0'
         versionCode 20
+        manifestPlaceholders = [appLabel: 'One IDE']
+    }
+    buildTypes {
+        preview {
+            initWith release
+            applicationIdSuffix '.preview'
+            manifestPlaceholders = [appLabel: 'One IDE Preview']
+            // Use the builder's local key for trials without enabling WebView debugging.
+            signingConfig signingConfigs.debug
+            debuggable false
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

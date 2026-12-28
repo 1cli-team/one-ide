@@ -9,10 +9,15 @@ Android 10 及以上的手机可连接 Mac 或 Windows 上正在运行的 One ID
 | 命令 | 产物 |
 | --- | --- |
 | `one run android-build` | 可安装调试包 `apps/android/build/outputs/apk/debug/OneIDE-debug.apk` |
+| `one run android-preview` | 可安装试用包 `apps/android/build/outputs/apk/preview/OneIDE-preview.apk`，应用名为 One IDE Preview |
 | `one run android-check` | Android Lint 报告 `apps/android/build/reports/lint-results-debug.html` |
 | `one run android-package` | 未签名发布包 `apps/android/build/outputs/apk/release/OneIDE-release-unsigned.apk`，安装前需自行签名 |
 
 任务会先构建共享界面，按需用 mise 准备 JDK 17 和 Gradle 8.9。调试包使用本机调试签名，仅用于开发验证。
+
+试用包沿用发布配置并关闭调试，使用构建机的本地调试签名。它有独立标识 `dev.onecli.ide.preview`，可与原应用共存，需要单独配对。换机构建或重新运行托管工作流时，签名可能改变，无法直接覆盖安装。请先在电脑上撤销旧试用包的访问，再卸载手机上的 **One IDE Preview**，安装新包并重新配对。正式发布仍使用 `one run android-package` 的产物和自己的发布签名。
+
+如需和 Windows 电脑一起试用，可[生成配套安装包](../desktop/README.md#windows-x64)。请扫描电脑上 **One IDE Preview** 窗口中的二维码。两端的试用版都独立保存配对信息。模拟器在原应用仍保存电脑信息时安装试用包，确认它未开启调试且从配对页开始。
 
 ## 连接和授权
 

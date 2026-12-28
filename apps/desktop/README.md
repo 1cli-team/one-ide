@@ -38,6 +38,18 @@ Tauri 2 负责本机窗口、目录选择、单实例和启动 Go 服务。React
 
 ## Windows x64
 
+### Windows 与安卓配套试用
+
+装好下方的 Windows 工具链及 [Android SDK](../android/README.md#构建) 后，在仓库根目录运行 `one run windows-preview`。它会依次构建两端，核对版本并将 Windows x64 安装程序、安卓试用 APK 和 `SHA256SUMS` 写入 `dist/<版本>-<构建号>/windows-android/`。仅构建 Windows 时仍用 `one run package`。
+
+维护者可在 [Windows and Android 工作流](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml) 点击 **Run workflow**，选择可信分支并勾选保留试用包。Windows 安装验收通过后，运行页面的 **Artifacts** 会提供带提交号的压缩包，保留七天。仓库公开，勾选前请确认产物可以公开下载。普通 PR 和未勾选的手动运行均不上传，也不创建 Release。
+
+解压后在 PowerShell 中运行 `Get-FileHash -Algorithm SHA256 *.exe,*.apk`，逐一比对同目录的 `SHA256SUMS`。Windows 试用安装程序未做发行签名。电脑和手机上都打开 **One IDE Preview**，按[配对说明](../android/README.md#连接和授权)单独配对。托管运行器每次构建的安卓签名可能不同。
+
+Windows 试用版可与正式版同时运行。它使用自己的安装目录、窗口标题和 `%USERPROFILE%\.one-ide-preview` 数据目录，不会迁移正式版的目标、记忆或手机授权。若正式版已开启手机连接，请在试用版选择未占用的端口。手动打开同一项目仍会操作同一份磁盘文件，建议用独立项目试用。
+
+### 开发与验收
+
 桌面构建与默认冒烟共用 `scripts/sidecars.mjs` 组装 Go 服务、One CLI 和 MemoryH 组件。冒烟在含中文和空格的临时目录中按安装后的文件名启动服务，使用开发模式的启动参数和独立用户目录，退出时关闭标准输入。
 
 在 Windows 上准备 [One CLI](https://github.com/1cli-team/one-cli)、Git、Rust stable 的 MSVC x64 工具链、Visual Studio C++ 桌面开发工具、Windows SDK 和 WebView2。Go 的 SQLite 驱动依赖 CGO，请将 MinGW-w64 x64 的 `gcc.exe` 加入 PATH。

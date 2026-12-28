@@ -202,6 +202,15 @@ dir = 'apps/android'
 depends = ['//:desktop:build']
 run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assembleRelease'
 
+[tasks.android-preview]
+dir = 'apps/android'
+depends = ['//:desktop:build']
+run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assemblePreview'
+
+[tasks.windows-preview]
+depends = ['//:android-preview']
+run = 'node scripts/windows-preview.mjs'
+
 [tasks.windows-cli]
 run = 'node scripts/one-cli.mjs'
 

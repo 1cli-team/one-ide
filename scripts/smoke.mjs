@@ -53,7 +53,7 @@ function updatePhoneAddress(action) {
   execFileSync("sudo", ["-n", "ip", "address", action, phoneHost + "/32", "dev", "one-phone"]);
 }
 const profile = join(work, "User 测试");
-const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
+const home = join(profile, showDesktop ? ".one-ide-preview" : ".one-ide-test");
 const desktopEnv = {
   ...process.env,
   HOME: profile,
@@ -209,7 +209,8 @@ async function pairFromCamera(exchange) {
   const avdHome = join(work, "avd");
   mkdirSync(avdHome);
   const env = { ...process.env, ANDROID_AVD_HOME: avdHome };
-  const pkg = "dev.onecli.ide";
+  const appId = "dev.onecli.ide";
+  let pkg = appId;
   const apk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
   assert.ok(existsSync(apk), "Build the debug APK before starting the emulator");
   execFileSync(join(tools, "sdkmanager"), ["emulator", image], { stdio: "inherit" });
@@ -469,6 +470,20 @@ async function pairFromCamera(exchange) {
     console.log("Android reconnected, reselected a changed share and retained its project draft");
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
+
+    // The trial app must install alongside a paired development build
+    // without seeing its saved computer or exposing a debug WebView.
+    pkg = appId + ".preview";
+    adb("install", "apps/android/build/outputs/apk/preview/OneIDE-preview.apk");
+    const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
+    assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
+    shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
+    await control("扫码连接电脑");
+    shell("am", "force-stop", pkg);
+    pkg = appId;
+    start();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    console.log("Android preview installed separately and opened without the saved pairing");
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );
@@ -523,7 +538,7 @@ function openPhoneSettings(device, otherAndroid) {
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide.exe') -PassThru
+    $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
     function Wait-Control([string]$name) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
       $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -540,7 +555,17 @@ function openPhoneSettings(device, otherAndroid) {
       throw "Missing enabled control in One IDE: $name"
     }
     try {
+      # Keep the regular app running while opening the paired preview.
+      $app = $regular
       (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control 'Turn on and pair'
+      if (!(Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.one-ide\\one-ide.db'))) {
+        throw 'Regular desktop did not open its own database'
+      }
+      $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide-preview.exe') -PassThru
+      (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      if ($app.MainWindowTitle -ne 'One IDE Preview') { throw 'Missing preview window title' }
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
@@ -592,17 +617,24 @@ function openPhoneSettings(device, otherAndroid) {
       (Wait-Control 'Turn on').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
-        throw 'One IDE did not close normally'
+        throw 'One IDE Preview did not close normally'
       }
+      if ($regular.HasExited -or !$regular.CloseMainWindow() -or !$regular.WaitForExit(15000) -or $regular.ExitCode -ne 0) {
+        throw 'One IDE did not stay open independently of the preview'
+      }
+      Write-Output 'Windows regular and preview desktops ran side by side with separate phone settings'
     } finally {
-      if (!$app.HasExited) { $app.Kill() }
+      foreach ($process in @($app, $regular)) {
+        if ($process -and !$process.HasExited) { $process.Kill() }
+      }
     }
   `;
+  const regularDB = join(profile, ".one-ide", "one-ide.db");
+  assert.ok(!existsSync(regularDB), "Preview opened the regular database");
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     cwd: work,
     env: {
       ...desktopEnv,
-      WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
     input: device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
@@ -618,7 +650,7 @@ function openPhoneSettings(device, otherAndroid) {
 async function boot() {
   // Match the Tauri launch contract, including the private startup pipe. Desktop
   // mode derives its data directory from the OS profile and ignores ONE_IDE_HOME.
-  const child = spawn(service, showDesktop ? ["--desktop"] : ["--desktop", "--dev"], {
+  const child = spawn(service, ["--desktop", showDesktop ? "--preview" : "--dev"], {
     cwd: work,
     env: desktopEnv,
   });
@@ -684,7 +716,9 @@ try {
     const dir = realpathSync(installed);
     console.log("Using installed One IDE from", dir);
     const ext = windows ? ".exe" : "";
-    for (const name of ["one-ide", "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
+    const app =
+      windows && existsSync(join(dir, "one-ide-preview.exe")) ? "one-ide-preview" : "one-ide";
+    for (const name of [app, "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
       assert.ok(existsSync(join(dir, name + ext)), "Missing installed binary: " + name);
     }
     service = join(dir, "one-ide-server" + ext);

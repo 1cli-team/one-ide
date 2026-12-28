@@ -50,20 +50,33 @@ func privateIP(ip netip.Addr) bool {
 	return ip.Is4() && (ip.IsPrivate() || overlay.Contains(ip) || ip.IsLoopback())
 }
 
-func mobileHosts() ([]string, error) {
-	addresses, err := net.InterfaceAddrs()
+// Only the IP identifies a listener. Adapter names are local display hints
+// and more than one active interface can carry the same address.
+type mobileAdapters map[string][]string
+
+func mobileHosts() (mobileAdapters, error) {
+	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, errMobileListen
 	}
-	hosts := []string{}
-	for _, a := range addresses {
-		prefix, err := netip.ParsePrefix(a.String())
-		if err == nil && privateIP(prefix.Addr()) {
-			hosts = append(hosts, prefix.Addr().String())
+	hosts := mobileAdapters{}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			return nil, errMobileListen
+		}
+		for _, addr := range addresses {
+			prefix, err := netip.ParsePrefix(addr.String())
+			if err == nil && privateIP(prefix.Addr()) {
+				ip := prefix.Addr().String()
+				hosts[ip] = append(hosts[ip], iface.Name)
+			}
 		}
 	}
-	slices.Sort(hosts)
-	return slices.Compact(hosts), nil
+	return hosts, nil
 }
 
 const mobileCertLifetime = 365 * 24 * time.Hour
@@ -211,7 +224,7 @@ func (a *app) startMobile(address, replaceAddress string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(hosts, host) {
+	if hosts[host] == nil {
 		return errMobileAddress
 	}
 	var saved []byte
@@ -279,7 +292,7 @@ func (a *app) startMobile(address, replaceAddress string) error {
 // A socket can stay open after Wi-Fi or a VPN loses its address. Check at
 // status refresh and before issuing a QR code, without a background poll.
 // An enumeration failure alone must not tear down a working listener.
-func (a *app) refreshMobileHosts() ([]string, error) {
+func (a *app) refreshMobileHosts() (mobileAdapters, error) {
 	hosts, err := mobileHosts()
 	if err != nil {
 		return nil, err
@@ -287,12 +300,12 @@ func (a *app) refreshMobileHosts() ([]string, error) {
 	m := &a.mobile
 	if srv := m.server; srv != nil {
 		host, _, _ := net.SplitHostPort(srv.Addr)
-		if !slices.Contains(hosts, host) {
+		if hosts[host] == nil {
 			a.retryMobile(srv.Addr, time.Second, errMobileAddress)
 		}
 	} else if retry := m.retry; retry != nil && retry.missingAddress != "" && a.ctx.Err() == nil {
 		host, _, _ := net.SplitHostPort(retry.missingAddress)
-		if slices.Contains(hosts, host) {
+		if hosts[host] != nil {
 			// The old IP returned. Retire the timer before rebinding. A
 			// still-busy port falls back to the normal retry schedule.
 			m.close()
@@ -306,10 +319,17 @@ func (a *app) mobileStatus() (object, error) {
 	m := &a.mobile
 	m.Lock()
 	defer m.Unlock()
-	hosts, err := a.refreshMobileHosts()
+	adapters, err := a.refreshMobileHosts()
 	if err != nil {
 		return nil, err
 	}
+	hosts := make([]string, 0, len(adapters))
+	for ip, names := range adapters {
+		hosts = append(hosts, ip)
+		slices.Sort(names)
+		adapters[ip] = slices.Compact(names)
+	}
+	slices.Sort(hosts)
 	devices, err := a.rows("SELECT id,name,created,root,commands FROM mobile_devices ORDER BY created DESC")
 	if err != nil {
 		return nil, err
@@ -317,7 +337,8 @@ func (a *app) mobileStatus() (object, error) {
 	var address string
 	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
 	return object{
-		"hosts": hosts, "address": address, "running": m.server != nil, "retrying": m.retry != nil,
+		"hosts": hosts, "adapters": adapters, "address": address,
+		"running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
 		"inviting": m.invite != "" && time.Now().Before(m.expires),
 	}, nil

@@ -7,6 +7,7 @@ import { Action, Button, Choice, date, Problem, Reveal, Sheet } from "../ui";
 
 type Status = {
 	hosts: string[];
+	adapters?: Record<string, string[]>;
 	running: boolean;
 	retrying: boolean;
 	inviting: boolean;
@@ -89,7 +90,11 @@ function ConnectionForm({
 				hosts[0] ||
 				"");
 	const unavailable = !!host && !hosts.includes(host);
-	const options = hosts.map((ip) => ({ value: ip, label: tr(network(ip)) + "  " + ip }));
+	const options = hosts.map((ip) => {
+		const kind = network(ip);
+		const name = kind === "仅模拟器" ? tr(kind) : data.adapters?.[ip]?.join(", ") || tr(kind);
+		return { value: ip, label: ip + " · " + name };
+	});
 	if (unavailable) options.unshift({ value: host, label: tr("%@（暂不可用）", host) });
 	const number = port ?? previous ?? "7347";
 	const portNumber = Number(number);
@@ -114,7 +119,7 @@ function ConnectionForm({
 				}}
 			>
 				<div className="line">
-					<div className="hostSelect">
+					<div className="hostSelect" title={options.find((o) => o.value === host)?.label}>
 						<Choice label={tr("监听地址")} value={host} onChange={select} options={options} />
 					</div>
 					<Action name="options" label={tr("连接选项")} run={() => setAdvanced(!advanced)} />
@@ -190,6 +195,8 @@ export function MobileSettings({ active }: { active: boolean }) {
 		},
 	});
 	const data = status.data;
+	const host = data?.address.split(":")[0] ?? "";
+	const adapters = data?.adapters?.[host]?.join(", ");
 	const manage = useMutation({
 		gcTime: 0,
 		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
@@ -270,11 +277,16 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<div className="line">
 						<div className="networkStatus">
 							<h2 aria-live="polite">
-								{data.retrying
-									? tr("正在等待网络或端口恢复")
-									: tr("%@已开启", tr(network(data.address.split(":")[0])))}
+								{data.retrying ? tr("正在等待网络或端口恢复") : tr("%@已开启", tr(network(host)))}
 							</h2>
 							<small>https://{data.address}</small>
+							{adapters && (
+								<small>
+									<bdi className="clip" title={adapters}>
+										{adapters}
+									</bdi>
+								</small>
+							)}
 						</div>
 						{data.running && (
 							<button
@@ -298,6 +310,9 @@ export function MobileSettings({ active }: { active: boolean }) {
 							refresh={() => void status.refetch()}
 						/>
 					)
+				)}
+				{data?.running && network(host) === "仅模拟器" && (
+					<small>{tr("连接真机时，请先关闭连接，再选择与手机同网的地址。")}</small>
 				)}
 				{data && (
 					<p className="muted">{tr("已配对的手机可查看全部项目、执行目标和批准 Agent 请求。")}</p>

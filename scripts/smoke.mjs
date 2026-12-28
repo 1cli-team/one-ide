@@ -379,6 +379,7 @@ async function pairFromCamera(exchange) {
       await assert.rejects(request("/mobile/invite", {}));
       const offline = await request("/mobile");
       assert.equal(offline.address, address);
+      assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
       await control("连接中断，正在重连…");
       shell("am", "force-stop", pkg);
@@ -396,6 +397,7 @@ async function pairFromCamera(exchange) {
     }
     const online = await waitFor((s) => s.running, "/mobile");
     assert.equal(online.address, address);
+    assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
     assert.ok(!online.inviting && !online.retrying);
     assert.equal(online.devices[0].id, devices[0].id);
     assert.equal(online.devices[0].commands, 1);
@@ -491,6 +493,10 @@ function openPhoneSettings() {
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
+      $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
+      if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
+      $null = Wait-Control $loopback.Name
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'One-time pairing code for One IDE'
       (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -527,7 +533,7 @@ function openPhoneSettings() {
     timeout: 120_000,
   });
   console.log(
-    "Windows WebView2 displayed both phones and created, copied and cancelled an invitation",
+    "Windows WebView2 showed the adapter and both phones, then created, copied and cancelled an invitation",
   );
   console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }
@@ -622,6 +628,14 @@ try {
   if (camera) {
     assert.ok(!initialMobile.hosts.includes(phoneHost), "Private smoke address already in use");
     updatePhoneAddress("add");
+    // A disabled adapter can retain its IP. Only offer it after the link comes up.
+    const disabled = await request("/mobile");
+    assert.ok(!disabled.hosts.includes(phoneHost) && !disabled.adapters[phoneHost]);
+    execFileSync("sudo", ["-n", "ip", "link", "set", "one-phone", "up"]);
+    const ready = await request("/mobile");
+    assert.ok(ready.hosts.includes(phoneHost));
+    assert.deepEqual(ready.adapters[phoneHost], ["one-phone"]);
+    console.log("Android pairing address became selectable when its adapter came up");
   }
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
   const reserve = createServer();
@@ -719,7 +733,8 @@ try {
   });
   assert.equal(other.status, 200);
   const iphone = JSON.parse(other.data).token;
-  const devices = (await request("/mobile")).devices;
+  const { devices, adapters } = await request("/mobile");
+  assert.ok(adapters[phoneHost]?.some((name) => name.length > 0));
   const deviceID = devices.find((d) => d.name === "Android").id;
   // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
   reserve.listen(0, phoneHost);

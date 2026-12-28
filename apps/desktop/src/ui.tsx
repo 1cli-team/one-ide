@@ -369,7 +369,7 @@ export function Choice({
 	return (
 		<Select.Root items={options} value={value} onValueChange={(v) => v != null && onChange(v)}>
 			<Select.Trigger className="field" aria-label={label}>
-				<Select.Value />
+				<Select.Value className="clip" />
 				<Icon name="chevron-down" />
 			</Select.Trigger>
 			<Select.Portal>
@@ -377,7 +377,9 @@ export function Choice({
 					<Select.Popup className="menu">
 						{options.map((o) => (
 							<Select.Item className="option" key={o.value} value={o.value}>
-								<Select.ItemText>{o.label}</Select.ItemText>
+								<Select.ItemText className="clip" title={o.label}>
+									{o.label}
+								</Select.ItemText>
 								<Select.ItemIndicator>
 									<Icon name="check" />
 								</Select.ItemIndicator>

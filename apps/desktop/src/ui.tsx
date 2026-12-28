@@ -20,6 +20,7 @@ import { Suspense, lazy, memo } from "react";
 import antigravity from "@deernova/material/logos/ai/antigravity.svg";
 import codex from "@deernova/material/logos/ai/codex.svg";
 import claude from "@deernova/material/logos/ai/claude.svg";
+import opencode from "./opencode.svg";
 import { mentionDisplayName, splitMentions } from "./goals/mentions";
 
 const Markdown = lazy(() => import("react-markdown"));
@@ -96,7 +97,12 @@ export function Icon({ name }: { name: IconName }) {
 export function agentName(id: string) {
 	return id === "我" ? tr("我") : id === "AGY" ? "Antigravity" : id;
 }
-const marks: Record<string, string> = { Codex: codex, Claude: claude, AGY: antigravity };
+const marks: Record<string, string> = {
+	Codex: codex,
+	Claude: claude,
+	AGY: antigravity,
+	OpenCode: opencode,
+};
 export function AgentMark({ name }: { name: string }) {
 	if (name === "我") return <Icon name="user" />;
 	if (!Object.hasOwn(marks, name)) return <Icon name="delegate" />;
@@ -307,6 +313,7 @@ export function Sheet({
 	size = "md",
 	children,
 	close,
+	onEscape,
 	done = false,
 	suspended = false,
 }: {
@@ -314,6 +321,7 @@ export function Sheet({
 	size?: "md" | "lg";
 	children: ReactNode;
 	close: () => void;
+	onEscape?: () => void;
 	done?: boolean;
 	suspended?: boolean;
 }) {
@@ -323,7 +331,15 @@ export function Sheet({
 	return (
 		<Dialog.Root
 			open={open && !done && !suspended}
-			onOpenChange={setOpen}
+			onOpenChange={(visible, details) => {
+				if (!visible && onEscape && details.reason === "escape-key") {
+					details.cancel();
+					details.event.preventDefault();
+					onEscape();
+					return;
+				}
+				setOpen(visible);
+			}}
 			onOpenChangeComplete={(visible) => {
 				if (!visible && !suspended) close();
 			}}
@@ -359,7 +375,7 @@ export function Choice({
 	return (
 		<Select.Root items={options} value={value} onValueChange={(v) => v != null && onChange(v)}>
 			<Select.Trigger className="field" aria-label={label}>
-				<Select.Value />
+				<Select.Value className="clip" />
 				<Icon name="chevron-down" />
 			</Select.Trigger>
 			<Select.Portal>
@@ -367,7 +383,9 @@ export function Choice({
 					<Select.Popup className="menu">
 						{options.map((o) => (
 							<Select.Item className="option" key={o.value} value={o.value}>
-								<Select.ItemText>{o.label}</Select.ItemText>
+								<Select.ItemText className="clip" title={o.label}>
+									{o.label}
+								</Select.ItemText>
 								<Select.ItemIndicator>
 									<Icon name="check" />
 								</Select.ItemIndicator>

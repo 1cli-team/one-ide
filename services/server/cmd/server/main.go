@@ -41,6 +41,7 @@ type app struct {
 	changed          chan struct{}
 	revision         string
 	sessions         map[string]*session
+	adapters         map[*session]struct{}
 	versions         map[string]string
 	installing       map[string]bool
 	logins           map[string]context.CancelFunc
@@ -169,10 +170,12 @@ func main() {
 	must(err)
 	desktop := len(os.Args) > 1 && os.Args[1] == "--desktop"
 	home := filepath.Join(user, ".one-ide-test")
-	if desktop && !slices.Contains(os.Args[2:], "--dev") {
+	switch {
+	case desktop && slices.Contains(os.Args[2:], "--preview"):
+		home = filepath.Join(user, ".one-ide-preview")
+	case desktop && !slices.Contains(os.Args[2:], "--dev"):
 		home = filepath.Join(user, ".one-ide")
-	}
-	if !desktop && os.Getenv("ONE_IDE_HOME") != "" {
+	case !desktop && os.Getenv("ONE_IDE_HOME") != "":
 		home = os.Getenv("ONE_IDE_HOME")
 	}
 	must(os.MkdirAll(home, 0700))
@@ -218,6 +221,7 @@ func main() {
 		ctx:          appCtx,
 		cancel:       appCancel,
 		sessions:     map[string]*session{},
+		adapters:     map[*session]struct{}{},
 		versions:     map[string]string{},
 		changed:      make(chan struct{}),
 		revision:     rand.Text(),
@@ -254,33 +258,20 @@ func main() {
 	for _, cancel := range a.logins {
 		cancel()
 	}
-	var sessionDone []<-chan struct{}
 	var stoppedGoals []string
 	for id, s := range a.sessions {
 		delete(a.sessions, id)
 		stoppedGoals = append(stoppedGoals, s.goal)
-		if s.done != nil {
-			sessionDone = append(sessionDone, s.done)
-		}
 		s.halted.Store(true)
 		s.finishTurnLocked(nil, "interrupted", nil)
 		s.stop()
 	}
+	pending := a.stopAdaptersLocked("")
 	a.mu.Unlock()
 	for _, goal := range stoppedGoals {
 		_, _ = a.db.Exec("UPDATE goals SET next=unixepoch()+minutes*60 WHERE id=? AND status='active' AND session<>'' AND minutes>0 AND next=0", goal)
 	}
-	if len(sessionDone) > 0 {
-		deadline := time.NewTimer(2 * time.Second)
-		defer deadline.Stop()
-		for _, ch := range sessionDone {
-			select {
-			case <-ch:
-			case <-deadline.C:
-				return
-			}
-		}
-	}
+	waitForAdapters(pending)
 }
 func must(err error) {
 	if err != nil {
@@ -555,7 +546,8 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 		if phone == nil {
 			err = errors.New("仅用于手机选择项目目录")
 		} else {
-			data, err = phone.folders(r.URL.Query().Get("path"))
+			q := r.URL.Query()
+			data, err = phone.folders(q.Get("path"), q.Get("expectedRoot"))
 		}
 	case "GET /turns/trace":
 		data, err = a.trajectory(r.URL.Query().Get("goal"), r.URL.Query().Get("turn"))
@@ -578,22 +570,23 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 	case "GET /templates":
 		data, err = one(r.Context(), a.home, "templates")
 	default:
-		var req input
 		if r.Method != "POST" {
 			http.Error(w, "无效请求", 405)
 			return
 		}
-		if err = decodeInput(r, &req); err == nil {
+		var req requestInput
+		defer req.cleanup()
+		if err = req.decode(r, a.home); err == nil {
 			// A phone can be revoked while we read a large JSON or multipart
-			// body. Check again before saving files or applying the edit.
+			// body. Check again before publishing files or applying the edit.
 			if phone != nil && acceptsUploads(r) && a.authorizeMobile(w, r) == nil {
 				return
 			}
 			if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
-				req.Path, err = phone.projectPath(req.Path)
+				req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
 			}
 			if err == nil {
-				data, err = a.change(r.Context(), r.URL.Path, req)
+				data, err = a.change(r.Context(), r.URL.Path, req.input)
 			}
 			if err == nil && r.URL.Path != "/agents/options" {
 				a.notify()
@@ -614,6 +607,8 @@ type input struct {
 	Quote                                                                                      string
 	QuoteStart                                                                                 *int
 	Commands                                                                                   *bool
+	ReplaceAddress                                                                             string
+	ExpectedRoot                                                                               string
 	Root                                                                                       *string
 	Execution                                                                                  *execution
 	Attachments                                                                                []fileUpload

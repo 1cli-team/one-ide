@@ -7,12 +7,16 @@ import (
 	"slices"
 )
 
-// Only the loopback desktop endpoint can change these grants.
+// Both settings screens use a short prefix of the per-pairing ID for display.
+// Only the desktop receives the full ID used to change grants.
+const mobileAccessColumns = "substr(id,1,8) AS pairingRef,root,commands"
+
 type mobileAccess struct {
-	Root      string `json:"root"`
-	Commands  bool   `json:"commands"`
-	Revision  string `json:"revision,omitempty"`
-	Multipart bool   `json:"multipart,omitempty"`
+	PairingRef string `json:"pairingRef"`
+	Root       string `json:"root"`
+	Commands   bool   `json:"commands"`
+	Revision   string `json:"revision,omitempty"`
+	Multipart  bool   `json:"multipart,omitempty"`
 }
 
 func (a *app) setMobileAccess(p input) error {
@@ -36,9 +40,14 @@ func (a *app) setMobileAccess(p input) error {
 	return nil
 }
 
-func (access mobileAccess) projectPath(relative string) (string, error) {
+func (access mobileAccess) projectPath(relative, expectedRoot string) (string, error) {
 	if access.Root == "" {
 		return "", errors.New("请先在电脑的手机连接设置中为此设备选择项目目录")
+	}
+	// A relative path picked before a desktop folder change must not point
+	// somewhere else. Older clients omit expectedRoot. Only use the stored root.
+	if expectedRoot != "" && expectedRoot != filepath.ToSlash(access.Root) {
+		return "", errors.New("电脑已更换共享目录，请重新选择")
 	}
 	// Clients use slash-separated paths even when the desktop is on Windows.
 	relative = filepath.FromSlash(relative)
@@ -57,8 +66,8 @@ func (access mobileAccess) projectPath(relative string) (string, error) {
 	return path, nil
 }
 
-func (access mobileAccess) folders(relative string) ([]string, error) {
-	if _, err := access.projectPath(relative); err != nil {
+func (access mobileAccess) folders(relative, expectedRoot string) ([]string, error) {
+	if _, err := access.projectPath(relative, expectedRoot); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(access.Root)

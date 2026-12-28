@@ -3,23 +3,25 @@ import { useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, type Agent, type Project } from "../api";
+import { api, type Agent, type Project, type State } from "../api";
 import { MemorySettings } from "./MemorySettings";
 import { Appearance } from "./Appearance";
 import { Usage } from "./Usage";
 import { MobileSettings } from "./MobileSettings";
 import { phone } from "../phone/bridge";
-import { ForgetComputer } from "../phone/Session";
+import { ForgetComputer, PairedComputer } from "../phone/Session";
 import { AgentMark, agentName, Button, Icon, Loader, Problem, Tip } from "../ui";
 
 export function Settings({
 	agents,
 	projects,
+	mobile,
 	close,
 	backLabel,
 }: {
 	agents: Agent[];
 	projects: Project[];
+	mobile?: State["mobile"];
 	close: () => void;
 	backLabel: string;
 }) {
@@ -86,6 +88,25 @@ export function Settings({
 				{phone ? (
 					<Tabs.Panel value="connection" className="scroll">
 						<div className="settingsContent phonePreferences">
+							<PairedComputer />
+							{mobile && (
+								<div className="phoneAccess">
+									{mobile.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}
+									{mobile.root ? (
+										<>
+											<small>{tr("可打开和新建项目的目录")}</small>
+											<bdi dir="ltr">{mobile.root}</bdi>
+										</>
+									) : (
+										<p>{tr("未授权项目目录")}</p>
+									)}
+									<p>
+										{mobile.commands
+											? tr("已允许运行命令和查看日志")
+											: tr("未授权运行命令和查看日志")}
+									</p>
+								</div>
+							)}
 							<p>{tr("配对后可自动重连，电脑需保持唤醒并运行 One IDE。")}</p>
 							<p>{tr("请在电脑端安装和登录 Agent，并在「手机连接」中管理项目目录和命令权限。")}</p>
 							<ForgetComputer />
@@ -167,7 +188,7 @@ function AgentRow({ agent }: { agent: Agent }) {
 						<small>
 							{version && status.data && <span>CLI {status.data.cliVersion}</span>}
 							<span>
-								{name === "AGY"
+								{name === "AGY" || name === "OpenCode"
 									? tr("原生 ACP")
 									: version
 										? "ACP " + version

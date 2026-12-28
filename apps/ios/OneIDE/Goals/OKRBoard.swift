@@ -3,6 +3,7 @@ import SwiftUI
 struct OKRBoard: View {
   let goal: Goal
   let turns: [ExecutionTurn]
+  let hasDraft: (OKRTarget) -> Bool
   let comment: (OKRTarget) -> Void
 
   private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
@@ -25,9 +26,13 @@ struct OKRBoard: View {
       }
     }
     if let summary = goal.okr?.summary {
+      let needsReview = goal.okr?.summaryNeedsReview == true
       HStack {
-        Text(tr("当前现状")).font(.headline)
+        Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
         Spacer()
+        if needsReview {
+          Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
+        }
         source(summary.turn)
       }
       Grid(
@@ -79,13 +84,22 @@ struct OKRBoard: View {
     return GridRow {
       Text(target.label).font(.footnote).foregroundStyle(.inkSecondary)
         .fixedSize()
-      Text(text.isEmpty ? "—" : text).fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      if !text.isEmpty {
-        discuss(target)
-      } else {
+      if text.isEmpty {
+        HStack(spacing: Deernova.space2) {
+          Text("—")
+          if !goal.isArchived && hasDraft(target) {
+            Button { comment(target) } label: {
+              Text(tr("继续草稿")).font(.caption).foregroundStyle(.inkSecondary)
+                .frame(minHeight: Deernova.hitMin).contentShape(.rect)
+            }.buttonStyle(.plain)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
         Color.clear.frame(width: Deernova.hitMin, height: Deernova.hitMin)
           .accessibilityHidden(true)
+      } else {
+        Text(text).fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        discuss(target)
       }
     }.frame(minHeight: Deernova.hitMin).id(target.id)
   }

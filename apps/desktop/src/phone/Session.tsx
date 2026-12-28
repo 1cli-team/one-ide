@@ -1,30 +1,43 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { tr, useLanguage } from "../i18n";
 import { client } from "../api";
-import { Button, Loader, Problem, Sheet } from "../ui";
+import { Button, isIMEEvent, Loader, Problem, Sheet } from "../ui";
 import mark from "../one.svg";
 import { send } from "./bridge";
 import "./phone.css";
 
+const ComputerAddress = createContext("");
+
+export function PairedComputer() {
+	const address = useContext(ComputerAddress);
+	if (!address) return null;
+	return (
+		<div className="pairedComputer">
+			<h3>{tr("已配对的电脑")}</h3>
+			<bdi dir="ltr">https://{address}</bdi>
+		</div>
+	);
+}
+
 export function PhoneSession({ children }: { children: ReactNode }) {
 	useLanguage();
-	const [connected, setConnected] = useState<boolean>();
+	const [address, setAddress] = useState<string>();
 	const [revoked, setRevoked] = useState(false);
 	const [name, setName] = useState("Android");
 	const [paste, setPaste] = useState(false);
 	const [code, setCode] = useState("");
 	const [error, setError] = useState<unknown>();
 	useEffect(() => {
-		send<boolean>({ action: "restore" }).then(setConnected, (err) => {
+		send<string>({ action: "restore" }).then(setAddress, (err) => {
 			setError(err);
-			setConnected(false);
+			setAddress("");
 		});
 		function reset(event: Event) {
 			client.clear();
 			localStorage.removeItem("project");
 			setRevoked(event.type === "revoked");
-			setConnected(false);
+			setAddress("");
 		}
 		window.addEventListener("forgotten", reset);
 		window.addEventListener("revoked", reset);
@@ -40,25 +53,44 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 			const invitation = paste
 				? code.trim()
 				: await send<string>({ action: "scan", prompt: tr("对准电脑上的配对二维码") });
-			if (!invitation) return false;
+			if (!invitation) return;
 			setCode("");
-			await send({ action: "pair", name: name.trim() || "Android", code: invitation });
-			return true;
+			return send<string>({ action: "pair", name: name.trim() || "Android", code: invitation });
 		},
-		onSuccess: (ok) => {
-			if (ok) {
+		onSuccess: (endpoint) => {
+			if (endpoint) {
 				setPaste(false);
-				setConnected(true);
+				setAddress(endpoint);
 			}
 		},
 	});
-	if (connected === undefined)
+	const { reset, isPending } = pair;
+	const changeMethod = useCallback(
+		(manual: boolean) => {
+			setPaste(manual);
+			setCode("");
+			reset();
+		},
+		[reset],
+	);
+	useEffect(() => {
+		if (!paste) return;
+		function back(event: KeyboardEvent) {
+			if (event.key !== "Escape" || event.defaultPrevented || isIMEEvent(event)) return;
+			event.preventDefault();
+			if (!isPending) changeMethod(false);
+		}
+		window.addEventListener("keydown", back);
+		return () => window.removeEventListener("keydown", back);
+	}, [paste, isPending, changeMethod]);
+	if (address === undefined)
 		return (
 			<div className="empty">
 				<Loader />
 			</div>
 		);
-	if (connected) return children;
+	if (address)
+		return <ComputerAddress.Provider value={address}>{children}</ComputerAddress.Provider>;
 	return (
 		<main className="phonePair scroll">
 			<form
@@ -96,6 +128,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 								{tr("粘贴配对信息")}
 								<input
 									type="password"
+									enterKeyHint="go"
 									autoComplete="off"
 									autoCapitalize="none"
 									spellCheck={false}
@@ -108,15 +141,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 						<Button type="submit" className="primary" busy={pair.isPending}>
 							{paste ? tr("连接电脑") : tr("扫码连接电脑")}
 						</Button>
-						<button
-							type="button"
-							disabled={pair.isPending}
-							onClick={() => {
-								setPaste(!paste);
-								setCode("");
-								pair.reset();
-							}}
-						>
+						<button type="button" disabled={pair.isPending} onClick={() => changeMethod(!paste)}>
 							{paste ? tr("返回扫码") : tr("粘贴配对信息")}
 						</button>
 						<Problem error={pair.error || error} />

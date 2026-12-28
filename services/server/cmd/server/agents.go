@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -23,10 +24,13 @@ import (
 // Google's agy CLI as ./antigravity, with the native ACP subcommand.
 const antigravityID = "AGY"
 const antigravityBinary = "antigravity"
+const opencodeID = "OpenCode"
+const opencodeBinary = "opencode"
 
 var antigravityArgs = []string{"acp", "--process-per-session"}
+var opencodeArgs = []string{"acp"}
 
-var names = []string{"Codex", "Claude", antigravityID}
+var names = []string{"Codex", "Claude", antigravityID, opencodeID}
 
 func known(name string) bool { return slices.Contains(names, name) }
 func adapter(name string) string {
@@ -114,33 +118,17 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 			return errors.New("请先暂停正在运行的目标")
 		}
 	}
-	var stopped []<-chan struct{}
 	for id, s := range a.sessions {
 		if s.agent == name {
-			if s.done != nil {
-				stopped = append(stopped, s.done)
-			}
 			s.stop()
 			delete(a.sessions, id)
 		}
 	}
 	a.installing[name] = true
+	pending := a.stopAdaptersLocked(name)
 	delete(a.optionCache, name)
 	a.mu.Unlock()
 	a.notify()
-
-	if len(stopped) > 0 {
-		deadline := time.NewTimer(2 * time.Second)
-		defer deadline.Stop()
-	wait:
-		for _, ch := range stopped {
-			select {
-			case <-ch:
-			case <-deadline.C:
-				break wait
-			}
-		}
-	}
 
 	defer func() {
 		v := a.readVersionDisk(name)
@@ -151,6 +139,9 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 		a.mu.Unlock()
 		a.notify()
 	}()
+	if !waitForAdapters(pending) {
+		return errors.New("Agent 进程尚未退出，请稍后再试")
+	}
 	if path == "/agents/remove" {
 		return os.RemoveAll(dir)
 	}
@@ -164,9 +155,12 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 	}
 	defer os.RemoveAll(stage)
 	var version string
-	if name == antigravityID {
+	switch name {
+	case antigravityID:
 		version, err = installAntigravity(ctx, stage)
-	} else {
+	case opencodeID:
+		version, err = installOpenCode(ctx, stage)
+	default:
 		version, err = installNPM(ctx, stage, name)
 	}
 	if err != nil {
@@ -317,6 +311,124 @@ func installAntigravity(ctx context.Context, stage string) (string, error) {
 			continue
 		}
 		out, err := os.OpenFile(filepath.Join(stage, antigravityBinary), os.O_CREATE|os.O_WRONLY, 0700)
+		if err != nil {
+			return "", err
+		}
+		_, err = io.Copy(out, io.LimitReader(t, 512<<20))
+		closeErr := out.Close()
+		if err != nil {
+			return "", err
+		}
+		return manifest.Version, closeErr
+	}
+}
+
+func installOpenCode(ctx context.Context, stage string) (string, error) {
+	var manifest struct {
+		ID, Version  string
+		Distribution struct {
+			Binary map[string]struct {
+				Archive, SHA256, Cmd string
+				Args                 []string
+			}
+		}
+	}
+	body, err := download(ctx, "https://raw.githubusercontent.com/agentclientprotocol/registry/main/opencode/agent.json")
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	if err = json.NewDecoder(body).Decode(&manifest); err != nil {
+		return "", err
+	}
+	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
+	item := manifest.Distribution.Binary[runtime.GOOS+"-"+arch]
+	targetBin := opencodeBinary
+	if runtime.GOOS == "windows" {
+		targetBin += ".exe"
+	}
+	command := "./" + targetBin
+	if manifest.ID != "opencode" || manifest.Version == "" ||
+		!strings.HasPrefix(item.Archive, "https://github.com/anomalyco/opencode/releases/download/") ||
+		item.SHA256 == "" || item.Cmd != command || !slices.Equal(item.Args, opencodeArgs) {
+		return "", errors.New("当前平台没有符合 OpenCode 原生 ACP 启动要求的安装包")
+	}
+	data, err := download(ctx, item.Archive)
+	if err != nil {
+		return "", err
+	}
+	defer data.Close()
+	f, err := os.CreateTemp(stage, "archive")
+	if err != nil {
+		return "", err
+	}
+	archive := f.Name()
+	defer os.Remove(archive)
+	defer f.Close()
+	sum := sha256.New()
+	if _, err = io.Copy(io.MultiWriter(f, sum), io.LimitReader(data, 1<<30)); err != nil {
+		return "", err
+	}
+	if fmt.Sprintf("%x", sum.Sum(nil)) != item.SHA256 {
+		return "", errors.New("OpenCode 安装包校验失败")
+	}
+	dest := filepath.Join(stage, targetBin)
+	if strings.HasSuffix(item.Archive, ".zip") {
+		info, err := f.Stat()
+		if err != nil {
+			return "", err
+		}
+		zr, err := zip.NewReader(f, info.Size())
+		if err != nil {
+			return "", err
+		}
+		for _, zf := range zr.File {
+			if zf.FileInfo().IsDir() || filepath.Base(zf.Name) != targetBin {
+				continue
+			}
+			rc, err := zf.Open()
+			if err != nil {
+				return "", err
+			}
+			out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0700)
+			if err != nil {
+				rc.Close()
+				return "", err
+			}
+			_, copyErr := io.Copy(out, io.LimitReader(rc, 512<<20))
+			closeOut := out.Close()
+			closeIn := rc.Close()
+			if copyErr != nil {
+				return "", copyErr
+			}
+			if closeOut != nil {
+				return "", closeOut
+			}
+			return manifest.Version, closeIn
+		}
+		return "", errors.New("OpenCode 安装包校验失败")
+	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return "", err
+	}
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		return "", err
+	}
+	defer z.Close()
+	t := tar.NewReader(z)
+	for {
+		h, err := t.Next()
+		if errors.Is(err, io.EOF) {
+			return "", errors.New("OpenCode 安装包校验失败")
+		}
+		if err != nil {
+			return "", err
+		}
+		if filepath.Base(h.Name) != targetBin || h.Typeflag != tar.TypeReg {
+			continue
+		}
+		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0700)
 		if err != nil {
 			return "", err
 		}

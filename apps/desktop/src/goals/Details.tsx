@@ -1,5 +1,5 @@
 import { tr, useLanguage } from "../i18n";
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
 import { OkrBoard } from "./OkrBoard";
@@ -14,7 +14,6 @@ import {
 	date,
 	dayHeading,
 	Icon,
-	isoTime,
 	Loader,
 	Problem,
 	Sheet,
@@ -22,16 +21,16 @@ import {
 	Tip,
 } from "../ui";
 
-function dayKey(at: Date) {
-	if (!Number.isFinite(at.getTime())) return "unknown";
-	return `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`;
+export function turnDayKey(turn: ExecutionTurn, at = new Date(turn.started)) {
+	const day = Number.isFinite(at.getTime())
+		? `${at.getFullYear()}-${at.getMonth() + 1}-${at.getDate()}`
+		: "unknown";
+	return turn.goal + "/" + day;
 }
 
-function groupByDay(turns: ExecutionTurn[]) {
-	const records = turns.map((turn) => {
-		const at = new Date(turn.started);
-		return { turn, at, time: date(turn.started) };
-	});
+function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, locale: string) {
+	const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium", hourCycle: "h23" });
+	const records = turns.map((turn) => ({ turn, at: new Date(turn.started) }));
 	records.sort((a, b) => {
 		const ta = Number.isFinite(a.at.getTime()) ? a.at.getTime() : 0;
 		const tb = Number.isFinite(b.at.getTime()) ? b.at.getTime() : 0;
@@ -39,12 +38,30 @@ function groupByDay(turns: ExecutionTurn[]) {
 	});
 	const days = new Map<string, { key: string; label: string; rows: typeof records }>();
 	for (const record of records) {
-		const key = dayKey(record.at);
+		const key = turnDayKey(record.turn, record.at);
 		const group = days.get(key);
 		if (group) group.rows.push(record);
 		else days.set(key, { key, label: dayHeading(record.at), rows: [record] });
 	}
-	return Array.from(days.values());
+	return Array.from(days.values(), ({ key, label, rows }, index) => {
+		const expanded = dayOpen[key] ?? index === 0;
+		return {
+			key,
+			label,
+			expanded,
+			total: rows.length,
+			rows: expanded
+				? rows.map(({ turn, at }) => {
+						const valid = turn.started > 0 && Number.isFinite(at.getTime());
+						return {
+							turn,
+							time: valid ? clock.format(at) : "",
+							iso: valid ? at.toISOString() : undefined,
+						};
+					})
+				: [],
+		};
+	});
 }
 
 function reminderSummary(goal: Goal) {
@@ -65,6 +82,7 @@ function reminderSummary(goal: Goal) {
 }
 
 export function Details({
+	focusId,
 	back,
 	tools,
 	goal: g,
@@ -74,11 +92,14 @@ export function Details({
 	comments,
 	comment,
 	turns,
+	dayOpen,
+	onDayChange,
 	showComments,
 	onShowCommentsChange,
 	view,
 	onDeleted,
 }: {
+	focusId: string;
 	back: ReactNode;
 	tools: ReactNode;
 	goal: Goal;
@@ -88,6 +109,8 @@ export function Details({
 	comments: Entry[];
 	comment: (target: CommentTarget) => void;
 	turns: ExecutionTurn[];
+	dayOpen: Record<string, boolean>;
+	onDayChange: (key: string, open: boolean) => void;
 	showComments: boolean;
 	onShowCommentsChange: (next: boolean) => void;
 	view: (id: string, sourceId?: string) => void;
@@ -97,7 +120,9 @@ export function Details({
 	const [infoOverride, setInfoOverride] = useState<boolean>();
 	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
-	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>({});
+	useLayoutEffect(() => {
+		if (focusId) document.getElementById(focusId)?.focus();
+	}, [focusId]);
 	const counts = useMemo(() => {
 		const map = new Map<string, number>();
 		for (const c of comments) {
@@ -110,10 +135,10 @@ export function Details({
 		() => (showComments ? turns : turns.filter((t) => t.source !== "comment")),
 		[turns, showComments],
 	);
-	const groupedDays = useMemo(() => {
-		void lang;
-		return groupByDay(visibleTurns);
-	}, [visibleTurns, lang]);
+	const groupedDays = useMemo(
+		() => groupByDay(visibleTurns, dayOpen, lang),
+		[visibleTurns, dayOpen, lang],
+	);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
 		onSuccess: (_, action) => {
@@ -383,22 +408,22 @@ export function Details({
 								)}
 							</p>
 						)}
-						{groupedDays.map(({ key, label, rows }, i) => (
+						{groupedDays.map(({ key, label, expanded, total, rows }) => (
 							<details
 								key={key}
 								className="turnDay"
-								open={dayOpen[key] ?? i === 0}
+								open={expanded}
 								onToggle={(e) => {
 									const next = e.currentTarget.open;
-									setDayOpen((prev) => (prev[key] === next ? prev : { ...prev, [key]: next }));
+									if (next !== expanded) onDayChange(key, next);
 								}}
 							>
 								<summary>
 									<Icon name="chevron-down" />
 									{label}
-									<span>{tr("%@ 轮", rows.length)}</span>
+									<span>{tr("%@ 轮", total)}</span>
 								</summary>
-								{rows.map(({ turn: p, time }) => {
+								{rows.map(({ turn: p, time, iso }) => {
 									const count = counts.get(p.id) ?? 0;
 									const title = turnPreview(p);
 									const waiting = p.status === "in_progress" && !!g.approval;
@@ -443,7 +468,7 @@ export function Details({
 																{count}
 															</span>
 														)}
-														<time dateTime={isoTime(p.started)}>{time}</time>
+														<time dateTime={iso}>{time}</time>
 													</span>
 												</span>
 											</span>

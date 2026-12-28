@@ -154,6 +154,8 @@ fn main() {
             command.arg("--desktop");
             if cfg!(debug_assertions) {
                 command.arg("--dev");
+            } else if app.config().identifier.ends_with(".preview") {
+                command.arg("--preview");
             }
             let mut server = command
                 .stdin(Stdio::piped())

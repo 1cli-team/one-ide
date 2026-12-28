@@ -442,13 +442,7 @@ export default function App() {
 												if (!sourceId && entry.source === "comment") {
 													setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
 												}
-												select(goal.id);
-												requestAnimationFrame(() => {
-													const row = document.getElementById(sourceId || "row-" + entry.id);
-													const group = row?.closest("details");
-													if (group) group.open = true;
-													row?.focus();
-												});
+												select(goal.id, "", "body", sourceId || "row-" + entry.id);
 											}}
 										>
 											<Icon name="chevron-left" />
@@ -489,6 +483,7 @@ export default function App() {
 							) : (
 								<Details
 									key={goal.id}
+									focusId={sourceId}
 									back={back}
 									tools={tools}
 									installed={d.agents.some(

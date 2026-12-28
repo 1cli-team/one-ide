@@ -599,7 +599,7 @@ try {
   await assert.rejects(request("/projects/tree?project=" + project + "&path=.."));
   appendFileSync(
     join(path, "mise.toml"),
-    "\n[tasks.dev]\nrun = 'echo workspace-ready && node -e \"setTimeout(()=>{},25000)\"'\n",
+    `\n[tasks.dev]\nrun = 'echo workspace-ready && "${process.execPath}" -e "setTimeout(()=>{},25000)"'\n`,
   );
   const tasks = await phoneAPI("/projects/tasks?project=" + project);
   const dev = { project, id: tasks.find((t) => t.operation === "dev" && !t.module).id };

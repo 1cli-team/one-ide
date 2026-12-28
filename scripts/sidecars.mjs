@@ -6,6 +6,8 @@ import { installOneCLI, windowsTarget } from "./one-cli.mjs";
 const root = join(import.meta.dirname, "..");
 const server = join(root, "services/server");
 const windows = process.platform === "win32";
+const macos = process.platform === "darwin";
+const linux = process.platform === "linux";
 const ext = windows ? ".exe" : "";
 
 // Tauri strips the target suffix when it installs the sidecars. The smoke
@@ -25,9 +27,13 @@ export function stageSidecars(dir, target = "") {
     env: { ...process.env, CGO_ENABLED: "1" },
     stdio: "inherit",
   });
-  if (windows || (!target && process.platform === "darwin" && process.arch === "arm64")) {
+  const linuxPlatform =
+    linux && (process.arch === "x64" || process.arch === "arm64")
+      ? `linux-${process.arch}`
+      : null;
+  if (windows || (!target && macos && process.arch === "arm64") || linuxPlatform) {
     installOneCLI(
-      windows ? "windows-x64" : "darwin-arm64",
+      windows ? "windows-x64" : linuxPlatform ?? "darwin-arm64",
       binary("one"),
       join(dir, target ? "mise.txt" : "licenses/mise.txt"),
     );
@@ -40,7 +46,7 @@ export function stageSidecars(dir, target = "") {
     copyFileSync(one, binary("one"));
   }
   const workers = ["memoryh-mcp", "memoryh-migrate"];
-  if (target && !windows) workers.push("memoryh-ggml", "llama-server");
+  if (target && macos) workers.push("memoryh-ggml", "llama-server");
   for (const name of workers) {
     copyFileSync(join(server, "bin", name + ext), binary(name), constants.COPYFILE_FICLONE);
   }

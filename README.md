@@ -78,7 +78,7 @@ Keep One IDE running on your computer. A paired phone can see all open projects,
 | --- | --- |
 | Desktop and local service | Tauri and React display the workspace. A Go process stores projects, turns, and comments in SQLite. One CLI tasks appear when the folder contains `one.manifest.toml`. |
 | Agents | Each goal has its own Agent Client Protocol (ACP) session. Provider CLIs may send project content to their services and incur usage charges. |
-| [MemoryH](https://github.com/dumboai-studio/MemoryH) | Basic memory uses local keyword search. Full memory uses external APIs on Windows. macOS also supports bundled local inference. All projects share the store. |
+| [MemoryH](https://github.com/dumboai-studio/MemoryH) | Basic memory uses local keyword search. Full memory uses external APIs on Windows and Linux. macOS also supports bundled local inference. All projects share the store. |
 | Android and iPhone | Connect directly to the desktop over TLS. The computer keeps working when the phone disconnects. |
 
 The local database is unencrypted. Keep credentials out of prompts, comments, and tool output. External memory APIs receive the text they process. Changing embedding providers can send existing memories for reindexing.
@@ -88,6 +88,7 @@ The local database is unencrypted. Keep credentials out of prompts, comments, an
 Install [One CLI](https://github.com/1cli-team/one-cli) and prepare the tools for your platform.
 
 - [Windows x64](apps/desktop/README.md#windows-x64) requires Git, Rust stable MSVC, Visual Studio C++ desktop tools, Windows SDK, WebView2 and MinGW-w64 GCC for Go SQLite.
+- [Linux (x64 / arm64)](apps/desktop/README.md#linux) requires Git, GCC, Rust stable, WebKitGTK / GTK3 development headers and `libsecret-1-dev`.
 - [Android 10+](apps/android/README.md) requires SDK Platform 35 and Build-Tools 34.0.0. Set the SDK path in Android Studio or configure `ANDROID_HOME` for the `android` project in One.
 - **Apple Silicon Mac** requires Rust stable, rustfmt, uv and Xcode command line tools. Install Xcode 26 or newer for macOS packaging.
 - [iPhone and iOS Simulator](apps/ios/README.md) require Xcode on a Mac.
@@ -102,8 +103,9 @@ one run setup
 
 | What you want to run | Command |
 | --- | --- |
-| Desktop development app on Mac or Windows | `one run dev` |
+| Desktop development app on Mac, Windows, or Linux | `one run dev` |
 | Windows installer in `apps/desktop/src-tauri/target/release/bundle/nsis/` | `one run package` on Windows |
+| Linux `.deb` package in `apps/desktop/src-tauri/target/release/bundle/deb/` | `one run package` on Linux |
 | Android debug APK in `apps/android/build/outputs/apk/debug/` | `one run android-build` |
 | iOS Simulator build | `one run ios-build` on a Mac |
 

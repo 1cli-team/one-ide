@@ -40,6 +40,14 @@ Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/o
 
 Windows 使用系统标题栏，关闭主窗口会退出应用。正式数据位于 `%USERPROFILE%\.one-ide`，开发数据位于 `%USERPROFILE%\.one-ide-test`。MemoryH 支持基础关键词检索和使用外部 API 的完整记忆，密钥由当前 Windows 用户的 DPAPI 保护。内置 Metal 推理组件仅随 macOS 构建。
 
+## Linux
+
+Linux 支持 `x64` 和 `arm64`。桌面构建需要 Git、GCC（用于 Go SQLite CGO）、Rust stable、WebKitGTK 与 GTK3 开发包，以及用于密钥保护的 `libsecret-1-dev`（例如 Ubuntu/Debian：`libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev patchelf`）。
+
+Linux 桌面构建自动下载对应架构的 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28) 官方归档并校验 SHA-256。在仓库根目录运行 `one run dev` 启动开发版，运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/deb/` 生成 `.deb` 安装包。
+
+Linux 使用系统标题栏，关闭主窗口会退出应用。正式数据位于 `~/.one-ide`，开发数据位于 `~/.one-ide-test`。MemoryH 支持基础关键词检索和使用外部 API 的完整记忆，API 密钥由系统 Secret Service（如 GNOME Keyring / KWallet）保护，不随包构建本地推理组件。
+
 ## macOS
 
 macOS 窗口使用覆盖式标题栏。原生窗口按钮位于最左侧工具栏内，折叠侧栏和切换页面时需要保留这块空间。工具栏用 `data-tauri-drag-region="deep"` 支持拖动，交互控件由 Tauri 自动排除。

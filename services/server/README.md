@@ -69,6 +69,6 @@ GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /project
 
 ## 共享记忆
 
-只有桌面可以调用 `GET /memory`、`POST /memory` 和 `POST /memory/probe`。SQLite 只保存设置、当前库目录名和凭据引用。macOS 使用钥匙串，Windows 使用 DPAPI 保护 `%APPDATA%\One IDE\keys` 下的密钥文件。`GET /memory` 的 `localModels` 表示是否随包提供本地模型推理组件。MemoryH 自行管理 `memoryh/store-*` 下的数据与索引。
+只有桌面可以调用 `GET /memory`、`POST /memory` 和 `POST /memory/probe`。SQLite 只保存设置、当前库目录名和凭据引用。macOS 使用钥匙串，Windows 使用 DPAPI 保护 `%APPDATA%\One IDE\keys` 下的密钥文件，Linux 使用 Secret Service（`libsecret`）保护凭据。`GET /memory` 的 `localModels` 表示是否随包提供本地模型推理组件。MemoryH 自行管理 `memoryh/store-*` 下的数据与索引。
 
 启用后，每个目标通过带独立会话凭据的 stdio 桥访问 `/memory-mcp`。本地服务按需启动一个 MemoryH 进程，按请求顺序转发 MCP，避免并发打开同一份库。更换模型不更改目标会话。启用或停用工具时，在下一轮重新连接对应 ACP 会话。推理和迁移进程随本地服务退出。

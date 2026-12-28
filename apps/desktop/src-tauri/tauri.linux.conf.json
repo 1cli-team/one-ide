@@ -1,0 +1,14 @@
+{
+	"bundle": {
+		"targets": ["deb"],
+		"resources": {
+			"binaries/mise.txt": "licenses/mise.txt"
+		},
+		"externalBin": [
+			"binaries/one-ide-server",
+			"binaries/one",
+			"binaries/memoryh-mcp",
+			"binaries/memoryh-migrate"
+		]
+	}
+}

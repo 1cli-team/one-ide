@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"time"
@@ -22,6 +23,8 @@ func authCommand(ctx context.Context, dir, name string, status bool) (*exec.Cmd,
 			args = []string{"auth", "status"}
 		case antigravityID:
 			args = []string{"login", "--status"}
+		case cursorID:
+			args = []string{"status", "--format", "json"}
 		}
 	}
 	return cliCommand(ctx, dir, name, args...)
@@ -31,6 +34,22 @@ func authStatus(ctx context.Context, dir, name string) string {
 	cmd, err := authCommand(ctx, dir, name, true)
 	if err != nil {
 		return "unknown"
+	}
+	if name == cursorID {
+		out, err := cmd.Output()
+		if err != nil {
+			return "unknown"
+		}
+		var state struct {
+			Authenticated bool `json:"isAuthenticated"`
+		}
+		if json.Unmarshal(out, &state) != nil {
+			return "unknown"
+		}
+		if state.Authenticated {
+			return "signedIn"
+		}
+		return "signedOut"
 	}
 	err = cmd.Run()
 	if err == nil {

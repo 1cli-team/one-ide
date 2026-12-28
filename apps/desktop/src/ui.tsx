@@ -20,6 +20,7 @@ import { Suspense, lazy, memo } from "react";
 import antigravity from "@deernova/material/logos/ai/antigravity.svg";
 import codex from "@deernova/material/logos/ai/codex.svg";
 import claude from "@deernova/material/logos/ai/claude.svg";
+import grok from "@deernova/material/logos/ai/grok.svg";
 import { mentionDisplayName, splitMentions } from "./goals/mentions";
 
 const Markdown = lazy(() => import("react-markdown"));
@@ -94,9 +95,20 @@ export function Icon({ name }: { name: IconName }) {
 	return <span className="glyph" dangerouslySetInnerHTML={{ __html: svg(name) }} />;
 }
 export function agentName(id: string) {
-	return id === "我" ? tr("我") : id === "AGY" ? "Antigravity" : id;
+	return id === "我"
+		? tr("我")
+		: id === "AGY"
+			? "Antigravity"
+			: id === "Cursor"
+				? "Grok Build"
+				: id;
 }
-const marks: Record<string, string> = { Codex: codex, Claude: claude, AGY: antigravity };
+const marks: Record<string, string> = {
+	Codex: codex,
+	Claude: claude,
+	AGY: antigravity,
+	Cursor: grok,
+};
 export function AgentMark({ name }: { name: string }) {
 	if (name === "我") return <Icon name="user" />;
 	if (!Object.hasOwn(marks, name)) return <Icon name="delegate" />;

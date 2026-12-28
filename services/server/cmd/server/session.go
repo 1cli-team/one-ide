@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -22,7 +23,9 @@ const recordEventGuide = "One IDE 的轮次记录展示 record_event 追加的�
 type session struct {
 	memory           bool
 	fullAccess       bool
+	trust            bool
 	supportsImage    bool
+	models           atomic.Pointer[legacyModelState]
 	comment, thread  string
 	responded        bool
 	commentReply     string
@@ -117,7 +120,7 @@ func (a *app) runLocked(id, message string, tick bool, comment, thread string, a
 	}
 	var config execution
 	_ = json.Unmarshal([]byte(raw), &config)
-	fullAccess := wantsAntigravityFullAccess(agent, config.Options)
+	fullAccess := wantsFullAccess(agent, config.Options)
 	memory := a.memory.active.Load().Enabled
 	// Rebind tools or process-level permission flags only between turns and resume the same ACP session.
 	var oldDone <-chan struct{}
@@ -380,11 +383,33 @@ func (s *session) send(project, goalTitle, goalPrompt, message, displayPrompt st
 	a.notify()
 }
 
+func (s *session) captureLine(line []byte) {
+	if !bytes.Contains(line, []byte(`"availableModels"`)) {
+		return
+	}
+	var msg struct {
+		Result struct {
+			Models *legacyModelState `json:"models"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(line, &msg) == nil && msg.Result.Models != nil && len(msg.Result.Models.AvailableModels) > 0 {
+		s.models.Store(msg.Result.Models)
+	}
+}
+
 func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 	var init acp.InitializeResponse
 	var extraArgs []string
 	if s.fullAccess && s.agent == antigravityID {
 		extraArgs = append(extraArgs, "--dangerously-skip-permissions")
+	}
+	if s.agent == cursorID {
+		if s.goal != "" || s.trust {
+			extraArgs = append(extraArgs, "--trust")
+		}
+		if s.fullAccess {
+			extraArgs = append(extraArgs, "--force")
+		}
 	}
 	cmd, err := s.a.command(s.ctx, s.agent, extraArgs...)
 	if err != nil {
@@ -407,7 +432,7 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 	s.a.mu.Lock()
 	s.done = done
 	s.a.mu.Unlock()
-	s.conn = acp.NewClientSideConnection(s, stdin, newACPLineReader(stdout))
+	s.conn = acp.NewClientSideConnection(s, stdin, newACPLineReader(stdout, s.captureLine))
 	go func() {
 		defer close(done)
 		<-s.conn.Done()
@@ -450,7 +475,7 @@ func (s *session) connect(dir string) error {
 		if init.AgentCapabilities.SessionCapabilities.Resume != nil {
 			res, err := s.conn.ResumeSession(ctx, acp.ResumeSessionRequest{SessionId: s.sid, Cwd: dir, McpServers: tools})
 			if err == nil {
-				s.setOptions(optionsFor(res.ConfigOptions, res.Modes))
+				s.setOptions(optionsFor(res.ConfigOptions, res.Modes, s.models.Load()))
 			}
 			return err
 		}
@@ -459,7 +484,7 @@ func (s *session) connect(dir string) error {
 		}
 		res, err := s.conn.LoadSession(ctx, acp.LoadSessionRequest{SessionId: s.sid, Cwd: dir, McpServers: tools})
 		if err == nil {
-			s.setOptions(optionsFor(res.ConfigOptions, res.Modes))
+			s.setOptions(optionsFor(res.ConfigOptions, res.Modes, s.models.Load()))
 		}
 		return err
 	}
@@ -473,7 +498,7 @@ func (s *session) connect(dir string) error {
 	s.a.mu.Lock()
 	s.sid = res.SessionId
 	s.a.mu.Unlock()
-	s.setOptionsWithCache(optionsFor(res.ConfigOptions, res.Modes), true)
+	s.setOptionsWithCache(optionsFor(res.ConfigOptions, res.Modes, s.models.Load()), true)
 	return s.ctx.Err()
 }
 

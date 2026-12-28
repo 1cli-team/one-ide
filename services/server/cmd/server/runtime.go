@@ -40,6 +40,8 @@ func cliPath(dir, name string) (string, error) {
 		path = filepath.Join(modules, "@anthropic-ai", "claude-agent-sdk-"+platform, "claude")
 	case antigravityID:
 		path = filepath.Join(dir, antigravityBinary)
+	case opencodeID:
+		path = filepath.Join(dir, opencodeBinary)
 	}
 	if path != "" && runtime.GOOS == "windows" {
 		path += ".exe"
@@ -80,6 +82,10 @@ func adapterCommand(ctx context.Context, dir, name string, extraArgs ...string) 
 		args := append(append([]string(nil), antigravityArgs...), extraArgs...)
 		return cliCommand(ctx, dir, name, args...)
 	}
+	if name == opencodeID {
+		args := append(append([]string(nil), opencodeArgs...), extraArgs...)
+		return cliCommand(ctx, dir, name, args...)
+	}
 	bin, err := cliPath(dir, name)
 	if err != nil {
 		return nil, err
@@ -95,7 +101,7 @@ func adapterCommand(ctx context.Context, dir, name string, extraArgs ...string) 
 	return cmd, nil
 }
 
-var versionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?`)
+var versionPattern = regexp.MustCompile(`(?:\b|v)([0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)`)
 
 func cliVersion(ctx context.Context, dir, name string) (string, error) {
 	cmd, err := cliCommand(ctx, dir, name, "--version")
@@ -103,7 +109,10 @@ func cliVersion(ctx context.Context, dir, name string) (string, error) {
 		return "", err
 	}
 	output, err := cmd.Output()
-	version := versionPattern.FindString(string(output))
+	var version string
+	if m := versionPattern.FindStringSubmatch(string(output)); len(m) > 1 {
+		version = m[1]
+	}
 	if err != nil || version == "" {
 		return "", errors.New("无法读取 CLI 版本，请重新安装")
 	}

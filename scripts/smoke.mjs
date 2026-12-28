@@ -38,6 +38,11 @@ const installed = process.env.ONE_IDE_SMOKE_INSTALL_DIR;
 const showDesktop =
   windows && installed !== undefined && process.env.RUNNER_ENVIRONMENT === "github-hosted";
 const work = realpathSync(mkdtempSync(join(tmpdir(), "one-ide-smoke-")));
+// Only the disposable Linux runner owns an emulator. Never target a local phone.
+const camera =
+  process.platform === "linux" && process.env.RUNNER_ENVIRONMENT === "github-hosted"
+    ? join(work, "camera.png")
+    : undefined;
 const profile = join(work, "User 测试");
 const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
 const desktopEnv = {
@@ -48,7 +53,7 @@ const desktopEnv = {
 };
 let service, server, url, token, db, android;
 
-// Use the app's real QR decoder and HTTP client, without an emulator or Android SDK.
+// Use the app's real QR decoder and HTTP client even without an Android SDK.
 // Only the PNG and workspace requests pass through stdin. The token stays in the JVM.
 function prepareAndroid() {
   const dir = join(work, "phone");
@@ -91,6 +96,18 @@ function prepareAndroid() {
         ImageIO.setUseCache(false);
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
+        if (args.length > 0) {
+          // Center the first invitation inside the scanner's camera crop.
+          var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
+          var frame = new java.awt.image.BufferedImage(1280, 960, java.awt.image.BufferedImage.TYPE_INT_RGB);
+          var g = frame.createGraphics();
+          g.setColor(java.awt.Color.WHITE);
+          g.fillRect(0, 0, 1280, 960);
+          g.drawImage(image, 460, 300, null);
+          g.dispose();
+          ImageIO.write(frame, "png", new File(args[0]));
+          out.println("ready");
+        }
         String png = in.readLine();
         if (png == null) return;
         var qr = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
@@ -146,6 +163,7 @@ function prepareAndroid() {
       "-cp",
       "build/install/phone/lib/*",
       "dev.onecli.ide.Phone",
+      ...(camera ? [camera] : []),
     ],
     {
       cwd: dir,
@@ -166,6 +184,96 @@ function prepareAndroid() {
     return reply.value;
   };
 }
+
+async function pairFromCamera(port, exchange) {
+  const sdk = process.env.ANDROID_HOME;
+  const tools = join(sdk, "cmdline-tools/latest/bin");
+  const image = "system-images;android-35;google_apis;x86_64";
+  const avd = "OnePhone";
+  const pkg = "dev.onecli.ide";
+  const apk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
+  assert.ok(existsSync(apk), "Build the debug APK before starting the emulator");
+  execFileSync(join(tools, "sdkmanager"), ["emulator", image], { stdio: "inherit" });
+  execFileSync(
+    join(tools, "avdmanager"),
+    ["create", "avd", "-n", avd, "-k", image, "-d", "pixel_5"],
+    {
+      input: "no\n",
+    },
+  );
+  const adb = (...args) =>
+    execFileSync(join(sdk, "platform-tools/adb"), ["-s", "emulator-5554", ...args], {
+      encoding: "utf8",
+      timeout: 30_000,
+    }).trim();
+  const shell = (...args) => adb("shell", ...args);
+  async function control(label) {
+    const deadline = Date.now() + 45_000;
+    while (Date.now() < deadline) {
+      const tree = shell(
+        "uiautomator dump /data/local/tmp/one.xml >/dev/null && cat /data/local/tmp/one.xml",
+      );
+      for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
+        if (!node.includes('package="' + pkg + '"') || !node.includes('="' + label + '"')) continue;
+        const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+        if (!bounds) continue;
+        const [, x, y, right, bottom] = bounds.map(Number);
+        return [String((x + right) >> 1), String((y + bottom) >> 1)];
+      }
+      await sleep(500);
+    }
+    throw Error("Android control missing: " + label);
+  }
+
+  // Generate the short-lived invitation after the SDK installation. Only the
+  // camera frame in our private scratch directory contains the pairing code.
+  assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
+  const emulator = spawn(
+    join(sdk, "emulator/emulator"),
+    [
+      "-avd",
+      avd,
+      "-port",
+      "5554",
+      "-no-window",
+      "-no-audio",
+      "-no-snapshot",
+      "-no-boot-anim",
+      "-gpu",
+      "swiftshader",
+      "-camera-back",
+      "imagefile:" + camera,
+    ],
+    { stdio: ["ignore", "ignore", "inherit"] },
+  );
+  try {
+    adb("wait-for-device");
+    for (let i = 0; i < 90 && shell("getprop", "sys.boot_completed") !== "1"; i++)
+      await sleep(1000);
+    assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
+    adb("reverse", "tcp:" + port, "tcp:" + port);
+    adb("install", "-g", apk);
+    const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
+    start();
+    shell("input", "tap", ...(await control("Scan to connect")));
+    await control("Settings");
+    const { devices } = await request("/mobile");
+    assert.equal(devices.length, 1);
+    assert.equal(devices[0].name, "Android");
+    shell("am", "force-stop", pkg);
+    start();
+    await control("Settings");
+    await request("/mobile/revoke", { id: devices[0].id });
+    await control("Remove computer");
+    console.log(
+      "Android APK scanned the QR code, restored pairing after restart and detected revocation",
+    );
+  } finally {
+    rmSync(camera, { force: true });
+    if (emulator.exitCode === null) emulator.kill();
+  }
+}
+
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
 function openPhoneSettings() {
@@ -326,6 +434,7 @@ try {
     }
   }
   await request("/mobile/start", { path: address });
+  if (camera) await pairFromCamera(port, exchange);
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });

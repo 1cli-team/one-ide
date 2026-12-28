@@ -169,10 +169,12 @@ func main() {
 	must(err)
 	desktop := len(os.Args) > 1 && os.Args[1] == "--desktop"
 	home := filepath.Join(user, ".one-ide-test")
-	if desktop && !slices.Contains(os.Args[2:], "--dev") {
+	switch {
+	case desktop && slices.Contains(os.Args[2:], "--preview"):
+		home = filepath.Join(user, ".one-ide-preview")
+	case desktop && !slices.Contains(os.Args[2:], "--dev"):
 		home = filepath.Join(user, ".one-ide")
-	}
-	if !desktop && os.Getenv("ONE_IDE_HOME") != "" {
+	case !desktop && os.Getenv("ONE_IDE_HOME") != "":
 		home = os.Getenv("ONE_IDE_HOME")
 	}
 	must(os.MkdirAll(home, 0700))

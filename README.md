@@ -40,7 +40,7 @@ The **Execution log** keeps the findings and summary for each turn. Open **Proce
 
 ## Download
 
-For [Windows x64 and Android 10+](apps/desktop/README.md#windows-x64), build a matching installer and APK with `one run windows-preview` on Windows. Maintainers can also [run the workflow](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml) manually and opt in to keeping the two packages and checksums for seven days. Use **One IDE Preview** on the phone. It has its own pairing data and a build machine’s development signature.
+For [Windows x64 and Android 10+](apps/desktop/README.md#windows-x64), build a matching installer and APK with `one run windows-preview` on Windows. Maintainers can also [run the workflow](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml) manually and opt in to keeping the two packages and checksums for seven days. Open **One IDE Preview** on both devices and pair them separately. The Windows preview uses its own database. The Android preview uses the build machine’s development signature.
 
 The Mac download below includes the Android pairing fix. If **Settings → Phone** shows a legacy certificate, review the [pairing instructions](apps/android/README.md#连接和授权) before replacing it.
 

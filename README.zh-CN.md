@@ -40,7 +40,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 下载
 
-[Windows x64 和 Android 10 及以上](apps/desktop/README.md#windows-x64) 可在 Windows 上运行 `one run windows-preview` 生成同版本的安装程序和 APK。维护者也可以[手动运行工作流](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml)，勾选保留试用包和校验值，供下载七天。手机上请打开 **One IDE Preview**，它使用构建机的开发签名，配对数据独立保存。
+[Windows x64 和 Android 10 及以上](apps/desktop/README.md#windows-x64) 可在 Windows 上运行 `one run windows-preview` 生成同版本的安装程序和 APK。维护者也可以[手动运行工作流](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml)，勾选保留试用包和校验值，供下载七天。电脑和手机上请分别打开 **One IDE Preview** 并单独配对。Windows 试用版使用独立数据库，安卓试用版使用构建机的开发签名。
 
 下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
 

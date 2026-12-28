@@ -45,7 +45,7 @@ const camera =
     ? join(work, "camera.png")
     : undefined;
 const profile = join(work, "User 测试");
-const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
+const home = join(profile, showDesktop ? ".one-ide-preview" : ".one-ide-test");
 const desktopEnv = {
   ...process.env,
   HOME: profile,
@@ -341,7 +341,7 @@ function openPhoneSettings() {
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-    $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide.exe') -PassThru
+    $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
     function Wait-Control([string]$name) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
       $deadline = [DateTime]::UtcNow.AddSeconds(30)
@@ -358,7 +358,17 @@ function openPhoneSettings() {
       throw "Missing enabled control in One IDE: $name"
     }
     try {
+      # Keep the regular app running while opening the paired preview.
+      $app = $regular
       (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control 'Turn on and pair'
+      if (!(Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.one-ide\\one-ide.db'))) {
+        throw 'Regular desktop did not open its own database'
+      }
+      $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide-preview.exe') -PassThru
+      (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      if ($app.MainWindowTitle -ne 'One IDE Preview') { throw 'Missing preview window title' }
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
@@ -367,17 +377,24 @@ function openPhoneSettings() {
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
-        throw 'One IDE did not close normally'
+        throw 'One IDE Preview did not close normally'
       }
+      if ($regular.HasExited -or !$regular.CloseMainWindow() -or !$regular.WaitForExit(15000) -or $regular.ExitCode -ne 0) {
+        throw 'One IDE did not stay open independently of the preview'
+      }
+      Write-Output 'Windows regular and preview desktops ran side by side with separate phone settings'
     } finally {
-      if (!$app.HasExited) { $app.Kill() }
+      foreach ($process in @($app, $regular)) {
+        if ($process -and !$process.HasExited) { $process.Kill() }
+      }
     }
   `;
+  const regularDB = join(profile, ".one-ide", "one-ide.db");
+  assert.ok(!existsSync(regularDB), "Preview opened the regular database");
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
     cwd: work,
     env: {
       ...desktopEnv,
-      WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
     stdio: "inherit",
@@ -389,7 +406,7 @@ function openPhoneSettings() {
 async function boot() {
   // Match the Tauri launch contract, including the private startup pipe. Desktop
   // mode derives its data directory from the OS profile and ignores ONE_IDE_HOME.
-  const child = spawn(service, showDesktop ? ["--desktop"] : ["--desktop", "--dev"], {
+  const child = spawn(service, ["--desktop", showDesktop ? "--preview" : "--dev"], {
     cwd: work,
     env: desktopEnv,
   });
@@ -455,7 +472,9 @@ try {
     const dir = realpathSync(installed);
     console.log("Using installed One IDE from", dir);
     const ext = windows ? ".exe" : "";
-    for (const name of ["one-ide", "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
+    const app =
+      windows && existsSync(join(dir, "one-ide-preview.exe")) ? "one-ide-preview" : "one-ide";
+    for (const name of [app, "one-ide-server", "one", "memoryh-mcp", "memoryh-migrate"]) {
       assert.ok(existsSync(join(dir, name + ext)), "Missing installed binary: " + name);
     }
     service = join(dir, "one-ide-server" + ext);

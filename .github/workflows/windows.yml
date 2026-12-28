@@ -85,10 +85,22 @@ jobs:
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
           one run smoke --ui stream
-      - name: Build Windows x64 installer and matching Android preview
+      - name: Build the regular Windows x64 installer
+        if: runner.os == 'Windows'
+        run: one run package --ui stream
+      - name: Install the regular desktop before the preview
+        if: runner.os == 'Windows'
+        run: |
+          $installer = @(Get-ChildItem 'apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one regular NSIS installer' }
+          $dest = Join-Path $env:RUNNER_TEMP 'One IDE'
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Regular installer exited with code $($setup.ExitCode)" }
+          Add-Content $env:GITHUB_ENV "ONE_IDE_SMOKE_RELEASE_DIR=$dest"
+      - name: Build matching Windows and Android previews
         if: runner.os == 'Windows'
         run: one run windows-preview --ui stream
-      - name: Install and verify WebView2 phone settings and Android pairing
+      - name: Install the preview and verify side-by-side phone settings
         if: runner.os == 'Windows'
         run: |
           $installer = @(Get-ChildItem 'dist/*/windows-android/*-Windows-x64-setup.exe')
@@ -97,6 +109,8 @@ jobs:
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$dest" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw "Installer exited with code $($setup.ExitCode)" }
           if (!(Test-Path -LiteralPath "$dest\one-ide-server.exe")) { throw 'Service missing from installation' }
+          if (!(Test-Path -LiteralPath "$dest\one-ide-preview.exe")) { throw 'Preview executable missing' }
+          if (!(Test-Path -LiteralPath "$env:ONE_IDE_SMOKE_RELEASE_DIR\one-ide.exe")) { throw 'Regular desktop missing after preview install' }
           $env:ONE_IDE_SMOKE_INSTALL_DIR = $dest
           one run smoke --ui stream
       - name: Keep paired preview for manual device verification

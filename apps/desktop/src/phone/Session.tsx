@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { tr, useLanguage } from "../i18n";
 import { client } from "../api";
@@ -7,24 +7,37 @@ import mark from "../one.svg";
 import { send } from "./bridge";
 import "./phone.css";
 
+const ComputerAddress = createContext("");
+
+export function PairedComputer() {
+	const address = useContext(ComputerAddress);
+	if (!address) return null;
+	return (
+		<div className="pairedComputer">
+			<h3>{tr("已配对的电脑")}</h3>
+			<bdi dir="ltr">https://{address}</bdi>
+		</div>
+	);
+}
+
 export function PhoneSession({ children }: { children: ReactNode }) {
 	useLanguage();
-	const [connected, setConnected] = useState<boolean>();
+	const [address, setAddress] = useState<string>();
 	const [revoked, setRevoked] = useState(false);
 	const [name, setName] = useState("Android");
 	const [paste, setPaste] = useState(false);
 	const [code, setCode] = useState("");
 	const [error, setError] = useState<unknown>();
 	useEffect(() => {
-		send<boolean>({ action: "restore" }).then(setConnected, (err) => {
+		send<string>({ action: "restore" }).then(setAddress, (err) => {
 			setError(err);
-			setConnected(false);
+			setAddress("");
 		});
 		function reset(event: Event) {
 			client.clear();
 			localStorage.removeItem("project");
 			setRevoked(event.type === "revoked");
-			setConnected(false);
+			setAddress("");
 		}
 		window.addEventListener("forgotten", reset);
 		window.addEventListener("revoked", reset);
@@ -40,25 +53,25 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 			const invitation = paste
 				? code.trim()
 				: await send<string>({ action: "scan", prompt: tr("对准电脑上的配对二维码") });
-			if (!invitation) return false;
+			if (!invitation) return;
 			setCode("");
-			await send({ action: "pair", name: name.trim() || "Android", code: invitation });
-			return true;
+			return send<string>({ action: "pair", name: name.trim() || "Android", code: invitation });
 		},
-		onSuccess: (ok) => {
-			if (ok) {
+		onSuccess: (endpoint) => {
+			if (endpoint) {
 				setPaste(false);
-				setConnected(true);
+				setAddress(endpoint);
 			}
 		},
 	});
-	if (connected === undefined)
+	if (address === undefined)
 		return (
 			<div className="empty">
 				<Loader />
 			</div>
 		);
-	if (connected) return children;
+	if (address)
+		return <ComputerAddress.Provider value={address}>{children}</ComputerAddress.Provider>;
 	return (
 		<main className="phonePair scroll">
 			<form

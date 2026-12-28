@@ -19,6 +19,8 @@ import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -211,7 +213,8 @@ public final class MainActivity extends ComponentActivity {
                     case "restore" -> {
                         JSONObject saved = store.load();
                         if (saved != null) desktop = new Desktop(saved);
-                        reply.send(saved != null, null);
+                        // Only the address is needed to compare with desktop settings.
+                        reply.send(saved == null ? "" : saved.getString("address"), null);
                     }
                     case "pair" -> {
                         if (source != null) throw new IllegalStateException();
@@ -223,7 +226,7 @@ public final class MainActivity extends ComponentActivity {
                             return;
                         }
                         desktop = new Desktop(saved);
-                        reply.send(true, null);
+                        reply.send(saved.getString("address"), null);
                     }
                     case "forget" -> {
                         if (source != null) source.close();
@@ -255,6 +258,8 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "upload");
             } catch (SSLException e) {
                 reply.send(null, "certificate");
+            } catch (ConnectException | NoRouteToHostException e) {
+                reply.send(null, "unreachable");
             } catch (IllegalArgumentException e) {
                 reply.send(null, "invalid");
             } catch (Exception e) {

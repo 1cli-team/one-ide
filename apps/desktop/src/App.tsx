@@ -5,7 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, workspaceState } from "./api";
 import { phone } from "./phone/bridge";
-import { ForgetComputer } from "./phone/Session";
+import { ForgetComputer, PairedComputer } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
@@ -175,9 +175,10 @@ export default function App() {
 	);
 	if (!d)
 		return (
-			<div className="empty" data-tauri-drag-region>
+			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
 				{state.error ? (
 					<>
+						{phone && <PairedComputer />}
 						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
 						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
 							{tr("重试连接")}

@@ -129,7 +129,18 @@ export interface State {
 	agents: Agent[];
 }
 export const client = new QueryClient({
-	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	// The desktop uses loopback and Android uses a native private connection.
+	// An offline WebView can still reach either. Never queue a user action
+	// for the next time the OS reports internet access.
+	defaultOptions: {
+		queries: {
+			networkMode: "always",
+			retry: false,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: true,
+		},
+		mutations: { networkMode: "always", retry: false },
+	},
 });
 let refreshTimer: number | undefined;
 function invalidateWorkspace(cancelRefetch: boolean) {

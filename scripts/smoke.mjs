@@ -362,25 +362,35 @@ async function pairFromCamera(exchange) {
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
     await request("/mobile/access", { id: devices[0].id, root: home, commands: true });
-    shell("am", "force-stop", pkg);
-    // Lose the desktop's address while a second invitation is open. The
-    // first phone must be able to use its saved credentials on the same IP.
+    // Only change connectivity inside this disposable emulator. The foreground
+    // workspace should report an outage even when WebView reports offline.
     await request("/mobile/invite", {});
+    shell("cmd", "connectivity", "airplane-mode", "enable");
     updatePhoneAddress("del");
     try {
       await assert.rejects(request("/mobile/invite", {}));
       const offline = await request("/mobile");
       assert.equal(offline.address, address);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
+      await control("连接中断，正在重连…");
+      shell("am", "force-stop", pkg);
+      start();
+      await control("已配对的电脑");
+      await waitForControl(
+        "saved desktop address",
+        (node) => node.includes('package="' + pkg + '"') && node.includes("https://" + address),
+      );
+      await control("重试连接");
+      console.log("Android showed the saved address after restarting offline");
     } finally {
       updatePhoneAddress("add");
+      shell("cmd", "connectivity", "airplane-mode", "disable");
     }
     const online = await waitFor((s) => s.running, "/mobile");
     assert.equal(online.address, address);
     assert.ok(!online.inviting && !online.retrying);
     assert.equal(online.devices[0].id, devices[0].id);
     assert.equal(online.devices[0].commands, 1);
-    start();
     await control("设置");
     await control("新建项目");
     console.log(

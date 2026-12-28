@@ -27,6 +27,22 @@
 	text-align: left;
 	flex: 1;
 }
+.phoneStatus {
+	height: 100dvh;
+	justify-content: safe center;
+}
+.phoneStatus .problem {
+	max-width: var(--sheet-width-md);
+}
+.pairedComputer {
+	display: grid;
+	gap: var(--gap-tight);
+}
+.pairedComputer bdi {
+	color: var(--ink-secondary);
+	font-variant-numeric: tabular-nums;
+	user-select: text;
+}
 .phonePreferences {
 	display: flex;
 	flex-direction: column;

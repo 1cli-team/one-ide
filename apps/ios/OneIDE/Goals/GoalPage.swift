@@ -8,6 +8,11 @@ private enum TurnSection: Hashable { case body, tools, comments }
   @MainActor @Observable final class Draft {
     var text = ""
     let attachments = AttachmentDrafts()
+    var okrTarget: OKRTarget?
+
+    var hasContent: Bool {
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.items.isEmpty
+    }
   }
 
   private var drafts: [String: Draft] = [:]
@@ -17,6 +22,18 @@ private enum TurnSection: Hashable { case body, tools, comments }
     let draft = Draft()
     drafts[key] = draft
     return draft
+  }
+
+  func draft(for target: OKRTarget) -> Draft {
+    let draft = draft(for: target.id)
+    if !target.text.isEmpty && (!draft.hasContent || draft.okrTarget == nil) {
+      draft.okrTarget = target
+    }
+    return draft
+  }
+
+  func hasDraft(for target: OKRTarget) -> Bool {
+    drafts[target.id]?.hasContent == true
   }
 }
 
@@ -39,7 +56,7 @@ struct GoalPage: View {
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
   @State private var infoOverride: Bool?
-  @State private var okrTarget: OKRTarget?
+  @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
   @State private var scrollTarget: String?
   @State private var replying = ""
@@ -128,7 +145,7 @@ struct GoalPage: View {
     {
       return last.replyHint
     }
-    if okrTarget != nil { return tr("评论现状…") }
+    if okrDraft != nil { return tr("评论现状…") }
     return thread == nil ? tr("添加评论…") : tr("评论本轮…")
   }
   private var recipient: String {
@@ -321,17 +338,22 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
-        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? detachedDraft ?? activeReply)
+        @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft ?? activeReply)
         CommentComposer(
           board: board,
           goal: goal,
           thread: thread,
           text: $draft.text,
           drafts: draft.attachments,
-          okrTarget: $okrTarget,
+          okrTarget: Binding(
+            get: { okrDraft?.okrTarget },
+            set: { target in
+              okrDraft?.okrTarget = target
+              if target == nil { okrDraft = nil }
+            }),
           detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
-          replySource: okrTarget?.citation
+          replySource: okrDraft?.okrTarget?.citation
             ?? index.open.first(where: { $0.id == activeReply }).map {
               $0.quote ?? $0.body
             },
@@ -390,10 +412,11 @@ struct GoalPage: View {
     }
     goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
-      OKRBoard(goal: goal, turns: goalTurns) { target in
+      OKRBoard(goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft) { target in
+        let draft = commentDrafts.draft(for: target)
         replying = ""
-        detachedDraft = nil
-        okrTarget = target
+        detachedDraft = draft.okrTarget == nil ? target.id : nil
+        okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
         focusTick += 1
         scrollTarget = "goal-tabs"
@@ -590,7 +613,7 @@ struct GoalPage: View {
         scrollTarget = target.id
       },
       reply: {
-        okrTarget = nil
+        okrDraft = nil
         detachedDraft = nil
         replying = item.id
         focusTick += 1
@@ -698,6 +721,7 @@ private struct CommentComposer: View {
   let recipient: String
   let focusTick: Int
   @State private var dismissedMentionAt: Int?
+  @State private var readingCitation = false
   @FocusState private var composing: Bool
 
   private var hasDraftContent: Bool {
@@ -721,6 +745,26 @@ private struct CommentComposer: View {
     return list
   }
 
+  private func citationPreview(_ text: String) -> some View {
+    ViewThatFits(in: .vertical) {
+      Text(text).fixedSize(horizontal: false, vertical: true)
+      Button {
+        readingCitation = true
+      } label: {
+        HStack(spacing: Deernova.space1) {
+          Text(text).lineLimit(2).truncationMode(.middle)
+          Image(systemName: "arrow.up.left.and.arrow.down.right").accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
+        .contentShape(.rect)
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint(tr("展开全文"))
+    }
+    .font(.caption).foregroundStyle(.inkSecondary)
+    .frame(height: Deernova.hitMin).frame(maxWidth: .infinity, alignment: .leading)
+  }
+
   var body: some View {
     let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
     let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
@@ -742,27 +786,53 @@ private struct CommentComposer: View {
         )
       }
       if let source = replySource {
+        let cancelSize = okrTarget == nil ? 32 : Deernova.hitMin
         HStack(spacing: Deernova.space2) {
-          Text(source).font(.caption).foregroundStyle(.inkSecondary).lineLimit(1)
-          Spacer()
+          if okrTarget != nil {
+            citationPreview(source)
+          } else {
+            Text(source).font(.caption).foregroundStyle(.inkSecondary).lineLimit(1)
+            Spacer()
+          }
           Button {
             detachedDraft = hasDraftContent ? okrTarget?.id : nil
             replying = ""
             okrTarget = nil
           } label: {
             Image(systemName: "xmark").font(.caption).foregroundStyle(.inkTertiary)
-              .frame(width: 32, height: 32)
+              .frame(width: cancelSize, height: cancelSize)
+              .contentShape(.rect)
           }.disabled(board.working)
             .accessibilityLabel(okrTarget == nil ? tr("取消回复") : tr("取消引用"))
         }
         .padding(.leading, Deernova.space3)
         .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
+        .sheet(isPresented: $readingCitation) {
+          NavigationStack {
+            ScrollView {
+              VStack(alignment: .leading, spacing: Deernova.space3) {
+                Text(source)
+                if changed {
+                  Divider()
+                  Text(current.map { tr("现值 %@", $0.citation) } ?? tr("此项已清空，请取消引用"))
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(Deernova.pageMargin).textSelection(.enabled)
+            }
+            .navigationTitle(tr("评论引用")).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+              ToolbarItem(placement: .confirmationAction) {
+                Button(tr("关闭")) { readingCitation = false }
+              }
+            }
+          }.presentationDetents([.medium, .large])
+        }
       }
       if changed {
         HStack(spacing: Deernova.space2) {
           if let current {
-            Text(tr("现值 %@", current.citation)).lineLimit(2).truncationMode(.middle)
-            Spacer(minLength: 0)
+            citationPreview(tr("现值 %@", current.citation))
             Button(tr("引用新值")) {
               okrTarget = current
             }

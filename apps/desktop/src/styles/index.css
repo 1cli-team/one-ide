@@ -1528,10 +1528,17 @@ header small {
 	justify-content: space-between;
 	margin-bottom: var(--gap-inline);
 }
-.updatedQuote span {
+.okrContext {
+	max-height: 40vh;
+	margin-bottom: var(--gap-inline);
+	overflow-y: auto;
 	overflow-wrap: anywhere;
 }
+.okrContext > :last-child {
+	margin-bottom: 0;
+}
 .updatedQuote button {
+	align-self: flex-start;
 	font: var(--type-caption);
 	color: var(--ink);
 }

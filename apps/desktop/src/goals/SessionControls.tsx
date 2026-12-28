@@ -82,6 +82,10 @@ const permissionDescriptions: Values = {
 		"自动批准编辑和安全命令，不可逆操作前会询问。",
 	"Plan carefully before executing a task.": "执行任务前先制定详细计划。",
 	"Auto-approve all tool permission requests.": "自动批准所有工具权限请求，不再逐次询问。",
+	"Full agent capabilities with tool access": "拥有完整的工具调用能力。",
+	"Read-only mode for planning and designing before implementation":
+		"只读模式，用于实施前的规划和设计。",
+	"Q&A mode - no edits or command execution": "问答模式，不修改文件也不执行命令。",
 	"The default agent. Executes tools based on configured permissions.":
 		"默认模式，按配置的权限执行工具。",
 	"Read-only agent for exploring the codebase and planning work before implementation.":
@@ -97,6 +101,8 @@ const names: Record<string, Values> = {
 		"Accept edits": "自动接受编辑",
 		Auto: "自动执行",
 		Plan: "规划",
+		Agent: "智能体",
+		Ask: "问答",
 		Build: "构建",
 	},
 	thought_level: {

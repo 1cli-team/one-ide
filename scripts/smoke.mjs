@@ -1072,18 +1072,25 @@ const command=process.argv.slice(2).join(' ')
 const login=__dirname+'/signed-in'
 if(command==='--version'){ console.log(require('node:path').basename(__dirname)==='OpenCode'?'opencode v2.6.6':'1.5.32');process.exit(0) }
 if(command==='login --status')process.exit(fs.existsSync(login)?0:1)
+if(command==='status --format json'){ console.log(JSON.stringify({isAuthenticated:fs.existsSync(login)}));process.exit(0) }
 if(command==='auth list --format json'){ console.log(JSON.stringify(fs.existsSync(login)?[{provider:'smoke'}]:[]));process.exit(0) }
 if(command==='login'||command==='auth login'){
  if(!fs.existsSync(__dirname+'/approve')){setInterval(()=>{},1000);return}
  fs.writeFileSync(login,'');process.exit(0)
 }
 const adapter=__filename.endsWith('index.js')
+const cursor=__dirname.endsWith('dist-package')
 const opencode=require('node:path').basename(__dirname)==='OpenCode'
-if(opencode){
+if(cursor){
+ if(!['acp','--trust acp','--trust --force acp'].includes(command)||!fs.existsSync(login))process.exit(1)
+}else if(opencode){
  if(command!=='acp'||!fs.existsSync(login))process.exit(1)
 }else if(!adapter&&(command!=='acp --process-per-session'||!fs.existsSync(login)))process.exit(1)
 let tool,memory,count=0
 const pending=new Map()
+let cursorMode='agent',cursorModel='auto'
+const cursorModes={currentModeId:'agent',availableModes:[{id:'agent',name:'Agent'},{id:'plan',name:'Plan'}]}
+const cursorModels={currentModelId:'auto',availableModels:[{modelId:'auto',name:'Auto'},{modelId:'sonnet',name:'Sonnet'}]}
 let ocModel='venus/gemini-4-hydrogen',ocEffort='default',ocMode='build'
 const ocOptions=()=>[
  {id:'model',type:'select',name:'Model',category:'model',currentValue:ocModel,options:[{value:'venus/gemini-4-hydrogen',name:'Gemini 4'},{value:'opencode/big-pickle',name:'Big Pickle'}]},
@@ -1099,18 +1106,26 @@ createInterface({input:process.stdin}).on('line',line=>{
  const {id,method,params}=msg
  if(!method&&pending.has(id)){const fn=pending.get(id);pending.delete(id);fn(msg);return}
  const respond=result=>console.log(JSON.stringify({jsonrpc:'2.0',id,result}))
- if(method==='initialize')respond({protocolVersion:1,agentCapabilities:opencode?{loadSession:true,sessionCapabilities:{close:{},resume:{}}}:{loadSession:true,sessionCapabilities:{options:{},resume:{}}}})
+ if(method==='initialize')respond({protocolVersion:1,agentCapabilities:cursor?{loadSession:true}:opencode?{loadSession:true,sessionCapabilities:{close:{},resume:{}}}:{loadSession:true,sessionCapabilities:{options:{},resume:{}}}})
  if(method==='session/options')respond({configOptions})
  if(method==='session/close')respond({})
- if(method==='session/new'||method==='session/resume'||(opencode&&method==='session/load')){
+ if(method==='session/new'||method==='session/resume'||((cursor||opencode)&&method==='session/load')){
   tool=params.mcpServers[0]
   memory=params.mcpServers.find(s=>s.name==='memoryh')
   if(params.cwd!==process.cwd())process.exit(1)
-  respond(opencode?{sessionId:'original',configOptions:ocOptions()}:{sessionId:'original',configOptions})
+  respond(cursor?{sessionId:'original',modes:cursorModes,models:cursorModels}:opencode?{sessionId:'original',configOptions:ocOptions()}:{sessionId:'original',configOptions})
  }
- if(!opencode&&method==='session/load')process.exit(1)
+ if(!cursor&&!opencode&&method==='session/load')process.exit(1)
+ if(method==='session/set_mode'){ cursorMode=params.modeId; respond({}) }
  if(method==='session/set_config_option'){
-  if(opencode){
+  if(cursor){
+   if(params.configId==='model')cursorModel=params.value
+   if(params.configId==='mode')cursorMode=params.value
+   respond({configOptions:[
+    {id:'model',type:'select',name:'Model',category:'model',currentValue:cursorModel,options:[{value:'auto',name:'Auto'},{value:'sonnet',name:'Sonnet'}]},
+    {id:'mode',type:'select',name:'Mode',category:'mode',currentValue:cursorMode,options:[{value:'agent',name:'Agent'},{value:'plan',name:'Plan'}]}
+   ]})
+  }else if(opencode){
    if(params.configId==='model')ocModel=params.value
    if(params.configId==='effort')ocEffort=params.value
    if(params.configId==='mode')ocMode=params.value
@@ -1123,11 +1138,12 @@ createInterface({input:process.stdin}).on('line',line=>{
  if(method==='session/prompt'){
   const body=params.prompt[0].text
   if(body.endsWith('review @nested'))fs.writeFileSync('adapter.pid',String(process.pid))
+  if(cursor&&(cursorMode!=='plan'||cursorModel!=='sonnet'))process.exit(1)
   if(opencode&&(ocModel!=='opencode/big-pickle'||ocEffort!=='high'||ocMode!=='plan'))process.exit(1)
-  if(!opencode&&fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
+  if(!cursor&&!opencode&&fs.existsSync('one.manifest.toml')&&configOptions.map(f=>f.currentValue).join()!=='large,read-only')process.exit(1)
   if(body==='review'&&!fs.existsSync('nested'))process.exit(1)
   const oldSession=params.sessionId==='old-session'
-  if(!opencode&&!count&&!oldSession){
+  if(!cursor&&!opencode&&!count&&!oldSession){
    const save=body.endsWith('start')&&method==='session/prompt'&&!fs.existsSync('ready')
    if(save){
     const discover=spawnSync(memory.command,memory.args,{
@@ -1260,7 +1276,7 @@ createInterface({input:process.stdin}).on('line',line=>{
    const finish=()=>respond({stopReason:'end_turn',usage:isTick?undefined:{inputTokens:80,outputTokens:20,totalTokens:100}})
    if(body.endsWith('用户评论：feedback')){
     const poll=setInterval(()=>{if(fs.existsSync('feedback-ready')){clearInterval(poll);finish()}},50)
-   }else if(!opencode&&!count++&&!fs.existsSync('ready')){
+   }else if(!cursor&&!opencode&&!count++&&!fs.existsSync('ready')){
     const poll=setInterval(()=>{if(fs.existsSync('ready')){clearInterval(poll);finish()}},50)
    }else finish()
   }
@@ -1771,6 +1787,56 @@ createInterface({input:process.stdin}).on('line',line=>{
     );
     copyFileSync(join(agent, windows ? "peer.cjs" : "antigravity"), join(dist, "index.js"));
   }
+  const cursorDir = join(home, "agents", "Cursor");
+  const cursorPkg = join(cursorDir, "dist-package");
+  mkdirSync(cursorPkg, { recursive: true });
+  writeFileSync(join(cursorDir, "version"), "smoke");
+  if (windows) {
+    copyFileSync(join(agent, "antigravity.exe"), join(cursorPkg, "cursor-agent.exe"));
+    copyFileSync(join(agent, "peer.cjs"), join(cursorPkg, "peer.cjs"));
+    writeFileSync(join(cursorPkg, "cursor-agent.cmd"), '@"%~dp0cursor-agent.exe" %*\r\n');
+  } else {
+    copyFileSync(join(agent, "antigravity"), join(cursorPkg, "cursor-agent"));
+  }
+  assert.deepEqual(await request("/agents/status?agent=Cursor"), {
+    auth: "signedOut",
+    cliVersion: "1.5.32",
+  });
+  writeFileSync(join(cursorPkg, "signed-in"), "");
+  assert.deepEqual(await request("/agents/status?agent=Cursor"), {
+    auth: "signedIn",
+    cliVersion: "1.5.32",
+  });
+  const cursorOptions = await request("/agents/options?project=" + local + "&agent=Cursor");
+  assert.deepEqual(
+    cursorOptions.options.map((f) => [f.id, f.current, f.values.map((v) => v.value)]),
+    [
+      ["model", "auto", ["auto", "sonnet"]],
+      ["mode", "agent", ["agent", "plan", "full-access"]],
+    ],
+  );
+  const cursorGoal = (
+    await request("/goals", {
+      project: local,
+      title: "Cursor check",
+      agent: "Cursor",
+      prompt: "cursor-turn",
+      execution: { options: { model: "sonnet", mode: "plan" } },
+      send: true,
+    })
+  ).id;
+  const cursorDone = await waitFor(
+    (s) =>
+      s.goals.some(
+        (g) =>
+          g.id === cursorGoal &&
+          !g.busy &&
+          s.turns.some((t) => t.goal === cursorGoal && t.status === "completed"),
+      ),
+    "/state?project=" + local,
+  );
+  assert.ok(cursorDone.turns.some((t) => t.goal === cursorGoal && t.body.endsWith("cursor-turn")));
+  await request("/goals/delete", { id: cursorGoal });
   const ocDir = join(home, "agents", "OpenCode");
   mkdirSync(ocDir, { recursive: true });
   writeFileSync(join(ocDir, "version"), "smoke");

@@ -24,13 +24,16 @@ import (
 // Google's agy CLI as ./antigravity, with the native ACP subcommand.
 const antigravityID = "AGY"
 const antigravityBinary = "antigravity"
+const cursorID = "Cursor"
+const cursorBinary = "cursor-agent"
 const opencodeID = "OpenCode"
 const opencodeBinary = "opencode"
 
 var antigravityArgs = []string{"acp", "--process-per-session"}
+var cursorArgs = []string{"acp"}
 var opencodeArgs = []string{"acp"}
 
-var names = []string{"Codex", "Claude", antigravityID, opencodeID}
+var names = []string{"Codex", "Claude", antigravityID, cursorID, opencodeID}
 
 func known(name string) bool { return slices.Contains(names, name) }
 func adapter(name string) string {
@@ -90,8 +93,11 @@ func (a *app) agentsLocked() []object {
 func (a *app) command(ctx context.Context, name string, extraArgs ...string) (*exec.Cmd, error) {
 	dir := a.dir(name)
 	if !known(name) || a.version(name) == "" {
-		if name == antigravityID {
+		switch name {
+		case antigravityID:
 			name = "Antigravity"
+		case cursorID:
+			name = "Grok Build"
 		}
 		return nil, fmt.Errorf("请先在「设置」中安装 %s", name)
 	}
@@ -158,6 +164,8 @@ func (a *app) manage(ctx context.Context, name, path string) error {
 	switch name {
 	case antigravityID:
 		version, err = installAntigravity(ctx, stage)
+	case cursorID:
+		version, err = installCursor(ctx, stage)
 	case opencodeID:
 		version, err = installOpenCode(ctx, stage)
 	default:
@@ -321,6 +329,213 @@ func installAntigravity(ctx context.Context, stage string) (string, error) {
 		}
 		return manifest.Version, closeErr
 	}
+}
+
+func installCursor(ctx context.Context, stage string) (string, error) {
+	var manifest struct {
+		ID, Version  string
+		Distribution struct {
+			Binary map[string]struct {
+				Archive, SHA256, Cmd string
+				Args                 []string
+			}
+		}
+	}
+	body, err := download(ctx, "https://raw.githubusercontent.com/agentclientprotocol/registry/main/cursor/agent.json")
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	if err = json.NewDecoder(body).Decode(&manifest); err != nil {
+		return "", err
+	}
+	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
+	item := manifest.Distribution.Binary[runtime.GOOS+"-"+arch]
+	command := "./dist-package/" + cursorBinary
+	if runtime.GOOS == "windows" {
+		command = `./dist-package\` + cursorBinary + ".cmd"
+	}
+	if manifest.ID != "cursor" || manifest.Version == "" ||
+		!strings.HasPrefix(item.Archive, "https://downloads.cursor.com/lab/") ||
+		item.Cmd != command || !slices.Equal(item.Args, cursorArgs) {
+		return "", errors.New("当前平台没有符合 Grok Build 原生 ACP 启动要求的安装包")
+	}
+	data, err := download(ctx, item.Archive)
+	if err != nil {
+		return "", err
+	}
+	defer data.Close()
+	f, err := os.CreateTemp(stage, "archive")
+	if err != nil {
+		return "", err
+	}
+	archive := f.Name()
+	defer os.Remove(archive)
+	defer f.Close()
+	sum := sha256.New()
+	if _, err = io.Copy(io.MultiWriter(f, sum), io.LimitReader(data, 1<<30)); err != nil {
+		return "", err
+	}
+	if item.SHA256 != "" && fmt.Sprintf("%x", sum.Sum(nil)) != item.SHA256 {
+		return "", errors.New("Grok Build 安装包校验失败")
+	}
+	if strings.HasSuffix(item.Archive, ".zip") {
+		info, err := f.Stat()
+		if err != nil {
+			return "", err
+		}
+		if err = extractCursorZip(f, info.Size(), stage); err != nil {
+			return "", err
+		}
+		return manifest.Version, nil
+	}
+	if _, err = f.Seek(0, 0); err != nil {
+		return "", err
+	}
+	if err = extractCursorTarGz(f, stage); err != nil {
+		return "", err
+	}
+	return manifest.Version, nil
+}
+
+func safeArchiveTarget(stage, raw string) (string, error) {
+	rel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(raw, "./")))
+	if rel == "." || !filepath.IsLocal(rel) {
+		return "", errors.New("Grok Build 安装包校验失败")
+	}
+	return filepath.Join(stage, rel), nil
+}
+
+func extractCursorTarGz(r io.Reader, stage string) error {
+	z, err := gzip.NewReader(r)
+	if err != nil {
+		return err
+	}
+	defer z.Close()
+	t := tar.NewReader(z)
+	var total int64
+	const maxExtract = 2 << 30
+	for {
+		h, err := t.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		rel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(h.Name, "./")))
+		if rel == "." {
+			continue
+		}
+		target, err := safeArchiveTarget(stage, h.Name)
+		if err != nil {
+			return err
+		}
+		switch h.Typeflag {
+		case tar.TypeDir:
+			if err = os.MkdirAll(target, 0700); err != nil {
+				return err
+			}
+		case tar.TypeSymlink:
+			link := filepath.FromSlash(h.Linkname)
+			if filepath.IsAbs(link) || filepath.VolumeName(link) != "" || !filepath.IsLocal(filepath.Clean(filepath.Join(filepath.Dir(rel), link))) {
+				return errors.New("Grok Build 安装包校验失败")
+			}
+			if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return err
+			}
+			_ = os.Remove(target)
+			if err = os.Symlink(link, target); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+				return err
+			}
+			mode := os.FileMode(0600)
+			if h.Mode&0111 != 0 {
+				mode = 0700
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+			if err != nil {
+				return err
+			}
+			n, copyErr := io.Copy(out, io.LimitReader(t, maxExtract-total+1))
+			closeErr := out.Close()
+			if copyErr != nil {
+				return copyErr
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			total += n
+			if total > maxExtract {
+				return errors.New("Grok Build 安装包过大")
+			}
+		}
+	}
+}
+
+func extractCursorZip(r io.ReaderAt, size int64, stage string) error {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		return err
+	}
+	var total int64
+	const maxExtract = 2 << 30
+	for _, f := range zr.File {
+		rel := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(f.Name, "./")))
+		if rel == "." {
+			continue
+		}
+		target, err := safeArchiveTarget(stage, f.Name)
+		if err != nil {
+			return err
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		if f.FileInfo().IsDir() {
+			if err = os.MkdirAll(target, 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		if err = os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0600)
+		lower := strings.ToLower(f.Name)
+		if f.Mode()&0111 != 0 || strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".exe") {
+			mode = 0700
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		n, copyErr := io.Copy(out, io.LimitReader(rc, maxExtract-total+1))
+		closeOut := out.Close()
+		closeIn := rc.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeOut != nil {
+			return closeOut
+		}
+		if closeIn != nil {
+			return closeIn
+		}
+		total += n
+		if total > maxExtract {
+			return errors.New("Grok Build 安装包过大")
+		}
+	}
+	return nil
 }
 
 func installOpenCode(ctx context.Context, stage string) (string, error) {

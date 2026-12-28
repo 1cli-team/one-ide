@@ -188,7 +188,7 @@ function AgentRow({ agent }: { agent: Agent }) {
 						<small>
 							{version && status.data && <span>CLI {status.data.cliVersion}</span>}
 							<span>
-								{name === "AGY" || name === "OpenCode"
+								{name === "AGY" || name === "Cursor" || name === "OpenCode"
 									? tr("原生 ACP")
 									: version
 										? "ACP " + version

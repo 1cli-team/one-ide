@@ -40,10 +40,16 @@ func cliPath(dir, name string) (string, error) {
 		path = filepath.Join(modules, "@anthropic-ai", "claude-agent-sdk-"+platform, "claude")
 	case antigravityID:
 		path = filepath.Join(dir, antigravityBinary)
+	case cursorID:
+		if runtime.GOOS == "windows" {
+			path = filepath.Join(dir, "dist-package", cursorBinary+".cmd")
+		} else {
+			path = filepath.Join(dir, "dist-package", cursorBinary)
+		}
 	case opencodeID:
 		path = filepath.Join(dir, opencodeBinary)
 	}
-	if path != "" && runtime.GOOS == "windows" {
+	if path != "" && runtime.GOOS == "windows" && name != cursorID {
 		path += ".exe"
 	}
 	file, err := os.Stat(path)
@@ -80,6 +86,10 @@ func cliCommand(ctx context.Context, dir, name string, args ...string) (*exec.Cm
 func adapterCommand(ctx context.Context, dir, name string, extraArgs ...string) (*exec.Cmd, error) {
 	if name == antigravityID {
 		args := append(append([]string(nil), antigravityArgs...), extraArgs...)
+		return cliCommand(ctx, dir, name, args...)
+	}
+	if name == cursorID {
+		args := append(append([]string(nil), extraArgs...), cursorArgs...)
 		return cliCommand(ctx, dir, name, args...)
 	}
 	if name == opencodeID {

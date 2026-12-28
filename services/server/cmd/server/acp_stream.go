@@ -25,10 +25,11 @@ type acpLineReader struct {
 	br      *bufio.Reader
 	pending []byte
 	eofErr  error
+	onLine  func([]byte)
 }
 
-func newACPLineReader(r io.Reader) io.Reader {
-	return &acpLineReader{br: bufio.NewReaderSize(r, 256*1024)}
+func newACPLineReader(r io.Reader, onLine func([]byte)) io.Reader {
+	return &acpLineReader{br: bufio.NewReaderSize(r, 256*1024), onLine: onLine}
 }
 
 func (r *acpLineReader) Read(p []byte) (int, error) {
@@ -38,6 +39,9 @@ func (r *acpLineReader) Read(p []byte) (int, error) {
 		}
 		line, err := r.br.ReadBytes('\n')
 		if len(line) > 0 {
+			if r.onLine != nil {
+				r.onLine(line)
+			}
 			if len(line) > acpSafeLineLimit {
 				line = compactACPLine(line)
 			}

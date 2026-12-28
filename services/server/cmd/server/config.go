@@ -15,7 +15,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
-const antigravityFullAccess = "full-access"
+const fullAccessOption = "full-access"
 
 type cachedOptions struct {
 	version     string
@@ -29,12 +29,12 @@ type execution struct {
 	Options map[string]string `json:"options,omitempty"`
 }
 
-func wantsAntigravityFullAccess(agent string, values map[string]string) bool {
-	if agent != antigravityID {
+func wantsFullAccess(agent string, values map[string]string) bool {
+	if agent != antigravityID && agent != cursorID {
 		return false
 	}
 	for _, v := range values {
-		if v == antigravityFullAccess {
+		if v == fullAccessOption {
 			return true
 		}
 	}
@@ -75,12 +75,21 @@ type optionValue struct {
 	Group       string  `json:"group,omitempty"`
 }
 type sessionOption struct {
-	ID              string        `json:"id"`
-	Name            string        `json:"name"`
-	Category        string        `json:"category"`
-	Current         string        `json:"current"`
-	Values          []optionValue `json:"values"`
-	boolean, legacy bool
+	ID                           string        `json:"id"`
+	Name                         string        `json:"name"`
+	Category                     string        `json:"category"`
+	Current                      string        `json:"current"`
+	Values                       []optionValue `json:"values"`
+	boolean, legacy, legacyModel bool
+}
+
+type legacyModelState struct {
+	CurrentModelID  string `json:"currentModelId"`
+	AvailableModels []struct {
+		ModelID     string  `json:"modelId"`
+		Name        string  `json:"name"`
+		Description *string `json:"description,omitempty"`
+	} `json:"availableModels"`
 }
 
 func cloneOptions(options []sessionOption) []sessionOption {
@@ -94,21 +103,21 @@ func cloneOptions(options []sessionOption) []sessionOption {
 
 func withAgentOptions(agent string, options []sessionOption, fullAccess bool) []sessionOption {
 	out := cloneOptions(options)
-	if agent != antigravityID {
+	if agent != antigravityID && agent != cursorID {
 		return out
 	}
 	desc := "Auto-approve all tool permission requests."
 	for i := range out {
 		if out[i].Category == "mode" || out[i].ID == "mode" {
-			if !slices.ContainsFunc(out[i].Values, func(v optionValue) bool { return v.Value == antigravityFullAccess }) {
+			if !slices.ContainsFunc(out[i].Values, func(v optionValue) bool { return v.Value == fullAccessOption }) {
 				out[i].Values = append(out[i].Values, optionValue{
-					Value:       antigravityFullAccess,
+					Value:       fullAccessOption,
 					Name:        "Full access",
 					Description: &desc,
 				})
 			}
 			if fullAccess {
-				out[i].Current = antigravityFullAccess
+				out[i].Current = fullAccessOption
 			}
 			break
 		}
@@ -116,9 +125,10 @@ func withAgentOptions(agent string, options []sessionOption, fullAccess bool) []
 	return out
 }
 
-func optionsFor(config []acp.SessionConfigOption, modes *acp.SessionModeState) []sessionOption {
+func optionsFor(config []acp.SessionConfigOption, modes *acp.SessionModeState, models *legacyModelState) []sessionOption {
 	out := []sessionOption{}
 	hasMode := false
+	hasModel := false
 	for _, c := range config {
 		var field sessionOption
 		var category *acp.SessionConfigOptionCategory
@@ -151,6 +161,20 @@ func optionsFor(config []acp.SessionConfigOption, modes *acp.SessionModeState) [
 		}
 		if field.Category == "mode" || field.ID == "mode" {
 			hasMode = true
+		}
+		if field.Category == "model" || field.ID == "model" {
+			hasModel = true
+		}
+		out = append(out, field)
+	}
+	if !hasModel && models != nil && len(models.AvailableModels) > 0 {
+		field := sessionOption{ID: "model", Category: "model", Name: "模型", Current: models.CurrentModelID, legacyModel: true}
+		for _, m := range models.AvailableModels {
+			label := m.Name
+			if label == "" {
+				label = m.ModelID
+			}
+			field.Values = append(field.Values, optionValue{Value: m.ModelID, Name: label, Description: m.Description})
 		}
 		out = append(out, field)
 	}
@@ -239,7 +263,7 @@ func (a *app) agentOptions(parent context.Context, p input, forceRefresh bool) (
 		break
 	}
 	ctx, stop := context.WithTimeout(parent, 30*time.Second)
-	probe := &session{a: a, agent: p.Agent, ctx: ctx, stop: stop}
+	probe := &session{a: a, agent: p.Agent, trust: p.Agent == cursorID, ctx: ctx, stop: stop}
 	defer func() {
 		stop()
 		if probe.done != nil {
@@ -262,7 +286,7 @@ func (a *app) agentOptions(parent context.Context, p input, forceRefresh bool) (
 		if err != nil {
 			return nil, err
 		}
-		options = withAgentOptions(p.Agent, optionsFor(res.ConfigOptions, res.Modes), false)
+		options = withAgentOptions(p.Agent, optionsFor(res.ConfigOptions, res.Modes, probe.models.Load()), false)
 		if sid == "" {
 			a.cacheOptions(p.Agent, version, false, options)
 		}
@@ -276,7 +300,7 @@ func (a *app) agentOptions(parent context.Context, p input, forceRefresh bool) (
 		if capabilities.Close != nil && res.SessionId != "" {
 			_, _ = probe.conn.CloseSession(ctx, acp.CloseSessionRequest{SessionId: res.SessionId})
 		}
-		options = withAgentOptions(p.Agent, optionsFor(res.ConfigOptions, res.Modes), false)
+		options = withAgentOptions(p.Agent, optionsFor(res.ConfigOptions, res.Modes, probe.models.Load()), false)
 		a.cacheOptions(p.Agent, version, true, options)
 	}
 	return object{"options": options}, nil
@@ -303,9 +327,12 @@ func (s *session) setOptionsWithCache(options []sessionOption, seedCache bool) {
 }
 
 func updatedOptions(previous []sessionOption, config []acp.SessionConfigOption) []sessionOption {
-	updated := optionsFor(config, nil)
+	updated := optionsFor(config, nil, nil)
 	for _, old := range previous {
 		if old.legacy && !slices.ContainsFunc(updated, func(n sessionOption) bool { return n.Category == "mode" || n.ID == "mode" }) {
+			updated = append(updated, old)
+		}
+		if old.legacyModel && !slices.ContainsFunc(updated, func(n sessionOption) bool { return n.Category == "model" || n.ID == "model" }) {
 			updated = append(updated, old)
 		}
 	}

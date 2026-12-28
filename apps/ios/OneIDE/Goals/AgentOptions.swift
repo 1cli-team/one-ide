@@ -22,7 +22,7 @@ extension GoalForm {
         "mode": [
           "Read-only": "只读", "Workspace access": "工作区写入", "Auto review": "自动审查",
           "Full access": "完全访问", "Default": "默认", "Accept edits": "自动接受编辑",
-          "Auto": "自动执行", "Plan": "规划", "Build": "构建",
+          "Auto": "自动执行", "Plan": "规划", "Agent": "智能体", "Ask": "问答", "Build": "构建",
         ],
         "thought_level": [
           "Low": "低", "Medium": "中", "High": "高", "Xhigh": "极高", "Extra": "极高", "Max": "最大",

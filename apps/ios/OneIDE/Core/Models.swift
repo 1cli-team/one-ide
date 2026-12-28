@@ -52,6 +52,7 @@ struct GoalOKR: Decodable, Equatable {
     }
   }
   let recentFailures: RecentFailures?
+  let summaryNeedsReview: Bool?
   let summary: Summary?
   let keyResults: [Result]
 

@@ -58,6 +58,8 @@ GET /projects/tree 按项目 ID 和相对路径读取一层目录。GET /project
 
 尚无关键结果和现状摘要时，`get_goal`、手动执行和定时提醒会附带最近一条非评论轮次的总结，即使它早于最近 20 轮。`goal[0].lastTurnSummary` 只含来源轮号 `turn` 和原文 `text`，供 Agent 复核后补充现状。没有历史总结或已写入任一现状条目时省略该字段。
 
+有关键结果比摘要更新时，快照、`get_goal` 和 ACP 提示会带上只读的 `okr.summaryNeedsReview: true`。按轮号、同轮写入时间依次比较。两端保留上次摘要和来源，提示关键结果有更新。核对后用 `set_goal_summary` 提交当前版本和三句摘要即可恢复「当前现状」。若原文仍成立，复核只更新来源轮号和时间，保留版本和已有评论。旧版本重试不能确认新结果。无摘要或无需复核时省略此字段。
+
 最近一次推进失败时，目标快照、`get_goal` 和 ACP 提示中的 `okr.recentFailures` 给出连续失败次数 `count` 与最近失败轮号 `turn`。该字段根据执行历史只读计算，跳过评论轮和运行中的轮次，不受最近 20 轮限制。推进成功或中断后省略，不改变实测值和提醒设置。
 
 - `upsert_key_result(key, description, progress, status, expectedVersion, target?)` 按目标内稳定的 `key` 创建或更新一条结果。键为 1–48 个小写字母、数字、下划线或连字符，以字母或数字开头。结果和实测各限 60 字，目标值限 30 字，省略时保留，空字符串清除。状态为 `at_risk`、`in_progress` 或 `achieved`，按此顺序展示。

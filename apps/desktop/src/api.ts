@@ -44,6 +44,7 @@ export interface Goal {
 	okr?: {
 		keyResults: KeyResult[];
 		summary: GoalSummary | null;
+		summaryNeedsReview?: boolean;
 		recentFailures?: { count: number; turn: number };
 	};
 	id: string;

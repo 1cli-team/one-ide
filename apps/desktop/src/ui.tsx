@@ -307,6 +307,7 @@ export function Sheet({
 	size = "md",
 	children,
 	close,
+	onEscape,
 	done = false,
 	suspended = false,
 }: {
@@ -314,6 +315,7 @@ export function Sheet({
 	size?: "md" | "lg";
 	children: ReactNode;
 	close: () => void;
+	onEscape?: () => void;
 	done?: boolean;
 	suspended?: boolean;
 }) {
@@ -323,7 +325,15 @@ export function Sheet({
 	return (
 		<Dialog.Root
 			open={open && !done && !suspended}
-			onOpenChange={setOpen}
+			onOpenChange={(visible, details) => {
+				if (!visible && onEscape && details.reason === "escape-key") {
+					details.cancel();
+					details.event.preventDefault();
+					onEscape();
+					return;
+				}
+				setOpen(visible);
+			}}
 			onOpenChangeComplete={(visible) => {
 				if (!visible && !suspended) close();
 			}}
@@ -359,7 +369,7 @@ export function Choice({
 	return (
 		<Select.Root items={options} value={value} onValueChange={(v) => v != null && onChange(v)}>
 			<Select.Trigger className="field" aria-label={label}>
-				<Select.Value />
+				<Select.Value className="clip" />
 				<Icon name="chevron-down" />
 			</Select.Trigger>
 			<Select.Portal>
@@ -367,7 +377,9 @@ export function Choice({
 					<Select.Popup className="menu">
 						{options.map((o) => (
 							<Select.Item className="option" key={o.value} value={o.value}>
-								<Select.ItemText>{o.label}</Select.ItemText>
+								<Select.ItemText className="clip" title={o.label}>
+									{o.label}
+								</Select.ItemText>
 								<Select.ItemIndicator>
 									<Icon name="check" />
 								</Select.ItemIndicator>

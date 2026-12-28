@@ -45,6 +45,13 @@ const camera =
   process.platform === "linux" && process.env.RUNNER_ENVIRONMENT === "github-hosted"
     ? join(work, "camera.png")
     : undefined;
+// The emulator routes to a disposable interface created by the workflow.
+// All other runs, including local Linux, stay on loopback.
+const phoneHost = camera ? "192.168.243.17" : "127.0.0.1";
+function updatePhoneAddress(action) {
+  assert.ok(camera, "Private test interface requires the hosted Android runner");
+  execFileSync("sudo", ["-n", "ip", "address", action, phoneHost + "/32", "dev", "one-phone"]);
+}
 const profile = join(work, "User 测试");
 const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
 const desktopEnv = {
@@ -188,7 +195,12 @@ function prepareAndroid() {
   };
 }
 
-async function pairFromCamera(port, exchange) {
+function pairingLabel(device) {
+  assert.match(device.pairingRef, /^[A-Z2-7]{8}$/);
+  return english.messages["配对编号 %@"].replace("%@", device.pairingRef);
+}
+
+async function pairFromCamera(exchange) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
   const image = "system-images;android-35;google_apis;x86_64";
@@ -220,9 +232,7 @@ async function pairFromCamera(port, exchange) {
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
-  async function control(key) {
-    const label = english.messages[key];
-    assert.ok(label, "Missing Android label: " + key);
+  async function waitForControl(label, matches) {
     const deadline = Date.now() + 45_000;
     let tree = "";
     while (Date.now() < deadline) {
@@ -230,7 +240,7 @@ async function pairFromCamera(port, exchange) {
         "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
       );
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
-        if (!node.includes('package="' + pkg + '"') || !node.includes('="' + label + '"')) continue;
+        if (!matches(node)) continue;
         const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
         if (!bounds) continue;
         const [, x, y, right, bottom] = bounds.map(Number);
@@ -246,6 +256,66 @@ async function pairFromCamera(port, exchange) {
     throw Error(
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
     );
+  }
+  function control(key, clickable = false) {
+    const label = english.messages[key];
+    assert.ok(label, "Missing Android label: " + key);
+    return waitForControl(
+      label,
+      (node) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + label + '"') &&
+        (!clickable || node.includes('clickable="true"')),
+    );
+  }
+  function permissionButton(id) {
+    return waitForControl(
+      id,
+      (node) =>
+        /package="com\.(?:google\.)?android\.permissioncontroller"/.test(node) &&
+        node.includes(":id/" + id + '"'),
+    );
+  }
+  const tap = (point) => shell("input", "tap", ...point);
+  const back = () => shell("input", "keyevent", "KEYCODE_BACK");
+  async function checkNewPairing(device) {
+    tap(await control("设置"));
+    const label = pairingLabel(device);
+    await waitForControl(
+      "matching pairing ID",
+      (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
+    );
+    await control("未授权项目目录");
+    await control("未授权运行命令和查看日志");
+  }
+
+  // Insert text into the focused password field of the disposable debug APK.
+  // Keep the invitation out of adb arguments, logs and the Android clipboard.
+  async function enterInvitation() {
+    const pid = shell("pidof", "-s", pkg);
+    assert.match(pid, /^\d+$/);
+    const local = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid);
+    try {
+      const host = "127.0.0.1:" + local;
+      const signal = AbortSignal.timeout(10_000);
+      const response = await fetch("http://" + host + "/json/list", { signal, redirect: "error" });
+      const pages = await response.json();
+      const page = pages.find((p) => p.url === "https://appassets.androidplatform.net/index.html");
+      assert.ok(page?.id, "Missing the debug APK's local WebView");
+      const socket = new WebSocket("ws://" + host + "/devtools/page/" + page.id);
+      try {
+        await once(socket, "open", { signal });
+        const { code } = await request("/mobile/invite", {});
+        const reply = once(socket, "message", { signal });
+        socket.send(JSON.stringify({ id: 1, method: "Input.insertText", params: { text: code } }));
+        const [event] = await reply;
+        assert.ok(JSON.parse(event.data).result, "Could not fill the pairing field");
+      } finally {
+        socket.close();
+      }
+    } finally {
+      adb("forward", "--remove", "tcp:" + local);
+    }
   }
 
   // Generate the short-lived invitation after the SDK installation. Only the
@@ -289,25 +359,151 @@ async function pairFromCamera(port, exchange) {
       await sleep(1000);
     }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
-    adb("reverse", "tcp:" + port, "tcp:" + port);
-    adb("install", "-g", apk);
+    adb("install", apk);
     console.log("Android emulator booted and debug APK installed");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
     start();
-    shell("input", "tap", ...(await control("扫码连接电脑")));
-    console.log("Opened the Android QR scanner");
+    tap(await control("扫码连接电脑"));
+    tap(await permissionButton("permission_deny_button"));
+    await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
+    tap(await control("粘贴配对信息"));
+    await control("返回扫码");
+    back();
+    await control("扫码连接电脑");
+    const pending = await request("/mobile");
+    assert.ok(pending.inviting && pending.devices.length === 0, "Expected unused invitation");
+    console.log("Camera denial kept the invitation and manual pairing available");
+    tap(await control("扫码连接电脑"));
+    tap(await permissionButton("permission_allow_foreground_only_button"));
+    console.log("Allowed camera access while using the Android app");
     await control("设置");
-    const { devices } = await request("/mobile");
+    const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
-    shell("am", "force-stop", pkg);
-    start();
+    await checkNewPairing(devices[0]);
+    const root = join(work, "Phone projects");
+    const folder = "Demo workspace";
+    mkdirSync(join(root, folder), { recursive: true });
+    await request("/mobile/access", { id: devices[0].id, root, commands: true });
+    await control("已允许运行命令和查看日志");
+    await waitForControl(
+      "granted project folder",
+      (node) => node.includes('package="' + pkg + '"') && node.includes(root),
+    );
+    back();
+    await control("打开项目");
+    console.log("Android matched the desktop pairing ID and showed live folder and command grants");
+    // Only change connectivity inside this disposable emulator. The foreground
+    // workspace should report an outage even when WebView reports offline.
+    await request("/mobile/invite", {});
+    shell("cmd", "connectivity", "airplane-mode", "enable");
+    updatePhoneAddress("del");
+    try {
+      await assert.rejects(request("/mobile/invite", {}));
+      const offline = await request("/mobile");
+      assert.equal(offline.address, address);
+      assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
+      assert.ok(offline.retrying && !offline.running && !offline.inviting);
+      await control("连接中断，正在重连…");
+      shell("am", "force-stop", pkg);
+      start();
+      await control("已配对的电脑");
+      await waitForControl(
+        "saved desktop address",
+        (node) => node.includes('package="' + pkg + '"') && node.includes("https://" + address),
+      );
+      await control("重试连接");
+      console.log("Android showed the saved address after restarting offline");
+    } finally {
+      updatePhoneAddress("add");
+      shell("cmd", "connectivity", "airplane-mode", "disable");
+    }
+    const online = await waitFor((s) => s.running, "/mobile");
+    assert.equal(online.address, address);
+    assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
+    assert.ok(!online.inviting && !online.retrying);
+    assert.equal(online.devices[0].id, devices[0].id);
+    assert.equal(online.devices[0].commands, 1);
+    assert.equal(online.devices[0].root, root);
     await control("设置");
+    tap(await control("打开项目"));
+    const workspace = () =>
+      waitForControl(
+        "granted subfolder",
+        (node) => node.includes('package="' + pkg + '"') && node.includes('="' + folder + '"'),
+      );
+    tap(await workspace());
+    await control("没有子目录");
+    // The desktop can switch shares while a phone is still inside a folder.
+    const nextRoot = join(work, "Shared again");
+    mkdirSync(join(nextRoot, folder), { recursive: true });
+    await request("/mobile/access", { id: devices[0].id, root: nextRoot });
+    await control("电脑已更换共享目录，请重新选择");
+    tap(await control("重新选择"));
+    tap(await workspace());
+    await control("没有子目录");
+    back();
+    await workspace();
+    back();
+    tap(await control("新建项目"));
+    const draft = "phoneDraft";
+    const titleInput = (node) =>
+      node.includes('package="' + pkg + '"') && node.includes('class="android.widget.EditText"');
+    tap(await waitForControl("project name", titleInput));
+    shell("input", "text", draft);
+    const draftVisible = () =>
+      waitForControl("project draft", (node) => titleInput(node) && node.includes(draft));
+    await draftVisible();
+    await request("/mobile/access", { id: devices[0].id, root: "" });
+    await control("电脑已停止共享目录，请在电脑上重新授权。");
+    await request("/mobile/access", { id: devices[0].id, root });
+    await control("电脑已更换共享目录，请重新选择");
+    await draftVisible();
+    tap(await control("选择目录", true));
+    await workspace();
+    tap(await control("选择此目录", true));
+    await draftVisible();
+    tap(await control("关闭", true));
+    await control("打开项目");
+    assert.equal((await request("/state")).projects.length, 0);
+    console.log("Android reconnected, reselected a changed share and retained its project draft");
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );
+    tap(await control("移除此电脑", true));
+    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    back();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    console.log("Android Back dismissed the removal dialog without forgetting the computer");
+    tap(await control("移除此电脑", true));
+    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    tap(await control("移除此电脑", true));
+    await control("扫码连接电脑");
+    shell("am", "force-stop", pkg);
+    start();
+    tap(await control("粘贴配对信息"));
+    tap(
+      await waitForControl(
+        "pairing field",
+        (node) => node.includes('package="' + pkg + '"') && node.includes('password="true"'),
+      ),
+    );
+    await enterInvitation();
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    const fresh = await waitFor((state) => state.devices.length === 1, "/mobile");
+    await control("设置");
+    const [replacement] = fresh.devices;
+    assert.notEqual(replacement.id, devices[0].id);
+    assert.notEqual(replacement.pairingRef, devices[0].pairingRef);
+    assert.equal(replacement.name, "Android");
+    assert.equal(replacement.root, "");
+    assert.equal(replacement.commands, 0);
+    assert.equal(fresh.inviting, false);
+    await checkNewPairing(replacement);
+    back();
+    console.log("Manual pairing after removal created a new device without the old permissions");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");
@@ -322,7 +518,7 @@ async function pairFromCamera(port, exchange) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-function openPhoneSettings() {
+function openPhoneSettings(device, otherAndroid) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -348,9 +544,52 @@ function openPhoneSettings() {
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
+      $first = [Console]::ReadLine()
+      $second = [Console]::ReadLine()
+      if (!$first -or !$second) { throw 'Missing pairing IDs' }
+      $null = Wait-Control "Pairing ID $first"
+      $null = Wait-Control "Pairing ID $second"
+      # Both phones are named Android. Grant commands to the first one,
+      # cancel its removal and confirm removal of only the second one.
+      $commands = Wait-Control "Command access for Android (Pairing ID $first)"
+      $toggle = $null
+      if ($commands.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
+        $toggle.Toggle()
+      } else {
+        $commands.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      }
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Allow commands').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control "Revoke access for Android (Pairing ID $first)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control "Revoke access for Android (Pairing ID $second)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $second on the phone"
+      (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+        Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
+      if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
+      $null = Wait-Control $loopback.Name
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control 'One-time pairing code for One IDE'
+      $qr = (Wait-Control 'One-time pairing code for One IDE').Current.BoundingRectangle
+      if ($qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
+        throw 'Pairing QR code was missing or distorted in WebView2'
+      }
+      (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Pairing details copied'
+      Set-Clipboard -Value ' '
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Pair phone'
+      (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Turn on'
+      (Wait-Control 'Connection options').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $port = (Wait-Control 'Phone connection port').GetCurrentPattern([ValuePattern]::Pattern)
+      $alternate = if ($port.Current.Value -eq '7348') { '7349' } else { '7348' }
+      $port.SetValue($alternate)
+      (Wait-Control 'Review connection change').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Change and pair'
+      (Wait-Control 'Keep current settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Turn on').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
         throw 'One IDE did not close normally'
@@ -366,10 +605,14 @@ function openPhoneSettings() {
       WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    stdio: "inherit",
+    input: device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
+    stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });
-  console.log("Windows WebView2 displayed both phones and created and cancelled an invitation");
+  console.log(
+    "Windows WebView2 showed the pairing IDs and adapter, then displayed, copied and cancelled an invitation",
+  );
+  console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }
 
 async function boot() {
@@ -456,17 +699,41 @@ try {
     403,
   );
   assert.equal((await request("/state")).projects.length, 0);
-  // Pair against this isolated service on loopback only. Never display the invitation.
-  assert.equal((await request("/mobile")).running, false);
+  // Never bind the smoke service to a real network interface.
+  const initialMobile = await request("/mobile");
+  assert.equal(initialMobile.running, false);
+  if (camera) {
+    assert.ok(!initialMobile.hosts.includes(phoneHost), "Private smoke address already in use");
+    updatePhoneAddress("add");
+    // A disabled adapter can retain its IP. Only offer it after the link comes up.
+    const disabled = await request("/mobile");
+    assert.ok(!disabled.hosts.includes(phoneHost) && !disabled.adapters[phoneHost]);
+    execFileSync("sudo", ["-n", "ip", "link", "set", "one-phone", "up"]);
+    const ready = await request("/mobile");
+    assert.ok(ready.hosts.includes(phoneHost));
+    assert.deepEqual(ready.adapters[phoneHost], ["one-phone"]);
+    console.log("Android pairing address became selectable when its adapter came up");
+  }
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
-  const reserve = createServer().listen(0, "127.0.0.1");
-  await once(reserve, "listening");
-  const port = reserve.address().port;
-  const address = "127.0.0.1:" + port;
-  await new Promise((resolve) => reserve.close(resolve));
+  const reserve = createServer();
+  async function freePort() {
+    reserve.listen(0, phoneHost);
+    await once(reserve, "listening");
+    const free = reserve.address().port;
+    await new Promise((resolve) => reserve.close(resolve));
+    return free;
+  }
+  let replaceAddress;
+  if (camera) {
+    replaceAddress = phoneHost + ":" + (await freePort());
+    await request("/mobile/start", { path: replaceAddress });
+    await pairFromCamera(exchange);
+  }
+  const port = await freePort();
+  const address = phoneHost + ":" + port;
   async function restartWithBusyPort(whileWaiting) {
     await stopServer();
-    reserve.listen(port, "127.0.0.1");
+    reserve.listen(port, phoneHost);
     await once(reserve, "listening");
     try {
       await boot();
@@ -479,8 +746,15 @@ try {
       await new Promise((resolve) => reserve.close(resolve));
     }
   }
-  await request("/mobile/start", { path: address });
-  if (camera) await pairFromCamera(port, exchange);
+  // Replace the emulator's endpoint before pairing the two clients below.
+  if (camera) await request("/mobile/stop", {});
+  await request("/mobile/start", { path: address, replaceAddress });
+  if (camera) {
+    const changed = await request("/mobile");
+    assert.equal(changed.address, address);
+    assert.equal(changed.devices.length, 0);
+    console.log("Confirmed port change retired the emulator pairing before pairing again");
+  }
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
@@ -491,6 +765,7 @@ try {
   );
   // Apple rejects long-lived TLS certificates before the phone can submit a pairing code.
   assert.ok(leaf.validToDate - leaf.validFromDate <= 365 * 86400000);
+  assert.equal(leaf.checkIP(phoneHost), phoneHost);
   assert.equal(createHash("sha256").update(leaf.raw).digest("base64url"), pin);
   function phone(path, credential, body) {
     return new Promise((resolve, reject) => {
@@ -535,15 +810,51 @@ try {
   });
   assert.equal(other.status, 200);
   const iphone = JSON.parse(other.data).token;
-  const devices = (await request("/mobile")).devices;
-  const deviceID = devices.find((d) => d.name === "Android").id;
-  if (showDesktop) {
-    await stopServer();
-    openPhoneSettings();
-    await boot();
-    assert.equal((await androidRequest("/state")).status, 200);
-    assert.equal((await phone("/state", iphone)).status, 200);
+  const { devices, adapters } = await request("/mobile");
+  assert.ok(adapters[phoneHost]?.some((name) => name.length > 0));
+  const androidDevice = devices.find((d) => d.name === "Android");
+  const deviceID = androidDevice.id;
+  // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
+  reserve.listen(0, phoneHost);
+  await once(reserve, "listening");
+  try {
+    const path = phoneHost + ":" + reserve.address().port;
+    await request("/mobile/stop", {});
+    await assert.rejects(request("/mobile/start", { path }), /请确认更换原地址/);
+    await assert.rejects(
+      request("/mobile/start", { path, replaceAddress: path }),
+      /请确认更换原地址/,
+    );
+    await assert.rejects(request("/mobile/start", { path, replaceAddress: address }), /无法监听/);
+    await request("/mobile/start", { path: phoneHost + ":0" + port });
+  } finally {
+    await new Promise((resolve) => reserve.close(resolve));
   }
+  if (showDesktop) {
+    const extra = await request("/mobile/invite", {});
+    const paired = await phone("/pair", null, {
+      code: extra.code.split(":").at(-1),
+      name: "Android",
+    });
+    assert.equal(paired.status, 200);
+    const otherAndroid = (await request("/mobile")).devices.find(
+      (d) => d.name === "Android" && d.id !== deviceID,
+    );
+    assert.notEqual(pairingLabel(otherAndroid), pairingLabel(androidDevice));
+    await stopServer();
+    openPhoneSettings(androidDevice, otherAndroid);
+    await boot();
+    assert.equal((await phone("/state", JSON.parse(paired.data).token)).status, 401);
+    const kept = await androidRequest("/state");
+    assert.equal(kept.status, 200);
+    assert.equal(JSON.parse(kept.data).mobile.commands, true);
+    assert.equal(JSON.parse((await phone("/state", iphone)).data).mobile.commands, false);
+    await request("/mobile/access", { id: deviceID, commands: false });
+    console.log("Windows granted commands and revoked access for the intended same-name phones");
+  }
+  assert.equal((await request("/mobile")).address, address);
+  assert.equal((await androidRequest("/state")).status, 200);
+  assert.equal((await phone("/state", iphone)).status, 200);
   passed("Desktop QR pairing, Android certificate pinning and independent iPhone access");
 
   const phoneAPI = async (path, body) => {
@@ -553,8 +864,15 @@ try {
   };
   const initial = await phoneAPI("/state");
   assert.equal(initial.mobile.multipart, true);
+  assert.equal(pairingLabel(initial.mobile), pairingLabel(androidDevice));
   const polling = "/state?since=" + initial.mobile.revision;
   assert.equal(await phoneAPI(polling), null);
+  const otherPhone = JSON.parse((await phone(polling, iphone)).data);
+  assert.equal(
+    pairingLabel(otherPhone.mobile),
+    pairingLabel(devices.find((d) => d.name === "iPhone")),
+  );
+  assert.notEqual(otherPhone.mobile.pairingRef, initial.mobile.pairingRef);
   assert.equal(
     (await androidRequest("/mobile/access", { id: deviceID, root: home, commands: true })).status,
     403,
@@ -582,13 +900,39 @@ try {
   assert.equal(badName.status, 400);
   assert.match(JSON.parse(badName.data).error, /项目名称只能以字母或数字开头/);
   const project = (
-    await phoneAPI("/projects/create", { title: "workspace", path: "", template: "empty-app" })
+    await phoneAPI("/projects/create", {
+      title: "workspace",
+      path: "",
+      template: "empty-app",
+      expectedRoot: granted.root,
+    })
   ).id;
   const path = join(home, "workspace");
   assert.ok(existsSync(join(path, "one.manifest.toml")));
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
   assert.ok((await phoneAPI("/projects/folders?path=workspace%2Fapps")).includes("app"));
-  assert.equal((await phoneAPI("/projects/open", { path: "workspace" })).id, project);
+  // Keep the selection tied to the shared folder even before the next phone sync.
+  const selection = { path: "workspace", expectedRoot: granted.root };
+  const alternateRoot = join(work, "项目 + #2");
+  mkdirSync(join(alternateRoot, selection.path), { recursive: true });
+  await request("/mobile/access", { id: deviceID, root: alternateRoot });
+  const stale = [
+    await androidRequest("/projects/folders?" + new URLSearchParams(selection)),
+    await androidRequest("/projects/open", selection),
+    await androidRequest("/projects/create", { ...selection, title: "outdated" }),
+  ];
+  for (const response of stale) {
+    assert.equal(response.status, 400);
+    assert.equal(JSON.parse(response.data).error, "电脑已更换共享目录，请重新选择");
+  }
+  assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated")));
+  assert.equal((await request("/state")).projects.length, 1);
+  const { mobile } = await phoneAPI("/state");
+  const currentFolders = "/projects/folders?" + new URLSearchParams({ expectedRoot: mobile.root });
+  assert.ok((await phoneAPI(currentFolders)).includes(selection.path));
+  await request("/mobile/access", { id: deviceID, root: home });
+  assert.equal((await phoneAPI("/projects/open", selection)).id, project);
+  console.log("Changing desktop shares did not redirect a pending phone selection");
   assert.equal((await request("/projects/open", { path })).id, project);
   const tree = await phoneAPI("/projects/tree?project=" + project);
   assert.ok(tree.some((f) => f.folder && f.name === "apps"));

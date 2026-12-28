@@ -18,24 +18,57 @@ export function remotePath(root: string, relative: string) {
 	return root.replace(/\/$/, "") + "/" + relative;
 }
 
+export function sharedFolderIssue(root: string | undefined, expectedRoot: string | undefined) {
+	if (root === "") return tr("电脑已停止共享目录，请在电脑上重新授权。");
+	if (root !== expectedRoot) return tr("电脑已更换共享目录，请重新选择");
+}
+
 export function FolderPicker({ root, project, close, choose }: Props) {
+	const [openedRoot, setOpenedRoot] = useState(root);
+	const issue = project ? undefined : sharedFolderIssue(root, openedRoot);
 	const [parts, setParts] = useState<string[]>([]);
 	const path = parts.join("/");
 	const folders = useQuery({
+		enabled: !issue,
 		queryKey: ["folders", project?.id, root, path],
 		queryFn: async ({ signal }) => {
 			const query = new URLSearchParams({ path });
-			if (!project) return api<string[]>("/projects/folders?" + query, undefined, signal);
+			if (!project) {
+				query.set("expectedRoot", root);
+				return api<string[]>("/projects/folders?" + query, undefined, signal);
+			}
 			query.set("project", project.id);
 			const items = await api<Item[]>("/projects/tree?" + query, undefined, signal);
 			return items.filter((item) => item.folder && !item.link).map((item) => item.name);
 		},
 	});
+	if (issue) {
+		return (
+			<Sheet title={tr("选择目录")} close={close}>
+				<Problem error={issue} />
+				{root && (
+					<footer>
+						<button
+							type="button"
+							className="primary"
+							onClick={() => {
+								setParts([]);
+								setOpenedRoot(root);
+							}}
+						>
+							{tr("重新选择")}
+						</button>
+					</footer>
+				)}
+			</Sheet>
+		);
+	}
 	const absolute = remotePath(root, path);
+	const goUp = parts.length ? () => setParts(parts.slice(0, -1)) : undefined;
 	return (
-		<Sheet title={tr("选择目录")} close={close}>
+		<Sheet title={tr("选择目录")} close={close} onEscape={goUp}>
 			<div className="phoneFolders">
-				<button type="button" disabled={!parts.length} onClick={() => setParts(parts.slice(0, -1))}>
+				<button type="button" disabled={!goUp} onClick={goUp}>
 					<Icon name="chevron-left" />
 					<span className="clip">{absolute}</span>
 				</button>

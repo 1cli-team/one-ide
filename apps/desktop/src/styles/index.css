@@ -1263,7 +1263,7 @@ header small {
 }
 .turnNum {
 	flex: none;
-	width: 26px;
+	min-width: 26px;
 	padding-top: 1px;
 	font: var(--weight-regular) var(--type-caption-size) / var(--type-footnote-line) var(--font-mono);
 	font-variant-numeric: tabular-nums;

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import release from "./one-cli.json" with { type: "json" };
@@ -35,6 +35,7 @@ export function installOneCLI(platform, binary, license) {
     mkdirSync(dirname(binary), { recursive: true });
     mkdirSync(dirname(license), { recursive: true });
     copyFileSync(join(work, executable), binary);
+    if (process.platform !== "win32") chmodSync(binary, 0o755);
     copyFileSync(join(work, "third_party/mise/LICENSE"), license);
     console.log("Installed One CLI " + tag + " (" + platform + ") and mise license");
   } finally {

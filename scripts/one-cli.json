@@ -11,6 +11,11 @@
       "sha256": "db22025184986f1dc571726bafe6d397badaa0b5bc6ce1db235ef88e39bf4566",
       "executable": "one"
     },
+    "linux-arm64": {
+      "name": "one-cli_linux_arm64.tar.gz",
+      "sha256": "f91c7f6c50e1992dd47c35dafc4dde84c39f12efcc08f59cbbaebf54681d4d4d",
+      "executable": "one"
+    },
     "windows-x64": {
       "name": "one-cli_windows_amd64.zip",
       "sha256": "45b5a1052c150221359e032ed1b5b5cf72c7012c7fbc03aa6e547c2b3f818540",

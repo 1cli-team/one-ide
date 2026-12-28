@@ -44,6 +44,7 @@ export interface Goal {
 	okr?: {
 		keyResults: KeyResult[];
 		summary: GoalSummary | null;
+		summaryNeedsReview?: boolean;
 		recentFailures?: { count: number; turn: number };
 	};
 	id: string;
@@ -120,7 +121,13 @@ export interface Entry {
 	attachments?: Attachment[];
 }
 export interface State {
-	mobile?: { root: string; commands: boolean; revision?: string; multipart?: boolean };
+	mobile?: {
+		pairingRef?: string;
+		root: string;
+		commands: boolean;
+		revision?: string;
+		multipart?: boolean;
+	};
 	projects: Project[];
 	project: string;
 	goals: Goal[];
@@ -129,7 +136,18 @@ export interface State {
 	agents: Agent[];
 }
 export const client = new QueryClient({
-	defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+	// The desktop uses loopback and Android uses a native private connection.
+	// An offline WebView can still reach either. Never queue a user action
+	// for the next time the OS reports internet access.
+	defaultOptions: {
+		queries: {
+			networkMode: "always",
+			retry: false,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: true,
+		},
+		mutations: { networkMode: "always", retry: false },
+	},
 });
 let refreshTimer: number | undefined;
 function invalidateWorkspace(cancelRefetch: boolean) {

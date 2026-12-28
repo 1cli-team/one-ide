@@ -40,7 +40,9 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 下载
 
-[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
+[Windows x64 和 Android 10 及以上](apps/desktop/README.md#windows-x64) 可在 Windows 上运行 `one run windows-preview` 生成同版本的安装程序和 APK。维护者也可以[手动运行工作流](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml)，勾选保留试用包和校验值，供下载七天。电脑和手机上请分别打开 **One IDE Preview** 并单独配对。Windows 试用版使用独立数据库，安卓试用版使用构建机的开发签名。
+
+下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
 
 [**0.6.0 预览版 4 · 构建 20**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
 
@@ -78,7 +80,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 | --- | --- |
 | 桌面和本地服务 | Tauri 和 React 显示工作区，Go 服务将项目、轮次和评论写入本机 SQLite。目录包含 `one.manifest.toml` 时可在侧栏运行 One CLI 任务。 |
 | Agent | 每个目标绑定独立的 Agent Client Protocol（ACP）会话。厂商 CLI 可能将项目内容发给模型服务并产生费用。 |
-| [MemoryH](https://github.com/dumboai-studio/MemoryH) | 基础模式使用本地关键词检索。完整模式在 Windows 上使用外部 API，在 macOS 上还可选择本地模型。所有项目共享同一份记忆库。 |
+| [MemoryH](https://github.com/dumboai-studio/MemoryH) | 基础模式使用本地关键词检索。完整模式在 Windows 和 Linux 上使用外部 API，在 macOS 上还可选择本地模型。所有项目共享同一份记忆库。 |
 | Android 和 iPhone | 通过 TLS 直连电脑。手机离线后，电脑上的任务仍会继续。 |
 
 本地数据库未加密。请避免在提示词、评论和工具输出中暴露凭据。外部记忆 API 会收到所需文本。切换向量服务并重建索引时，历史记忆可能会发送给新服务。
@@ -88,6 +90,7 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 安装 [One CLI](https://github.com/1cli-team/one-cli)，按目标平台准备工具。
 
 - [Windows x64](apps/desktop/README.md#windows-x64) 需要 Git、Rust stable MSVC、Visual Studio C++ 桌面开发工具、Windows SDK、WebView2 和 MinGW-w64 GCC。
+- [Linux（x64 / arm64）](apps/desktop/README.md#linux) 需要 Git、GCC、Rust stable、WebKitGTK / GTK3 开发库和 `libsecret-1-dev`。
 - [Android 10 及以上](apps/android/README.md) 需要 SDK Platform 35 和 Build-Tools 34.0.0。可在 Android Studio 中指定 SDK 路径，或通过 One 为 `android` 项目配置 `ANDROID_HOME`。
 - Apple Silicon Mac 需要 Rust stable、rustfmt、uv 和 Xcode 命令行工具。打包 macOS 应用需要 Xcode 26 或更新版本。
 - [iPhone 和 iOS 模拟器](apps/ios/README.md) 需要 Mac 和 Xcode。
@@ -102,8 +105,9 @@ one run setup
 
 | 目标 | 命令 |
 | --- | --- |
-| 启动 Mac 或 Windows 桌面开发版 | `one run dev` |
+| 启动 Mac、Windows 或 Linux 桌面开发版 | `one run dev` |
 | 生成 Windows 安装包，输出到 `apps/desktop/src-tauri/target/release/bundle/nsis/` | 在 Windows 上运行 `one run package` |
+| 生成 Linux `.deb` 安装包，输出到 `apps/desktop/src-tauri/target/release/bundle/deb/` | 在 Linux 上运行 `one run package` |
 | 生成安卓调试 APK，输出到 `apps/android/build/outputs/apk/debug/` | `one run android-build` |
 | 构建 iOS 模拟器版 | 在 Mac 上运行 `one run ios-build` |
 
@@ -121,6 +125,8 @@ one run setup
 | `one run windows-cli` | 在 Windows 或 macOS 上校验并提取 Windows x64 版 One CLI 和 mise 许可 |
 | `one run android-check` | Android Lint |
 | `one run android-package` | 安卓未签名发布包 |
+| `one run android-preview` | 可安装的安卓试用包，应用标识独立，关闭调试 |
+| `one run windows-preview` | 在装有两端工具链的 Windows x64 上生成 NSIS 安装程序、安卓试用包和校验值，输出到 `dist/<版本>-<构建号>/windows-android/` |
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 DMG、未签名 IPA、模拟器 ZIP 和校验值 |
 | `one run release` | 本地试用 DMG 和适用于已注册设备的开发签名 IPA，需要 Apple Development 身份 |
 

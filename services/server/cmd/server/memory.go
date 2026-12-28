@@ -20,7 +20,7 @@ import (
 	"time"
 )
 
-const localModels = runtime.GOOS != "windows"
+const localModels = runtime.GOOS == "darwin"
 
 // All goal sessions use one owner of the MemoryH directory. No model
 // credentials or directory handles are passed to ACP adapters.

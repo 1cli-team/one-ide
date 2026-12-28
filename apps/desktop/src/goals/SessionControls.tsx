@@ -86,6 +86,10 @@ const permissionDescriptions: Values = {
 	"Read-only mode for planning and designing before implementation":
 		"只读模式，用于实施前的规划和设计。",
 	"Q&A mode - no edits or command execution": "问答模式，不修改文件也不执行命令。",
+	"The default agent. Executes tools based on configured permissions.":
+		"默认模式，按配置的权限执行工具。",
+	"Read-only agent for exploring the codebase and planning work before implementation.":
+		"只读模式，用于探索代码库并在实施前制定计划。",
 };
 const names: Record<string, Values> = {
 	mode: {
@@ -99,6 +103,7 @@ const names: Record<string, Values> = {
 		Plan: "规划",
 		Agent: "智能体",
 		Ask: "问答",
+		Build: "构建",
 	},
 	thought_level: {
 		Low: "低",

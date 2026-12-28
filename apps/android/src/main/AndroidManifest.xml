@@ -10,7 +10,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false"
         android:icon="@drawable/icon"
-        android:label="One IDE"
+        android:label="${appLabel}"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- The scanner library otherwise forces landscape even when rotation is unlocked. -->
         <activity

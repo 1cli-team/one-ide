@@ -46,6 +46,8 @@ func cliPath(dir, name string) (string, error) {
 		} else {
 			path = filepath.Join(dir, "dist-package", cursorBinary)
 		}
+	case opencodeID:
+		path = filepath.Join(dir, opencodeBinary)
 	}
 	if path != "" && runtime.GOOS == "windows" && name != cursorID {
 		path += ".exe"
@@ -90,6 +92,10 @@ func adapterCommand(ctx context.Context, dir, name string, extraArgs ...string) 
 		args := append(append([]string(nil), extraArgs...), cursorArgs...)
 		return cliCommand(ctx, dir, name, args...)
 	}
+	if name == opencodeID {
+		args := append(append([]string(nil), opencodeArgs...), extraArgs...)
+		return cliCommand(ctx, dir, name, args...)
+	}
 	bin, err := cliPath(dir, name)
 	if err != nil {
 		return nil, err
@@ -105,7 +111,7 @@ func adapterCommand(ctx context.Context, dir, name string, extraArgs ...string) 
 	return cmd, nil
 }
 
-var versionPattern = regexp.MustCompile(`\b[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?`)
+var versionPattern = regexp.MustCompile(`(?:\b|v)([0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?)`)
 
 func cliVersion(ctx context.Context, dir, name string) (string, error) {
 	cmd, err := cliCommand(ctx, dir, name, "--version")
@@ -113,7 +119,10 @@ func cliVersion(ctx context.Context, dir, name string) (string, error) {
 		return "", err
 	}
 	output, err := cmd.Output()
-	version := versionPattern.FindString(string(output))
+	var version string
+	if m := versionPattern.FindStringSubmatch(string(output)); len(m) > 1 {
+		version = m[1]
+	}
 	if err != nil || version == "" {
 		return "", errors.New("无法读取 CLI 版本，请重新安装")
 	}

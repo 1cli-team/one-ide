@@ -397,58 +397,68 @@ func (s *session) captureLine(line []byte) {
 	}
 }
 
+// A paused goal leaves sessions before its adapter exits. Include these
+// processes and option probes when stopping one agent or the entire app.
+// Caller holds a.mu and prevents new launches until the wait is over.
+func (a *app) stopAdaptersLocked(agent string) []<-chan struct{} {
+	var pending []<-chan struct{}
+	for s := range a.adapters {
+		if agent == "" || s.agent == agent {
+			s.stop()
+			pending = append(pending, s.done)
+		}
+	}
+	return pending
+}
+
+func waitForAdapters(pending []<-chan struct{}) bool {
+	if len(pending) == 0 {
+		return true
+	}
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-deadline.C:
+			return false
+		}
+	}
+	return true
+}
+
+func (s *session) adapterExited() {
+	a := s.a
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.adapters, s)
+	close(s.done)
+	if s.goal != "" && a.sessions[s.goal] == s && !s.busy {
+		delete(a.sessions, s.goal)
+	}
+}
+
 func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 	var init acp.InitializeResponse
-	var extraArgs []string
-	if s.fullAccess && s.agent == antigravityID {
-		extraArgs = append(extraArgs, "--dangerously-skip-permissions")
-	}
-	if s.agent == cursorID {
-		if s.goal != "" || s.trust {
-			extraArgs = append(extraArgs, "--trust")
-		}
-		if s.fullAccess {
-			extraArgs = append(extraArgs, "--force")
-		}
-	}
-	cmd, err := s.a.command(s.ctx, s.agent, extraArgs...)
-	if err != nil {
-		return init, err
-	}
-	cmd.Dir = dir
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return init, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return init, err
-	}
-	wait, err := startGroup(cmd)
-	if err != nil {
-		return init, err
-	}
-	done := make(chan struct{})
-	s.a.mu.Lock()
-	s.done = done
-	s.a.mu.Unlock()
-	s.conn = acp.NewClientSideConnection(s, stdin, newACPLineReader(stdout, s.captureLine))
-	go func() {
-		defer close(done)
-		<-s.conn.Done()
-		stdin.Close()
-		s.stop()
-		wait()
-		if s.goal == "" {
-			return
-		}
-		a := s.a
-		a.mu.Lock()
-		if a.sessions[s.goal] == s && !s.busy {
-			delete(a.sessions, s.goal)
-		}
+	// Register before resolving the executable so uninstall waits for a
+	// pending launch too. Keep process creation outside the application lock.
+	a := s.a
+	a.mu.Lock()
+	if a.closing || s.ctx.Err() != nil {
 		a.mu.Unlock()
-	}()
+		return init, context.Canceled
+	}
+	if a.installing[s.agent] {
+		a.mu.Unlock()
+		return init, errors.New("正在安装或登录，请稍后再试")
+	}
+	s.done = make(chan struct{})
+	a.adapters[s] = struct{}{}
+	a.mu.Unlock()
+	if err := s.startAdapter(dir); err != nil {
+		s.adapterExited()
+		return init, err
+	}
 	ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
 	caps := acp.ClientCapabilities{
@@ -465,6 +475,47 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 		ProtocolVersion:    acp.ProtocolVersionNumber,
 		ClientCapabilities: caps,
 	})
+}
+
+func (s *session) startAdapter(dir string) error {
+	var extraArgs []string
+	if s.fullAccess && s.agent == antigravityID {
+		extraArgs = append(extraArgs, "--dangerously-skip-permissions")
+	}
+	if s.agent == cursorID {
+		if s.goal != "" || s.trust {
+			extraArgs = append(extraArgs, "--trust")
+		}
+		if s.fullAccess {
+			extraArgs = append(extraArgs, "--force")
+		}
+	}
+	cmd, err := s.a.command(s.ctx, s.agent, extraArgs...)
+	if err != nil {
+		return err
+	}
+	cmd.Dir = dir
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	wait, err := startGroup(cmd)
+	if err != nil {
+		return err
+	}
+	s.conn = acp.NewClientSideConnection(s, stdin, newACPLineReader(stdout, s.captureLine))
+	go func() {
+		<-s.conn.Done()
+		stdin.Close()
+		s.stop()
+		wait()
+		s.adapterExited()
+	}()
+	return nil
 }
 
 func (s *session) connect(dir string) error {

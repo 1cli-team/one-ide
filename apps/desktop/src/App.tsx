@@ -5,16 +5,17 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, workspaceState } from "./api";
 import { phone } from "./phone/bridge";
-import { ForgetComputer } from "./phone/Session";
+import { ForgetComputer, PairedComputer } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
 import { Structure } from "./projects/Structure";
 import { Navigator } from "./projects/Navigator";
-import { Details } from "./goals/Details";
+import { Details, turnDayKey } from "./goals/Details";
 import { TurnDetail, type CommentTarget } from "./goals/Turn";
 import { Comments } from "./goals/Comments";
+import { CommentDrafts } from "./goals/CommentDrafts";
 import { Settings } from "./settings/Settings";
 import mark from "./one.svg";
 
@@ -43,6 +44,7 @@ export default function App() {
 	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
 	const turnBack = useRef<HTMLButtonElement>(null);
 	const [showCommentTurns, setShowCommentTurns] = useState<Record<string, boolean>>({});
+	const [dayOpen, setDayOpen] = useState<Record<string, boolean>>({});
 	const [modal, show] = useState<Modal>("");
 	const [editingGoalId, setEditingGoalId] = useState("");
 	const [settings, setSettings] = useState(false);
@@ -78,9 +80,16 @@ export default function App() {
 	useEffect(() => {
 		const shortcut = (event: KeyboardEvent) => {
 			if (isIMEEvent(event) || event.defaultPrevented) return;
-			if (settings && event.key === "Escape") {
+			if (event.key === "Escape") {
+				if (settings) setSettings(false);
+				else if (modal) return;
+				else if (side) setSide(false);
+				else if (drawer || (!phone && panel !== "closed")) setPanel("closed");
+				else if (!phone) return;
+				else if (!narrowList && turnBack.current) turnBack.current.click();
+				else if (!narrowList && narrowWindow.matches) setList(true);
+				else return;
 				event.preventDefault();
-				setSettings(false);
 			} else if ((event.metaKey || event.ctrlKey) && event.key === "," && !modal) {
 				event.preventDefault();
 				manage();
@@ -88,7 +97,7 @@ export default function App() {
 		};
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [modal, settings]);
+	}, [modal, settings, side, drawer, panel, narrowList]);
 	const selectProject = (id: string) => {
 		localStorage.setItem("project", id);
 		setProject(id);
@@ -100,9 +109,9 @@ export default function App() {
 		setList(true);
 	};
 	const pick = useMutation({
-		mutationFn: async (remote?: string) => {
-			const path = remote ?? (await open({ directory: true }));
-			if (path !== null) selectProject((await api("/projects/open", { path })).id);
+		mutationFn: async (remote?: { path: string; expectedRoot: string }) => {
+			const destination = remote ?? { path: await open({ directory: true }) };
+			if (destination.path !== null) selectProject((await api("/projects/open", destination)).id);
 		},
 	});
 	const openProject = () => (phone ? show("open") : pick.mutate());
@@ -116,31 +125,9 @@ export default function App() {
 		setEditingGoalId("");
 	};
 	const d = state.data;
-	const root = d?.mobile?.root;
+	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
+	const root = phone ? (d?.mobile?.root ?? "") : undefined;
 	const mayAdd = !phone || !!root;
-	useEffect(() => {
-		if (!phone) return;
-		function back(event: Event) {
-			const popup = document.querySelector('[role="menu"], [role="listbox"]');
-			const dialogs = document.querySelectorAll<HTMLButtonElement>(
-				'.sheet [aria-label="' + tr("关闭") + '"]',
-			);
-			if (popup)
-				(document.activeElement ?? document).dispatchEvent(
-					new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-				);
-			else if (dialogs.length) dialogs[dialogs.length - 1].click();
-			else if (settings) setSettings(false);
-			else if (side) setSide(false);
-			else if (drawer) setPanel("closed");
-			else if (turnId && !narrowList) turnBack.current?.click();
-			else if (!narrowList && narrowWindow.matches) setList(true);
-			else return;
-			event.preventDefault();
-		}
-		window.addEventListener("phoneback", back);
-		return () => window.removeEventListener("phoneback", back);
-	}, [settings, side, drawer, turnId, narrowList]);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -175,9 +162,10 @@ export default function App() {
 	);
 	if (!d)
 		return (
-			<div className="empty" data-tauri-drag-region>
+			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
 				{state.error ? (
 					<>
+						{phone && <PairedComputer />}
 						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
 						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
 							{tr("重试连接")}
@@ -212,6 +200,23 @@ export default function App() {
 			<Icon name="sidebar" />
 		</Button>
 	);
+	function changeDay(key: string, open: boolean) {
+		setDayOpen((prev) => (prev[key] === open ? prev : { ...prev, [key]: open }));
+	}
+	function returnToGoal() {
+		if (!entry || !goal) return;
+		if (!sourceId) {
+			const includeComments = entry.source === "comment" || showCommentTurns[goal.id];
+			const latest = turns.find((t) => includeComments || t.source !== "comment");
+			const key = turnDayKey(entry);
+			// Only reveal a hidden row. Keep automatic expansion following the newest day.
+			if (!(dayOpen[key] ?? (latest && turnDayKey(latest) === key))) changeDay(key, true);
+			if (entry.source === "comment") {
+				setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
+			}
+		}
+		select(goal.id, "", "body", sourceId || "row-" + entry.id);
+	}
 	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
 		setSelected(id);
 		setTarget(undefined);
@@ -295,6 +300,7 @@ export default function App() {
 				<Settings
 					agents={d.agents}
 					projects={d.projects}
+					mobile={d.mobile}
 					close={() => setSettings(false)}
 					backLabel={
 						modal === "goal"
@@ -317,10 +323,6 @@ export default function App() {
 					filesOpen || commentsOpen ? "openPane" : "",
 					collapsed ? "collapsed" : "",
 				].join(" ")}
-				onKeyDown={(e) => {
-					if (e.key === "Escape" && !e.defaultPrevented && !isIMEEvent(e.nativeEvent) && !modal)
-						dismiss();
-				}}
 			>
 				<button className="scrim" aria-label={tr("收起面板")} onClick={dismiss} />
 				{current && (
@@ -429,28 +431,13 @@ export default function App() {
 					/>
 				)}
 				{current && goal && (
-					<>
+					<CommentDrafts key={goal.id}>
 						<section className="detail" inert={drawer}>
 							{entry ? (
 								<>
 									<header data-tauri-drag-region="deep">
 										{back}
-										<button
-											ref={turnBack}
-											className="crumb"
-											onClick={() => {
-												if (!sourceId && entry.source === "comment") {
-													setShowCommentTurns((prev) => ({ ...prev, [goal.id]: true }));
-												}
-												select(goal.id);
-												requestAnimationFrame(() => {
-													const row = document.getElementById(sourceId || "row-" + entry.id);
-													const group = row?.closest("details");
-													if (group) group.open = true;
-													row?.focus();
-												});
-											}}
-										>
+										<button ref={turnBack} className="crumb" onClick={returnToGoal}>
 											<Icon name="chevron-left" />
 											<span className="clip">{goal.title}</span>
 										</button>
@@ -489,6 +476,7 @@ export default function App() {
 							) : (
 								<Details
 									key={goal.id}
+									focusId={sourceId}
 									back={back}
 									tools={tools}
 									installed={d.agents.some(
@@ -498,6 +486,8 @@ export default function App() {
 									turns={turns}
 									comments={anchors}
 									comment={comment}
+									dayOpen={dayOpen}
+									onDayChange={changeDay}
 									showComments={!!showCommentTurns[goal.id]}
 									onShowCommentsChange={(next) =>
 										setShowCommentTurns((prev) => ({ ...prev, [goal.id]: next }))
@@ -518,7 +508,6 @@ export default function App() {
 							)}
 						</section>
 						<Comments
-							key={goal.id}
 							goal={goal}
 							entry={entry}
 							items={comments}
@@ -530,7 +519,7 @@ export default function App() {
 							open={commentsOpen}
 							close={closePanel}
 						/>
-					</>
+					</CommentDrafts>
 				)}
 				{current && (
 					<Reveal open={filesOpen} className="rightPane toolsPane" id="projectTools">
@@ -542,12 +531,14 @@ export default function App() {
 						/>
 					</Reveal>
 				)}
-				{modal === "open" && root && (
-					<FolderPicker key={root} root={root} close={close} choose={(path) => pick.mutate(path)} />
+				{modal === "open" && root !== undefined && (
+					<FolderPicker
+						root={root}
+						close={close}
+						choose={(path) => pick.mutate({ path, expectedRoot: root })}
+					/>
 				)}
-				{modal === "create" && mayAdd && (
-					<ProjectForm key={root} root={root} close={close} select={selectProject} />
-				)}
+				{modal === "create" && <ProjectForm root={root} close={close} select={selectProject} />}
 
 				{current && (modal === "goal" || (modal === "edit" && editingGoal)) && (
 					<GoalForm

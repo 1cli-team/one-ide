@@ -20,7 +20,10 @@ const errors = {
 	certificate: "无法验证电脑证书，请更新桌面端并重新扫码。",
 	invalid: "请使用 One IDE 设置中生成的配对信息。",
 	camera: "相机不可用，请粘贴电脑端的配对信息。",
+	cameraPermission: "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。",
 	network: "电脑未响应，请确认手机连接已开启，且两端在同一局域网或 Tailscale 网络。",
+	unreachable:
+		"无法连接电脑。请核对电脑「设置 → 手机连接」中的地址和端口，并检查两端网络和电脑防火墙。",
 	storage: "无法访问保存的连接，请重新配对。",
 	download: "下载附件失败",
 	upload: "无法读取附件文件",
@@ -29,6 +32,17 @@ type Reply = { id: number; value: unknown; error?: keyof typeof errors; pull?: b
 const pending = new Map<number, (reply: Reply) => void>();
 let serial = 0;
 if (bridge) {
+	// Give the focused control and its enclosing layers the same chance to handle
+	// Back as Escape. Android backgrounds the task only if nothing handled it.
+	window.addEventListener("phoneback", (back) => {
+		const escape = new KeyboardEvent("keydown", {
+			key: "Escape",
+			code: "Escape",
+			bubbles: true,
+			cancelable: true,
+		});
+		if (!(document.activeElement ?? document).dispatchEvent(escape)) back.preventDefault();
+	});
 	bridge.onmessage = (event) => {
 		const reply: Reply = JSON.parse(event.data);
 		pending.get(reply.id)?.(reply);

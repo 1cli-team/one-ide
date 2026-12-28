@@ -1,18 +1,47 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"time"
 )
+
+func hasOpenCodeConfig() bool {
+	var dirs []string
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		dirs = append(dirs, filepath.Join(xdg, "opencode"))
+	}
+	if home := os.Getenv("HOME"); home != "" {
+		dirs = append(dirs, filepath.Join(home, ".config", "opencode"))
+	}
+	if cfg, err := os.UserConfigDir(); err == nil && cfg != "" {
+		dirs = append(dirs, filepath.Join(cfg, "opencode"))
+	}
+	for _, d := range dirs {
+		for _, f := range []string{"opencode.json", "opencode.jsonc"} {
+			path := filepath.Join(d, f)
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() || info.Size() > 1<<20 {
+				continue
+			}
+			if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte(`"provider"`)) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // The vendor CLI owns the browser callback and credentials. Never capture login
 // output: some CLIs include authorization URLs, codes, or account details.
 func authCommand(ctx context.Context, dir, name string, status bool) (*exec.Cmd, error) {
 	args := []string{"login"}
-	if name == "Claude" {
+	if name == "Claude" || name == opencodeID {
 		args = []string{"auth", "login"}
 	}
 	if status {
@@ -25,6 +54,8 @@ func authCommand(ctx context.Context, dir, name string, status bool) (*exec.Cmd,
 			args = []string{"login", "--status"}
 		case cursorID:
 			args = []string{"status", "--format", "json"}
+		case opencodeID:
+			args = []string{"auth", "list", "--format", "json"}
 		}
 	}
 	return cliCommand(ctx, dir, name, args...)
@@ -47,6 +78,20 @@ func authStatus(ctx context.Context, dir, name string) string {
 			return "unknown"
 		}
 		if state.Authenticated {
+			return "signedIn"
+		}
+		return "signedOut"
+	}
+	if name == opencodeID {
+		out, err := cmd.Output()
+		if err != nil {
+			return "unknown"
+		}
+		var entries []json.RawMessage
+		if json.Unmarshal(out, &entries) != nil {
+			return "unknown"
+		}
+		if len(entries) > 0 || hasOpenCodeConfig() {
 			return "signedIn"
 		}
 		return "signedOut"

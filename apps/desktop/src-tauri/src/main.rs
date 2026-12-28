@@ -130,8 +130,16 @@ fn show(app: &tauri::AppHandle) {
 }
 
 fn main() {
+    let single_instance = tauri_plugin_single_instance::Builder::new()
+        .callback(|app, _, _| show(app))
+        .dbus_id(if cfg!(debug_assertions) {
+            "dev.onecli.one_ide.test"
+        } else {
+            "dev.onecli.one_ide"
+        })
+        .build();
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(single_instance)
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let exe = std::env::current_exe()?
@@ -146,6 +154,8 @@ fn main() {
             command.arg("--desktop");
             if cfg!(debug_assertions) {
                 command.arg("--dev");
+            } else if app.config().identifier.ends_with(".preview") {
+                command.arg("--preview");
             }
             let mut server = command
                 .stdin(Stdio::piped())

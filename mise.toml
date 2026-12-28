@@ -179,13 +179,11 @@ run = "node scripts/release.mjs --preview"
 [tasks.smoke]
 run = "one mise exec java@17 gradle@8.9.0 -- node scripts/smoke.mjs"
 [tasks.launch]
-run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
-run_windows = 'start "" "apps\desktop\src-tauri\target\release\one-ide.exe"'
+run = "node scripts/launch.mjs"
 
 [tasks.prod]
 depends = ["//:package"]
-run = "open 'apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app'"
-run_windows = 'start "" "apps\desktop\src-tauri\target\release\one-ide.exe"'
+run = "node scripts/launch.mjs"
 
 [tasks.android-build]
 dir = 'apps/android'
@@ -201,6 +199,15 @@ run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon lintDebug'
 dir = 'apps/android'
 depends = ['//:desktop:build']
 run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assembleRelease'
+
+[tasks.android-preview]
+dir = 'apps/android'
+depends = ['//:desktop:build']
+run = 'one mise exec java@17 gradle@8.9.0 -- gradle --no-daemon assemblePreview'
+
+[tasks.windows-preview]
+depends = ['//:android-preview']
+run = 'node scripts/windows-preview.mjs'
 
 [tasks.windows-cli]
 run = 'node scripts/one-cli.mjs'

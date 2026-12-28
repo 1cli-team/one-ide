@@ -1263,7 +1263,7 @@ header small {
 }
 .turnNum {
 	flex: none;
-	width: 26px;
+	min-width: 26px;
 	padding-top: 1px;
 	font: var(--weight-regular) var(--type-caption-size) / var(--type-footnote-line) var(--font-mono);
 	font-variant-numeric: tabular-nums;
@@ -1528,10 +1528,17 @@ header small {
 	justify-content: space-between;
 	margin-bottom: var(--gap-inline);
 }
-.updatedQuote span {
+.okrContext {
+	max-height: 40vh;
+	margin-bottom: var(--gap-inline);
+	overflow-y: auto;
 	overflow-wrap: anywhere;
 }
+.okrContext > :last-child {
+	margin-bottom: 0;
+}
 .updatedQuote button {
+	align-self: flex-start;
 	font: var(--type-caption);
 	color: var(--ink);
 }
@@ -2815,6 +2822,11 @@ footer {
 	flex: 1;
 	min-width: 0;
 }
+.deviceIdentity {
+	display: grid;
+	flex: 1 1 var(--menu-min-width);
+	min-width: 0;
+}
 .mobileConfig input.mobilePort {
 	width: 7em;
 }
@@ -2823,8 +2835,8 @@ footer {
 	border-block: var(--edge);
 }
 .pairing img {
-	width: calc(var(--space-12) * 4);
 	max-width: 100%;
+	height: auto;
 }
 .pairing .actions {
 	margin-top: var(--space-3);

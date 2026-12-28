@@ -555,6 +555,7 @@
     "请先关闭当前连接": "Turn off the current connection first.",
     "请选择本机可用的内网地址和 1024 到 65535 的端口": "Select a private address on this computer and a port from 1024 to 65535.",
     "无法监听该地址，请检查网卡和端口": "Can’t listen on this address. Check the network interface and port.",
+    "当前网络没有此地址，请检查电脑的网络连接": "This address is unavailable on the current network. Check your computer’s connection.",
     "请先开启手机连接": "Enable phone connections first.",
     "Agent 正在工作": "Agent is busy",
     "正在管理该 Agent": "Agent management in progress",

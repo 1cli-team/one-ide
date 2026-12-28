@@ -33,10 +33,15 @@ import (
 type mobileServer struct {
 	sync.Mutex
 	server               *http.Server
-	retry                *time.Timer
+	retry                *mobileRetry
 	legacyCertificate    bool
 	invite, problem, pin string
 	expires              time.Time
+}
+
+type mobileRetry struct {
+	timer          *time.Timer
+	missingAddress string // Only an absent IP can resume early on a status refresh.
 }
 
 var overlay = netip.MustParsePrefix("100.64.0.0/10")
@@ -124,6 +129,7 @@ func identity(host string, saved []byte, paired bool) (tls.Certificate, []byte, 
 }
 
 var errMobileListen = errors.New("无法监听该地址，请检查网卡和端口")
+var errMobileAddress = errors.New("当前网络没有此地址，请检查电脑的网络连接")
 
 func (a *app) resumeMobile() {
 	var addr string
@@ -139,7 +145,7 @@ func (a *app) resumeMobile() {
 // the saved endpoint, never an alternate interface. Caller holds m.Lock().
 func (a *app) restoreMobile(address string, delay time.Duration) {
 	err := a.startMobile(address)
-	if errors.Is(err, errMobileListen) {
+	if errors.Is(err, errMobileListen) || errors.Is(err, errMobileAddress) {
 		a.retryMobile(address, delay, err)
 	} else if err != nil {
 		a.mobile.problem = err.Error()
@@ -152,8 +158,11 @@ func (a *app) retryMobile(address string, delay time.Duration, cause error) {
 	m := &a.mobile
 	m.close()
 	m.problem = cause.Error()
-	var retry *time.Timer
-	retry = time.AfterFunc(delay, func() {
+	retry := &mobileRetry{}
+	if errors.Is(cause, errMobileAddress) {
+		retry.missingAddress = address
+	}
+	retry.timer = time.AfterFunc(delay, func() {
 		m.Lock()
 		defer m.Unlock()
 		// Stop may have raced a callback already waiting for the lock.
@@ -175,7 +184,7 @@ func (a *app) stopMobile() {
 
 func (m *mobileServer) close() {
 	if m.retry != nil {
-		m.retry.Stop()
+		m.retry.timer.Stop()
 		m.retry = nil
 	}
 	if m.server != nil {
@@ -199,8 +208,11 @@ func (a *app) startMobile(address string) error {
 	}
 	host := endpoint.Addr().String()
 	hosts, err := mobileHosts()
-	if err != nil || !slices.Contains(hosts, host) {
-		return errMobileListen
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(hosts, host) {
+		return errMobileAddress
 	}
 	var saved []byte
 	var previous string
@@ -265,10 +277,19 @@ func (a *app) refreshMobileHosts() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if srv := a.mobile.server; srv != nil {
+	m := &a.mobile
+	if srv := m.server; srv != nil {
 		host, _, _ := net.SplitHostPort(srv.Addr)
 		if !slices.Contains(hosts, host) {
-			a.retryMobile(srv.Addr, time.Second, errMobileListen)
+			a.retryMobile(srv.Addr, time.Second, errMobileAddress)
+		}
+	} else if retry := m.retry; retry != nil && retry.missingAddress != "" && a.ctx.Err() == nil {
+		host, _, _ := net.SplitHostPort(retry.missingAddress)
+		if slices.Contains(hosts, host) {
+			// The old IP returned. Retire the timer before rebinding. A
+			// still-busy port falls back to the normal retry schedule.
+			m.close()
+			a.restoreMobile(retry.missingAddress, time.Second)
 		}
 	}
 	return hosts, nil

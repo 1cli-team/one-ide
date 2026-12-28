@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,12 @@ func hasOpenCodeConfig() bool {
 	}
 	for _, d := range dirs {
 		for _, f := range []string{"opencode.json", "opencode.jsonc"} {
-			if info, err := os.Stat(filepath.Join(d, f)); err == nil && !info.IsDir() {
+			path := filepath.Join(d, f)
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() || info.Size() > 1<<20 {
+				continue
+			}
+			if data, err := os.ReadFile(path); err == nil && bytes.Contains(data, []byte(`"provider"`)) {
 				return true
 			}
 		}

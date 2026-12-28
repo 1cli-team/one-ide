@@ -98,17 +98,14 @@ function prepareAndroid() {
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
         if (args.length > 0) {
-          // The Pixel 5 virtual camera crops the source before rotating its preview.
+          // The Pixel 5 emulator rotates and crops imagefile input. The portrait
+          // viewfinder covers the left 540 pixels of a 1280-pixel square.
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
           var frame = new java.awt.image.BufferedImage(1280, 1280, java.awt.image.BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
-          // Encode the source position in the background to measure the virtual camera crop.
-          for (int row = 0; row < frame.getHeight(); row++)
-            for (int col = 0; col < frame.getWidth(); col++)
-              frame.setRGB(col, row, new java.awt.Color(row/5, 160, col/5).getRGB());
-          int x = (frame.getWidth() - image.getWidth()) / 2;
-          for (int center : new int[] {456, 824})
-            g.drawImage(image, x, center - image.getHeight() / 2, null);
+          g.setColor(java.awt.Color.WHITE);
+          g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
+          g.drawImage(image, (540 - image.getWidth()) / 2, (frame.getHeight() - image.getHeight()) / 2, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
@@ -214,14 +211,17 @@ async function pairFromCamera(port, exchange) {
   );
   assert.ok(existsSync(join(avdHome, avd + ".ini")), "Missing emulator configuration");
   const bridge = join(sdk, "platform-tools/adb");
-  const serial = "emulator-5554";
+  const emulatorPort = "5554";
+  const serial = "emulator-" + emulatorPort;
   const adb = (...args) =>
     execFileSync(bridge, ["-s", serial, ...args], {
       encoding: "utf8",
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
-  async function control(label) {
+  async function control(key) {
+    const label = english.messages[key];
+    assert.ok(label, "Missing Android label: " + key);
     const deadline = Date.now() + 45_000;
     let tree = "";
     while (Date.now() < deadline) {
@@ -242,56 +242,6 @@ async function pairFromCamera(port, exchange) {
       tree.includes('="' + text + '"'),
     );
     const { devices, inviting } = await request("/mobile");
-    if (inviting) {
-      const sizes = shell(
-        "logcat -d -s CameraPreview CameraManager CameraConfigurationUtils",
-      ).match(/\b\d+x\d+\b/g);
-      console.log("Camera sizes:", [...new Set(sizes)]);
-      const screenshot = execFileSync(bridge, ["-s", serial, "exec-out", "screencap"], {
-        maxBuffer: 16 << 20,
-      });
-      const w = screenshot.readUInt32LE(0),
-        h = screenshot.readUInt32LE(4);
-      const counts = [0, 0, 0, 0];
-      for (const y of [840, 1080, 1390]) {
-        const sample = [];
-        for (const x of [145, 350, 575, 735, 915]) {
-          const pos = 16 + (w * y + x) * 4;
-          const [r, g, b] = screenshot.subarray(pos, pos + 3);
-          sample.push(g > 120 && g < 205 ? [r, g, b].join("/") : "-");
-        }
-        console.log("Viewfinder background:", y, sample.join(" "));
-      }
-      const grid = Array.from({ length: 12 }, () => Array(8).fill(0));
-      let left = w,
-        top = h,
-        right = 0,
-        bottom = 0;
-      for (let y = h >> 3; y < h - (h >> 3); y += 4) {
-        for (let x = w >> 3; x < w - (w >> 3); x += 4) {
-          const green = screenshot[16 + (w * y + x) * 4 + 1];
-          counts[green >> 6]++;
-          grid[Math.floor((y * 12) / h)][Math.floor((x * 8) / w)] += green;
-          if (green < 50) {
-            left = Math.min(x, left);
-            top = Math.min(y, top);
-            right = Math.max(x, right);
-            bottom = Math.max(y, bottom);
-          }
-        }
-      }
-      for (const row of grid)
-        console.log(
-          "Viewfinder levels",
-          row.map((x) => Math.round((x * 16 * 96) / (w * h))).join(","),
-        );
-      console.log("Viewfinder dimensions, histogram and dark bounds:", w, h, counts, [
-        left,
-        top,
-        right,
-        bottom,
-      ]);
-    }
     throw Error(
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
     );
@@ -300,6 +250,7 @@ async function pairFromCamera(port, exchange) {
   // Generate the short-lived invitation after the SDK installation. Only the
   // camera frame in our private scratch directory contains the pairing code.
   adb("start-server");
+  assert.ok(!adb("devices").includes(serial), "Emulator port already in use");
   assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
   const emulator = spawn(
     join(sdk, "emulator/emulator"),
@@ -307,7 +258,7 @@ async function pairFromCamera(port, exchange) {
       "-avd",
       avd,
       "-port",
-      "5554",
+      emulatorPort,
       "-no-window",
       "-no-audio",
       "-no-snapshot",
@@ -342,17 +293,17 @@ async function pairFromCamera(port, exchange) {
     console.log("Android emulator booted and debug APK installed");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
     start();
-    shell("input", "tap", ...(await control("Scan to connect")));
+    shell("input", "tap", ...(await control("扫码连接电脑")));
     console.log("Opened the Android QR scanner");
-    await control("Settings");
+    await control("设置");
     const { devices } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
     shell("am", "force-stop", pkg);
     start();
-    await control("Settings");
+    await control("设置");
     await request("/mobile/revoke", { id: devices[0].id });
-    await control("Remove computer");
+    await control("访问已撤销，请移除此电脑并重新配对。");
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );

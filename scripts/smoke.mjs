@@ -481,13 +481,18 @@ try {
   legacy.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<35)
     INSERT INTO turns(id,goal,turn,source,started,status) SELECT 'old-'||i,'old',i,'reminder',i*1000,'completed' FROM n;
     INSERT INTO goal_usage(goal,turns) VALUES ('old',35);
+    UPDATE turns SET status='failed' WHERE turn BETWEEN 15 AND 34;
     UPDATE turns SET source='comment' WHERE turn=35;
     INSERT INTO turn_events VALUES ('last','old',14,'summary','Before upgrade',14000);
     INSERT INTO turn_events VALUES ('reply','old',35,'summary','Comment only',35000);`);
   legacy.close();
   await boot();
   const upgraded = await phoneAPI("/state?project=" + project);
-  assert.deepEqual(upgraded.goals[0].okr, { keyResults: [], summary: null });
+  assert.deepEqual(upgraded.goals[0].okr, {
+    keyResults: [],
+    summary: null,
+    recentFailures: { count: 20, turn: 34 },
+  });
   assert.equal(upgraded.turns.length, 35);
   assert.equal((await phoneAPI("/usage"))[0].turns, 35);
   assert.equal(upgraded.turns.find((t) => t.turn === 14).events[0].text, "Before upgrade");
@@ -607,6 +612,8 @@ createInterface({input:process.stdin}).on('line',line=>{
      const {goal,turns}=call('get_goal')
      const last=goal[0].lastTurnSummary
      if(turns.length!==20||last?.turn!==14||last.text!=='Before upgrade')process.exit(1)
+     const failures=goal[0].okr.recentFailures
+     if(failures?.count!==20||failures.turn!==34||!body.includes(JSON.stringify(goal[0].okr)))process.exit(1)
      if(!body.includes(last.text)||body.includes('Comment only')||!body.endsWith('Review offline routes'))process.exit(1)
      call('upsert_key_result',kr)
      call('set_goal_summary',{progress:'40 verified',decision:'',nextFocus:'Review remaining routes',expectedVersion:0})
@@ -751,6 +758,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   const synced = await phoneAPI("/state?project=" + project + "&since=" + upgraded.mobile.revision);
   assert.equal(synced.goals[0].okr.keyResults[0].turn, 36);
   assert.equal(synced.goals[0].okr.summary.progress, "40 verified");
+  assert.equal(synced.goals[0].okr.recentFailures, undefined);
   assert.deepEqual(synced.goals[0].okr, resumed.goals[0].okr);
   await request("/goals/delete", { id: "old" });
   const memory = (await request("/memory")).config;
@@ -852,6 +860,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(transient.goals[0].status, "active");
   assert.ok(transient.goals[0].next > Date.now() / 1000);
   assert.equal(transient.turns[0].status, "failed");
+  assert.deepEqual(transient.goals[0].okr.recentFailures, { count: 1, turn: 3 });
+  assert.deepEqual(transient.goals[0].okr.keyResults, idle.goals[0].okr.keyResults);
   due(id);
   let recovered;
   for (let i = 0; i < 100; i++) {
@@ -866,6 +876,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(recovered.goals[0].status, "active");
   assert.equal(recovered.goals[0].error, "");
   assert.equal(recovered.turns[0].status, "completed");
+  assert.equal(recovered.goals[0].okr.recentFailures, undefined);
   passed("Fixed-delay cooldown after finish, no busy trigger, and transient recovery");
 
   await request("/goals/archive", { id });

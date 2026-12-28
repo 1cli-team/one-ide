@@ -201,8 +201,10 @@ async function pairFromCamera(port, exchange) {
       input: "no\n",
     },
   );
+  const bridge = join(sdk, "platform-tools/adb");
+  const serial = "emulator-5554";
   const adb = (...args) =>
-    execFileSync(join(sdk, "platform-tools/adb"), ["-s", "emulator-5554", ...args], {
+    execFileSync(bridge, ["-s", serial, ...args], {
       encoding: "utf8",
       timeout: 30_000,
     }).trim();
@@ -227,6 +229,7 @@ async function pairFromCamera(port, exchange) {
 
   // Generate the short-lived invitation after the SDK installation. Only the
   // camera frame in our private scratch directory contains the pairing code.
+  adb("start-server");
   assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
   const emulator = spawn(
     join(sdk, "emulator/emulator"),
@@ -239,23 +242,38 @@ async function pairFromCamera(port, exchange) {
       "-no-audio",
       "-no-snapshot",
       "-no-boot-anim",
+      "-no-metrics",
+      "-partition-size",
+      "2048",
       "-gpu",
       "swiftshader",
       "-camera-back",
       "imagefile:" + camera,
     ],
-    { stdio: ["ignore", "ignore", "inherit"] },
+    { stdio: ["ignore", "inherit", "inherit"] },
   );
   try {
-    adb("wait-for-device");
-    for (let i = 0; i < 90 && shell("getprop", "sys.boot_completed") !== "1"; i++)
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      if (emulator.exitCode !== null || emulator.signalCode)
+        throw Error(
+          "Emulator exited during startup: " + (emulator.signalCode ?? emulator.exitCode),
+        );
+      if (
+        adb("devices").includes(serial + "\tdevice") &&
+        shell("getprop", "sys.boot_completed") === "1"
+      )
+        break;
       await sleep(1000);
+    }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
     adb("reverse", "tcp:" + port, "tcp:" + port);
     adb("install", "-g", apk);
+    console.log("Android emulator booted and debug APK installed");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
     start();
     shell("input", "tap", ...(await control("Scan to connect")));
+    console.log("Opened the Android QR scanner");
     await control("Settings");
     const { devices } = await request("/mobile");
     assert.equal(devices.length, 1);

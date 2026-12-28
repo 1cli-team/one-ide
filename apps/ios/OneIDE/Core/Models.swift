@@ -1,7 +1,11 @@
 import SwiftUI
 
 private func canonicalAgentName(_ raw: String) -> String {
-  raw == "AGY" ? "Antigravity" : raw
+  switch raw {
+  case "AGY": "Antigravity"
+  case "Cursor": "Grok Build"
+  default: raw
+  }
 }
 
 @MainActor func agentDisplayName(_ raw: String) -> String {
@@ -9,7 +13,11 @@ private func canonicalAgentName(_ raw: String) -> String {
 }
 
 func agentLogoName(_ raw: String) -> String {
-  raw == "AGY" ? "antigravity" : raw.lowercased()
+  switch raw {
+  case "AGY": "antigravity"
+  case "Cursor": "grok"
+  default: raw.lowercased()
+  }
 }
 
 struct Project: Decodable, Identifiable, Equatable {

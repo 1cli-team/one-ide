@@ -249,6 +249,9 @@ struct ExecutionTurn: Decodable, Identifiable, Equatable {
   let events: [TurnEvent]?
 
   var timestamp: TimeInterval { Double(started) / 1000 }
+  var clockText: String {
+    format24Hour(Date(timeIntervalSince1970: timestamp), includeSeconds: true)
+  }
   var elapsedMs: Int? {
     guard let ended, ended > started else { return nil }
     return ended - started

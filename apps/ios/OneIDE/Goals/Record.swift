@@ -303,8 +303,7 @@ struct TurnRow: View {
           Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
           if count > 0 { Text(count.formatted()) }
         }
-        Text(formatTimestamp(Date(timeIntervalSince1970: item.timestamp)))
-          .monospacedDigit().fixedSize()
+        Text(item.clockText).monospacedDigit().fixedSize()
       }
       .font(.caption).foregroundStyle(.inkTertiary)
       .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)

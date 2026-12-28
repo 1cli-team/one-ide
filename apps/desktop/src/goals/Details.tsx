@@ -14,7 +14,6 @@ import {
 	date,
 	dayHeading,
 	Icon,
-	isoTime,
 	Loader,
 	Problem,
 	Sheet,
@@ -29,7 +28,8 @@ export function turnDayKey(turn: ExecutionTurn, at = new Date(turn.started)) {
 	return turn.goal + "/" + day;
 }
 
-function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>) {
+function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, locale: string) {
+	const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium", hourCycle: "h23" });
 	const records = turns.map((turn) => ({ turn, at: new Date(turn.started) }));
 	records.sort((a, b) => {
 		const ta = Number.isFinite(a.at.getTime()) ? a.at.getTime() : 0;
@@ -50,7 +50,16 @@ function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>) {
 			label,
 			expanded,
 			total: rows.length,
-			rows: expanded ? rows.map(({ turn }) => ({ turn, time: date(turn.started) })) : [],
+			rows: expanded
+				? rows.map(({ turn, at }) => {
+						const valid = turn.started > 0 && Number.isFinite(at.getTime());
+						return {
+							turn,
+							time: valid ? clock.format(at) : "",
+							iso: valid ? at.toISOString() : undefined,
+						};
+					})
+				: [],
 		};
 	});
 }
@@ -126,10 +135,10 @@ export function Details({
 		() => (showComments ? turns : turns.filter((t) => t.source !== "comment")),
 		[turns, showComments],
 	);
-	const groupedDays = useMemo(() => {
-		void lang;
-		return groupByDay(visibleTurns, dayOpen);
-	}, [visibleTurns, dayOpen, lang]);
+	const groupedDays = useMemo(
+		() => groupByDay(visibleTurns, dayOpen, lang),
+		[visibleTurns, dayOpen, lang],
+	);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
 		onSuccess: (_, action) => {
@@ -414,7 +423,7 @@ export function Details({
 									{label}
 									<span>{tr("%@ 轮", total)}</span>
 								</summary>
-								{rows.map(({ turn: p, time }) => {
+								{rows.map(({ turn: p, time, iso }) => {
 									const count = counts.get(p.id) ?? 0;
 									const title = turnPreview(p);
 									const waiting = p.status === "in_progress" && !!g.approval;
@@ -459,7 +468,7 @@ export function Details({
 																{count}
 															</span>
 														)}
-														<time dateTime={isoTime(p.started)}>{time}</time>
+														<time dateTime={iso}>{time}</time>
 													</span>
 												</span>
 											</span>

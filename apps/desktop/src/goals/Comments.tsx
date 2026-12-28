@@ -30,6 +30,12 @@ import {
 	agentName,
 } from "../ui";
 
+type CommentDraft = {
+	body: string;
+	files: DraftAttachment[];
+	okrTarget?: CommentTarget["okrTarget"];
+};
+
 type SubmitPayload = {
 	okrTarget?: CommentTarget["okrTarget"];
 	key: string;
@@ -46,13 +52,12 @@ function CommentComposer({
 	entry,
 	active,
 	target,
-	quoteLabel,
+	turnQuote,
 	placeholder,
 	open,
 	editor,
 	draftKey,
-	body,
-	files,
+	draft,
 	fileError,
 	onBodyChange,
 	onAttachFiles,
@@ -65,13 +70,12 @@ function CommentComposer({
 	entry?: ExecutionTurn;
 	active?: Entry;
 	target?: CommentTarget;
-	quoteLabel?: string;
+	turnQuote?: string;
 	placeholder: string;
 	open: boolean;
 	editor: RefObject<MentionInputHandle | null>;
 	draftKey: string;
-	body: string;
-	files: DraftAttachment[];
+	draft?: CommentDraft;
 	fileError: unknown;
 	onBodyChange: (key: string, next: string) => void;
 	onAttachFiles: (key: string, list: Iterable<File>) => void;
@@ -85,7 +89,9 @@ function CommentComposer({
 	const draftKeyRef = useRef(draftKey);
 	draftKeyRef.current = draftKey;
 	const [dragging, setDragging] = useState(false);
-	const quoted = target?.okrTarget;
+	const { body = "", files = [] } = draft ?? {};
+	const quoted = target?.okrTarget && (draft?.okrTarget ?? target.okrTarget);
+	const quoteLabel = quoted ? okrLabel(quoted) : turnQuote;
 	const current = quoted && currentOkrTarget(goal.okr, quoted);
 	// A sibling summary field can change the shared version without changing the quote.
 	const changed =
@@ -339,16 +345,15 @@ export function Comments({
 	const [resolvedOpen, setResolvedOpen] = useState(false);
 
 	// Keep drafts in Comments (keyed by goal.id) so switching threads or jumping to a cited turn never wipes them.
-	const [drafts, setDrafts] = useState<Record<string, string>>({});
-	const [draftFiles, setDraftFiles] = useState<Record<string, DraftAttachment[]>>({});
-	const draftFilesRef = useRef(draftFiles);
-	draftFilesRef.current = draftFiles;
+	const [drafts, setDrafts] = useState<Record<string, CommentDraft>>({});
+	const draftsRef = useRef(drafts);
+	draftsRef.current = drafts;
 	const [fileError, setFileError] = useState<unknown>();
 
 	useEffect(() => {
 		return () => {
-			for (const list of Object.values(draftFilesRef.current)) {
-				revokeDraftPreviews(list);
+			for (const draft of Object.values(draftsRef.current)) {
+				revokeDraftPreviews(draft.files);
 			}
 		};
 	}, []);
@@ -375,11 +380,26 @@ export function Comments({
 		setFileError(undefined);
 	}, [draftKey]);
 
+	// Returning to the same row restores the measurement the draft was written against.
+	function updateDraft(key: string, change: (draft: CommentDraft) => Partial<CommentDraft>) {
+		setDrafts((prev) => {
+			const previous = prev[key] ?? { body: "", files: [] };
+			const next = {
+				...previous,
+				okrTarget: previous.okrTarget ?? target?.okrTarget,
+				...change(previous),
+			};
+			if (next.body || next.files.length) return { ...prev, [key]: next };
+			const { [key]: _, ...rest } = prev;
+			return rest;
+		});
+	}
+
 	function attachFiles(key: string, list: Iterable<File>) {
 		setFileError(undefined);
 		const incoming = Array.from(list);
 		if (!incoming.length) return;
-		const existing = draftFilesRef.current[key] ?? [];
+		const existing = draftsRef.current[key]?.files ?? [];
 		if (existing.length + incoming.length > maxAttachments) {
 			setFileError(Error(tr("最多上传 6 个附件")));
 			return;
@@ -392,35 +412,21 @@ export function Comments({
 			setFileError(e);
 			return;
 		}
-		setDraftFiles((prev) => ({ ...prev, [key]: [...(prev[key] ?? []), ...added] }));
+		updateDraft(key, ({ files }) => ({ files: [...files, ...added] }));
 	}
 
 	function removeFile(key: string, id: string) {
 		setFileError(undefined);
-		const current = draftFilesRef.current[key] ?? [];
+		const current = draftsRef.current[key]?.files ?? [];
 		const removed = current.find((item) => item.id === id);
 		if (removed) revokeDraftPreviews([removed]);
-		setDraftFiles((prev) => {
-			const next = (prev[key] ?? []).filter((item) => item.id !== id);
-			if (next.length) return { ...prev, [key]: next };
-			const { [key]: _, ...rest } = prev;
-			return rest;
-		});
+		updateDraft(key, ({ files }) => ({ files: files.filter((item) => item.id !== id) }));
 	}
 
 	function clearSubmittedDraft(key: string) {
 		setFileError(undefined);
-		revokeDraftPreviews(draftFilesRef.current[key] ?? []);
-		setDrafts((prev) => {
-			if (!(key in prev)) return prev;
-			const { [key]: _, ...rest } = prev;
-			return rest;
-		});
-		setDraftFiles((prev) => {
-			if (!(key in prev)) return prev;
-			const { [key]: _, ...rest } = prev;
-			return rest;
-		});
+		revokeDraftPreviews(draftsRef.current[key]?.files ?? []);
+		updateDraft(key, () => ({ body: "", files: [] }));
 	}
 
 	const { roots, resolved, threads, sources, turnsByComment } = useMemo(() => {
@@ -487,13 +493,7 @@ export function Comments({
 			entry={entry}
 			active={active}
 			target={target}
-			quoteLabel={
-				target?.okrTarget
-					? okrLabel(target.okrTarget)
-					: target
-						? (target.quote ?? sources.get(target.turnId))
-						: undefined
-			}
+			turnQuote={target ? (target.quote ?? sources.get(target.turnId)) : undefined}
 			placeholder={
 				active
 					? replyHint(active)
@@ -506,14 +506,18 @@ export function Comments({
 			open={open}
 			editor={editor}
 			draftKey={draftKey}
-			body={drafts[draftKey] ?? ""}
-			files={draftFiles[draftKey] ?? []}
+			draft={drafts[draftKey]}
 			fileError={fileError}
-			onBodyChange={(key, next) => setDrafts((prev) => ({ ...prev, [key]: next }))}
+			onBodyChange={(key, body) => updateDraft(key, () => ({ body }))}
 			onAttachFiles={attachFiles}
 			onRemoveFile={removeFile}
 			onSubmitted={clearSubmittedDraft}
-			choose={choose}
+			choose={(next) => {
+				if (next.okrTarget || next.detachedDraft) {
+					updateDraft(draftKey, () => ({ okrTarget: next.okrTarget }));
+				}
+				choose(next);
+			}}
 			clear={clear}
 		/>
 	);

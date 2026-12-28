@@ -8,6 +8,11 @@ private enum TurnSection: Hashable { case body, tools, comments }
   @MainActor @Observable final class Draft {
     var text = ""
     let attachments = AttachmentDrafts()
+    var okrTarget: OKRTarget?
+
+    var hasContent: Bool {
+      !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.items.isEmpty
+    }
   }
 
   private var drafts: [String: Draft] = [:]
@@ -16,6 +21,12 @@ private enum TurnSection: Hashable { case body, tools, comments }
     if let saved = drafts[key] { return saved }
     let draft = Draft()
     drafts[key] = draft
+    return draft
+  }
+
+  func draft(for target: OKRTarget) -> Draft {
+    let draft = draft(for: target.id)
+    if !draft.hasContent || draft.okrTarget == nil { draft.okrTarget = target }
     return draft
   }
 }
@@ -39,7 +50,7 @@ struct GoalPage: View {
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
   @State private var infoOverride: Bool?
-  @State private var okrTarget: OKRTarget?
+  @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
   @State private var scrollTarget: String?
   @State private var replying = ""
@@ -128,7 +139,7 @@ struct GoalPage: View {
     {
       return last.replyHint
     }
-    if okrTarget != nil { return tr("评论现状…") }
+    if okrDraft != nil { return tr("评论现状…") }
     return thread == nil ? tr("添加评论…") : tr("评论本轮…")
   }
   private var recipient: String {
@@ -321,17 +332,22 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
-        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? detachedDraft ?? activeReply)
+        @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft ?? activeReply)
         CommentComposer(
           board: board,
           goal: goal,
           thread: thread,
           text: $draft.text,
           drafts: draft.attachments,
-          okrTarget: $okrTarget,
+          okrTarget: Binding(
+            get: { okrDraft?.okrTarget },
+            set: { target in
+              okrDraft?.okrTarget = target
+              if target == nil { okrDraft = nil }
+            }),
           detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
-          replySource: okrTarget?.citation
+          replySource: okrDraft?.okrTarget?.citation
             ?? index.open.first(where: { $0.id == activeReply }).map {
               $0.quote ?? $0.body
             },
@@ -393,7 +409,7 @@ struct GoalPage: View {
       OKRBoard(goal: goal, turns: goalTurns) { target in
         replying = ""
         detachedDraft = nil
-        okrTarget = target
+        okrDraft = commentDrafts.draft(for: target)
         section = .comments
         focusTick += 1
         scrollTarget = "goal-tabs"
@@ -590,7 +606,7 @@ struct GoalPage: View {
         scrollTarget = target.id
       },
       reply: {
-        okrTarget = nil
+        okrDraft = nil
         detachedDraft = nil
         replying = item.id
         focusTick += 1

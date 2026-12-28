@@ -244,12 +244,15 @@ async function pairFromCamera(port, exchange) {
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
     );
   }
-  function control(key) {
+  function control(key, clickable = false) {
     const label = english.messages[key];
     assert.ok(label, "Missing Android label: " + key);
     return waitForControl(
       label,
-      (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
+      (node) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + label + '"') &&
+        (!clickable || node.includes('clickable="true"')),
     );
   }
   function permissionButton(id) {
@@ -261,6 +264,35 @@ async function pairFromCamera(port, exchange) {
     );
   }
   const tap = (point) => shell("input", "tap", ...point);
+
+  // Insert text into the focused password field of the disposable debug APK.
+  // Keep the invitation out of adb arguments, logs and the Android clipboard.
+  async function enterInvitation() {
+    const pid = shell("pidof", "-s", pkg);
+    assert.match(pid, /^\d+$/);
+    const local = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid);
+    try {
+      const host = "127.0.0.1:" + local;
+      const signal = AbortSignal.timeout(10_000);
+      const response = await fetch("http://" + host + "/json/list", { signal, redirect: "error" });
+      const pages = await response.json();
+      const page = pages.find((p) => p.url === "https://appassets.androidplatform.net/index.html");
+      assert.ok(page?.id, "Missing the debug APK's local WebView");
+      const socket = new WebSocket("ws://" + host + "/devtools/page/" + page.id);
+      try {
+        await once(socket, "open", { signal });
+        const { code } = await request("/mobile/invite", {});
+        const reply = once(socket, "message", { signal });
+        socket.send(JSON.stringify({ id: 1, method: "Input.insertText", params: { text: code } }));
+        const [event] = await reply;
+        assert.ok(JSON.parse(event.data).result, "Could not fill the pairing field");
+      } finally {
+        socket.close();
+      }
+    } finally {
+      adb("forward", "--remove", "tcp:" + local);
+    }
+  }
 
   // Generate the short-lived invitation after the SDK installation. Only the
   // camera frame in our private scratch directory contains the pairing code.
@@ -323,6 +355,7 @@ async function pairFromCamera(port, exchange) {
     const { devices } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
+    await request("/mobile/access", { id: devices[0].id, root: home, commands: true });
     shell("am", "force-stop", pkg);
     start();
     await control("设置");
@@ -331,6 +364,31 @@ async function pairFromCamera(port, exchange) {
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );
+    tap(await control("移除此电脑", true));
+    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    tap(await control("移除此电脑", true));
+    await control("扫码连接电脑");
+    shell("am", "force-stop", pkg);
+    start();
+    tap(await control("粘贴配对信息"));
+    tap(
+      await waitForControl(
+        "pairing field",
+        (node) => node.includes('package="' + pkg + '"') && node.includes('password="true"'),
+      ),
+    );
+    await enterInvitation();
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    const fresh = await waitFor((state) => state.devices.length === 1, "/mobile");
+    await control("设置");
+    const [replacement] = fresh.devices;
+    assert.notEqual(replacement.id, devices[0].id);
+    assert.equal(replacement.name, "Android");
+    assert.equal(replacement.root, "");
+    assert.equal(replacement.commands, 0);
+    assert.equal(fresh.inviting, false);
+    await request("/mobile/revoke", { id: replacement.id });
+    console.log("Manual pairing after removal created a new device without the old permissions");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");
@@ -373,6 +431,9 @@ function openPhoneSettings() {
       $null = Wait-Control 'iPhone'
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'One-time pairing code for One IDE'
+      (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Pairing details copied'
+      Set-Clipboard -Value ' '
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
@@ -392,7 +453,9 @@ function openPhoneSettings() {
     stdio: "inherit",
     timeout: 120_000,
   });
-  console.log("Windows WebView2 displayed both phones and created and cancelled an invitation");
+  console.log(
+    "Windows WebView2 displayed both phones and created, copied and cancelled an invitation",
+  );
 }
 
 async function boot() {

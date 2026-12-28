@@ -17,6 +17,43 @@ type Status = {
 };
 type Invitation = { png: string; code: string; expires: number };
 
+function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
+	const [copy, setCopy] = useState<"copied" | "failed">();
+	useEffect(() => {
+		if (copy !== "copied") return;
+		const timer = window.setTimeout(() => setCopy(undefined), 2500);
+		return () => window.clearTimeout(timer);
+	}, [copy]);
+
+	async function copyDetails() {
+		try {
+			await navigator.clipboard.writeText(invite.code);
+			setCopy("copied");
+		} catch {
+			setCopy("failed");
+		}
+	}
+
+	return (
+		<div className="pairing line">
+			<img src={"data:image/png;base64," + invite.png} alt={tr("One IDE 一次性配对二维码")} />
+			<div>
+				<h3 aria-live="polite">
+					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
+				</h3>
+				<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
+				<div className="actions">
+					<button className="secondary" onClick={copyDetails}>
+						{tr("复制配对信息")}
+					</button>
+					<button onClick={cancel}>{tr("取消配对")}</button>
+				</div>
+				{copy === "failed" && <Problem error={tr("无法复制，请直接扫码")} />}
+			</div>
+		</div>
+	);
+}
+
 function network(ip: string) {
 	const [first, second] = ip.split(".").map(Number);
 	if (first === 100 && second >= 64 && second <= 127) return "虚拟网络";
@@ -28,7 +65,6 @@ export function MobileSettings({ active }: { active: boolean }) {
 	const [port, setPort] = useState<string>();
 	const [advanced, setAdvanced] = useState(false);
 	const [invite, setInvite] = useState<Invitation>();
-	const [copyError, setCopyError] = useState<unknown>();
 	const status = useQuery({
 		queryKey: ["mobile"],
 		enabled: active || !!invite,
@@ -50,6 +86,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 	const address = host ? host + ":" + number : "";
 	const validPort = /^\d+$/.test(number) && Number(number) >= 1024 && Number(number) <= 65535;
 	const manage = useMutation({
+		gcTime: 0,
 		mutationFn: async (action: "start" | "stop" | "invite" | "cancel" | "pair") => {
 			revoke.reset();
 			access.reset();
@@ -64,7 +101,6 @@ export function MobileSettings({ active }: { active: boolean }) {
 			await status.refetch();
 			setAdvanced(false);
 			setInvite(result ?? undefined);
-			setCopyError(null);
 		},
 	});
 	const revoke = useMutation({
@@ -221,29 +257,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{invite && data?.inviting && (
-					<div className="pairing line">
-						<img src={"data:image/png;base64," + invite.png} alt={tr("One IDE 一次性配对二维码")} />
-						<div>
-							<h3>{tr("用手机上的 One IDE 扫码")}</h3>
-							<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
-							<div className="actions">
-								<button
-									className="secondary"
-									onClick={async () => {
-										try {
-											await navigator.clipboard.writeText(invite.code);
-											setCopyError(null);
-										} catch {
-											setCopyError(tr("无法复制，请直接扫码"));
-										}
-									}}
-								>
-									{tr("复制配对信息")}
-								</button>
-								<button onClick={() => manage.mutate("cancel")}>{tr("取消配对")}</button>
-							</div>
-						</div>
-					</div>
+					<PairingInvite invite={invite} cancel={() => manage.mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((d) => (
@@ -296,14 +310,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 					</div>
 				))}
 				<Problem
-					error={
-						status.error ||
-						manage.error ||
-						revoke.error ||
-						access.error ||
-						data?.problem ||
-						copyError
-					}
+					error={status.error || manage.error || revoke.error || access.error || data?.problem}
 				/>
 			</div>
 		</div>

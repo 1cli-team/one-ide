@@ -96,6 +96,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 								{tr("粘贴配对信息")}
 								<input
 									type="password"
+									enterKeyHint="go"
 									autoComplete="off"
 									autoCapitalize="none"
 									spellCheck={false}

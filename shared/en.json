@@ -275,6 +275,7 @@
     "两分钟内有效，仅限一次，请勿分享。": "Valid for two minutes and one use. Keep this code private.",
     "无法复制，请直接扫码": "Couldn’t copy. Scan the code instead.",
     "复制配对信息": "Copy pairing details",
+    "配对信息已复制": "Pairing details copied",
     "取消配对": "Cancel pairing",
     "已配对设备": "Paired devices",
     "%@ 配对": "Paired %@",

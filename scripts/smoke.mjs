@@ -190,6 +190,10 @@ async function pairFromCamera(port, exchange) {
   const tools = join(sdk, "cmdline-tools/latest/bin");
   const image = "system-images;android-35;google_apis;x86_64";
   const avd = "OnePhone";
+  // The SDK manager and emulator can resolve different user directories on Linux.
+  const avdHome = join(work, "avd");
+  mkdirSync(avdHome);
+  const env = { ...process.env, ANDROID_AVD_HOME: avdHome };
   const pkg = "dev.onecli.ide";
   const apk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
   assert.ok(existsSync(apk), "Build the debug APK before starting the emulator");
@@ -198,9 +202,12 @@ async function pairFromCamera(port, exchange) {
     join(tools, "avdmanager"),
     ["create", "avd", "-n", avd, "-k", image, "-d", "pixel_5"],
     {
+      env,
+      stdio: ["pipe", "inherit", "inherit"],
       input: "no\n",
     },
   );
+  assert.ok(existsSync(join(avdHome, avd + ".ini")), "Missing emulator configuration");
   const bridge = join(sdk, "platform-tools/adb");
   const serial = "emulator-5554";
   const adb = (...args) =>
@@ -250,7 +257,7 @@ async function pairFromCamera(port, exchange) {
       "-camera-back",
       "imagefile:" + camera,
     ],
-    { stdio: ["ignore", "inherit", "inherit"] },
+    { env, stdio: ["ignore", "inherit", "inherit"] },
   );
   try {
     const deadline = Date.now() + 90_000;

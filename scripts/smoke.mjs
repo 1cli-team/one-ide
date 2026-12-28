@@ -249,6 +249,7 @@ async function pairFromCamera(port, exchange) {
       const w = screenshot.readUInt32LE(0),
         h = screenshot.readUInt32LE(4);
       const counts = [0, 0, 0, 0];
+      const grid = Array.from({ length: 12 }, () => Array(8).fill(0));
       let left = w,
         top = h,
         right = 0,
@@ -257,6 +258,7 @@ async function pairFromCamera(port, exchange) {
         for (let x = w >> 3; x < w - (w >> 3); x += 4) {
           const green = screenshot[16 + (w * y + x) * 4 + 1];
           counts[green >> 6]++;
+          grid[Math.floor((y * 12) / h)][Math.floor((x * 8) / w)] += green;
           if (green < 50) {
             left = Math.min(x, left);
             top = Math.min(y, top);
@@ -265,6 +267,11 @@ async function pairFromCamera(port, exchange) {
           }
         }
       }
+      for (const row of grid)
+        console.log(
+          "Viewfinder levels",
+          row.map((x) => Math.round((x * 16 * 96) / (w * h))).join(","),
+        );
       console.log("Viewfinder dimensions, histogram and dark bounds:", w, h, counts, [
         left,
         top,

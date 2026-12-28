@@ -4,6 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
+import { useCommentDrafts, type CommentDraft } from "./CommentDrafts";
 import {
 	AttachmentList,
 	AttachmentPreview,
@@ -29,12 +30,6 @@ import {
 	Text,
 	agentName,
 } from "../ui";
-
-type CommentDraft = {
-	body: string;
-	files: DraftAttachment[];
-	okrTarget?: CommentTarget["okrTarget"];
-};
 
 type SubmitPayload = {
 	okrTarget?: CommentTarget["okrTarget"];
@@ -344,8 +339,7 @@ export function Comments({
 	const [preview, setPreview] = useState<{ id: string; name: string }>();
 	const [resolvedOpen, setResolvedOpen] = useState(false);
 
-	// Keep drafts in Comments (keyed by goal.id) so switching threads or jumping to a cited turn never wipes them.
-	const [drafts, setDrafts] = useState<Record<string, CommentDraft>>({});
+	const [drafts, setDrafts] = useCommentDrafts();
 	const draftsRef = useRef(drafts);
 	draftsRef.current = drafts;
 	const [fileError, setFileError] = useState<unknown>();
@@ -368,13 +362,14 @@ export function Comments({
 	const draftKey =
 		active?.id ??
 		target?.detachedDraft ??
-		JSON.stringify([
-			entry?.id ?? "",
-			target?.turnId ?? "",
-			target?.quoteStart ?? null,
-			target?.quote ?? "",
-			target?.okrTarget && anchorId(target.okrTarget),
-		]);
+		(target?.okrTarget
+			? anchorId(target.okrTarget)
+			: JSON.stringify([
+					entry?.id ?? "",
+					target?.turnId ?? "",
+					target?.quoteStart ?? null,
+					target?.quote ?? "",
+				]));
 
 	useEffect(() => {
 		setFileError(undefined);

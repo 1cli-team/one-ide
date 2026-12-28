@@ -15,6 +15,7 @@ import { Navigator } from "./projects/Navigator";
 import { Details } from "./goals/Details";
 import { TurnDetail, type CommentTarget } from "./goals/Turn";
 import { Comments } from "./goals/Comments";
+import { CommentDrafts } from "./goals/CommentDrafts";
 import { Settings } from "./settings/Settings";
 import mark from "./one.svg";
 
@@ -429,7 +430,7 @@ export default function App() {
 					/>
 				)}
 				{current && goal && (
-					<>
+					<CommentDrafts key={goal.id}>
 						<section className="detail" inert={drawer}>
 							{entry ? (
 								<>
@@ -518,7 +519,6 @@ export default function App() {
 							)}
 						</section>
 						<Comments
-							key={goal.id}
 							goal={goal}
 							entry={entry}
 							items={comments}
@@ -530,7 +530,7 @@ export default function App() {
 							open={commentsOpen}
 							close={closePanel}
 						/>
-					</>
+					</CommentDrafts>
 				)}
 				{current && (
 					<Reveal open={filesOpen} className="rightPane toolsPane" id="projectTools">

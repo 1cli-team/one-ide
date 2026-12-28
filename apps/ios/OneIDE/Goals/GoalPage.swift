@@ -26,8 +26,14 @@ private enum TurnSection: Hashable { case body, tools, comments }
 
   func draft(for target: OKRTarget) -> Draft {
     let draft = draft(for: target.id)
-    if !draft.hasContent || draft.okrTarget == nil { draft.okrTarget = target }
+    if !target.text.isEmpty && (!draft.hasContent || draft.okrTarget == nil) {
+      draft.okrTarget = target
+    }
     return draft
+  }
+
+  func hasDraft(for target: OKRTarget) -> Bool {
+    drafts[target.id]?.hasContent == true
   }
 }
 
@@ -406,10 +412,11 @@ struct GoalPage: View {
     }
     goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
-      OKRBoard(goal: goal, turns: goalTurns) { target in
+      OKRBoard(goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft) { target in
+        let draft = commentDrafts.draft(for: target)
         replying = ""
-        detachedDraft = nil
-        okrDraft = commentDrafts.draft(for: target)
+        detachedDraft = draft.okrTarget == nil ? target.id : nil
+        okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
         focusTick += 1
         scrollTarget = "goal-tabs"

@@ -61,7 +61,7 @@ mkdirSync(bin, { recursive: true });
 const ext = process.platform === "win32" ? ".exe" : "";
 cpSync(dir + "/target/release/memoryh-mcp" + ext, bin + "/memoryh-mcp" + ext);
 cpSync(dir + "/target/release/examples/one_migrate" + ext, bin + "/memoryh-migrate" + ext);
-if (process.argv.includes("--core") || process.platform === "win32") process.exit(0);
+if (process.argv.includes("--core") || process.platform !== "darwin") process.exit(0);
 const llama = dir + "/llama";
 if (!existsSync(llama + "/.ready")) {
   const file = ".one/llama-b12779.tar.gz";

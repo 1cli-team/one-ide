@@ -664,6 +664,7 @@
     "本地生成模型已停止": "Local generation model stopped",
     "本地生成模型启动超时": "Local generation model timed out",
     "无法访问记忆服务的钥匙串条目": "Couldn’t access the MemoryH key in Keychain",
+    "无法访问系统密钥环，请确认已启动密钥环服务": "Couldn’t access the system keyring. Ensure a Secret Service daemon is running.",
     "无法下载模型或分词器，请检查网络": "Download failed. Check your network.",
     "模型文件校验失败": "Model checksum mismatch",
     "模型文件过大": "Model file is too large.",

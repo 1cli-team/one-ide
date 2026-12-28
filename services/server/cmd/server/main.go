@@ -578,14 +578,15 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 	case "GET /templates":
 		data, err = one(r.Context(), a.home, "templates")
 	default:
-		var req input
 		if r.Method != "POST" {
 			http.Error(w, "无效请求", 405)
 			return
 		}
-		if err = decodeInput(r, &req); err == nil {
+		var req requestInput
+		defer req.cleanup()
+		if err = req.decode(r, a.home); err == nil {
 			// A phone can be revoked while we read a large JSON or multipart
-			// body. Check again before saving files or applying the edit.
+			// body. Check again before publishing files or applying the edit.
 			if phone != nil && acceptsUploads(r) && a.authorizeMobile(w, r) == nil {
 				return
 			}
@@ -593,7 +594,7 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 				req.Path, err = phone.projectPath(req.Path)
 			}
 			if err == nil {
-				data, err = a.change(r.Context(), r.URL.Path, req)
+				data, err = a.change(r.Context(), r.URL.Path, req.input)
 			}
 			if err == nil && r.URL.Path != "/agents/options" {
 				a.notify()

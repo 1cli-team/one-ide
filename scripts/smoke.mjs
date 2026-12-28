@@ -1447,6 +1447,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   // The desktop has accepted the headers. Revoke while the paired Android
   // client is still sending the form and preserve the desktop's saved edit.
+  const attachmentFiles = () => readdirSync(join(home, "attachments")).sort();
+  const beforeRevoke = attachmentFiles();
   const replacement = attachmentForm({ ...draft, id: first }, [
     upload("new.txt", "text/plain", spec),
   ]);
@@ -1459,6 +1461,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   const edit = JSON.stringify({ path: "/goals/edit", type });
   assert.equal(JSON.parse(await exchange(edit, revokeDuringUpload())).status, 401);
   assert.deepEqual((await request(mobileState)).goals[0], saved);
+  assert.deepEqual(attachmentFiles(), beforeRevoke);
   assert.equal((await androidRequest("/state")).status, 401);
   await restartWithBusyPort(() => request("/mobile/stop", {}));
   assert.equal((await request("/mobile")).retrying, false);

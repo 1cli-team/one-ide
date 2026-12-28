@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,11 +21,33 @@ const (
 )
 
 type fileUpload struct {
-	Name string `json:"name,omitempty"`
-	Mime string `json:"mime"`
-	Data string `json:"data"`
-	part *multipart.FileHeader
+	Name   string `json:"name,omitempty"`
+	Mime   string `json:"mime"`
+	Data   string `json:"data"`
+	staged *stagedFile
 }
+
+// Staged files belong to the request until the authorized change publishes
+// them. Their temporary names cannot be used as attachment IDs.
+type requestInput struct {
+	input
+	files []stagedFile
+}
+
+type stagedFile struct {
+	path, detected string
+	size           int
+}
+
+func (req *requestInput) cleanup() {
+	for _, file := range req.files {
+		if file.path != "" {
+			_ = os.Remove(file.path)
+		}
+	}
+}
+
+var errAttachmentStorage = errors.New("无法保存附件，请检查电脑的可用空间和目录权限")
 
 func acceptsUploads(r *http.Request) bool {
 	return r.Method == "POST" && (r.URL.Path == "/comments" || r.URL.Path == "/goals" || r.URL.Path == "/goals/edit")
@@ -48,106 +69,134 @@ func isMultipart(r *http.Request) bool {
 	return media == "multipart/form-data"
 }
 
-func decodeInput(r *http.Request, req *input) error {
-	var err error
+func (req *requestInput) decode(r *http.Request, home string) error {
 	if acceptsUploads(r) && isMultipart(r) {
-		// Spool files to request-scoped temporary storage before checking goal
-		// state. net/http removes the form when the handler returns.
-		err = r.ParseMultipartForm(0)
-		if err == nil {
-			return req.decodeForm(r.MultipartForm)
-		}
-	} else {
-		err = json.NewDecoder(r.Body).Decode(req)
+		return req.decodeForm(r, filepath.Join(home, "attachments"))
 	}
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return errors.New("单个文件不能超过 20 MB")
-		}
-		return errors.New("无效请求")
-	}
-	return nil
+	return inputError(json.NewDecoder(r.Body).Decode(&req.input))
 }
 
-func (req *input) decodeForm(form *multipart.Form) error {
-	payload, files := form.Value["payload"], form.File["file"]
-	if len(files) > maxAttachments {
-		return errors.New("最多上传 6 个附件")
+func inputError(err error) error {
+	if err == nil {
+		return nil
 	}
-	if len(form.Value) != 1 || len(form.File) != 1 || len(payload) != 1 || len(files) == 0 {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return errors.New("单个文件不能超过 20 MB")
+	}
+	return errors.New("无效请求")
+}
+
+func (req *requestInput) decodeForm(r *http.Request, dir string) error {
+	form, err := r.MultipartReader()
+	if err != nil {
+		return inputError(err)
+	}
+	// Keep the wire order of the files, even if the metadata arrives last.
+	var payload []byte
+	for {
+		part, err := form.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return inputError(err)
+		}
+		switch {
+		case part.FormName() == "payload" && part.FileName() == "" && payload == nil:
+			payload, err = io.ReadAll(io.LimitReader(part, maxMetadataSize+1))
+			if err != nil || len(payload) > maxMetadataSize {
+				return errors.New("无效请求")
+			}
+		case part.FormName() == "file" && part.FileName() != "":
+			if len(req.files) >= maxAttachments {
+				return errors.New("最多上传 6 个附件")
+			}
+			file, err := stageFile(dir, part)
+			if err != nil {
+				return err
+			}
+			req.files = append(req.files, file)
+		default:
+			return errors.New("无效请求")
+		}
+	}
+	if len(req.files) == 0 || json.Unmarshal(payload, &req.input) != nil || len(req.Attachments) != len(req.files) {
 		return errors.New("无效请求")
 	}
-	if len(payload[0]) > maxMetadataSize || json.Unmarshal([]byte(payload[0]), req) != nil || len(req.Attachments) != len(files) {
-		return errors.New("无效请求")
-	}
-	for i, file := range files {
+	for i := range req.files {
 		if req.Attachments[i].Data != "" {
 			return errors.New("无效请求")
 		}
-		req.Attachments[i].part = file
+		req.Attachments[i].staged = &req.files[i]
 	}
 	return nil
 }
 
-func (item fileUpload) open() (io.ReadCloser, error) {
-	if item.part != nil {
-		if item.part.Size > maxAttachmentSize {
-			return nil, errors.New("单个文件不能超过 20 MB")
-		}
-		return item.part.Open()
-	}
-	data := strings.TrimSpace(item.Data)
-	if idx := strings.Index(data, ","); strings.HasPrefix(data, "data:") && idx >= 0 {
-		data = data[idx+1:]
-	}
-	return io.NopCloser(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data))), nil
-}
-
-func (item fileUpload) save(dir string) (attachment, error) {
-	src, err := item.open()
-	if err != nil {
-		return attachment{}, err
-	}
-	defer src.Close()
+// Stream into the destination filesystem once. The same limits and content
+// detection apply to multipart bodies and legacy base64 JSON.
+func stageFile(dir string, src io.Reader) (stagedFile, error) {
 	reader := bufio.NewReader(io.LimitReader(src, maxAttachmentSize+1))
 	head, err := reader.Peek(512)
 	if len(head) == 0 || (err != nil && !errors.Is(err, io.EOF)) {
-		return attachment{}, errors.New("文件数据无效，请重新选择")
-	}
-	name := filepath.Base(strings.TrimSpace(item.Name))
-	if name == "." || name == string(filepath.Separator) {
-		name = ""
+		return stagedFile{}, errors.New("文件数据无效，请重新选择")
 	}
 	detected := http.DetectContentType(head)
-	ext := safeExtension(name)
-	if imageExt, ok := allowedImageExt[detected]; ok {
-		ext = imageExt
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return stagedFile{}, errAttachmentStorage
 	}
-	id := rand.Text() + ext
-	path := filepath.Join(dir, id)
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	dst, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
-		return attachment{}, err
+		return stagedFile{}, errAttachmentStorage
 	}
 	size, err := io.Copy(dst, reader)
 	closeErr := dst.Close()
 	if err != nil || closeErr != nil || size > maxAttachmentSize {
 		// Close before unlinking on Windows, including partial writes.
-		_ = os.Remove(path)
+		_ = os.Remove(dst.Name())
 		if size > maxAttachmentSize {
-			return attachment{}, errors.New("单个文件不能超过 20 MB")
+			return stagedFile{}, errors.New("单个文件不能超过 20 MB")
 		}
-		var corrupt base64.CorruptInputError
-		if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) {
-			return attachment{}, errors.New("文件数据无效，请重新选择")
+		var pathErr *os.PathError
+		if closeErr != nil || errors.As(err, &pathErr) {
+			return stagedFile{}, errAttachmentStorage
 		}
-		return attachment{}, errors.Join(err, closeErr)
+		return stagedFile{}, errors.New("文件数据无效，请重新选择")
 	}
+	return stagedFile{path: dst.Name(), detected: detected, size: int(size)}, nil
+}
+
+func (item fileUpload) save(dir string) (attachment, error) {
+	file := item.staged
+	if file == nil {
+		data := strings.TrimSpace(item.Data)
+		if idx := strings.Index(data, ","); strings.HasPrefix(data, "data:") && idx >= 0 {
+			data = data[idx+1:]
+		}
+		decoded, err := stageFile(dir, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+		if err != nil {
+			return attachment{}, err
+		}
+		file = &decoded
+	}
+	name := filepath.Base(strings.TrimSpace(item.Name))
+	if name == "." || name == string(filepath.Separator) {
+		name = ""
+	}
+	ext := safeExtension(name)
+	if imageExt, ok := allowedImageExt[file.detected]; ok {
+		ext = imageExt
+	}
+	id := rand.Text() + ext
+	if err := os.Rename(file.path, filepath.Join(dir, id)); err != nil {
+		_ = os.Remove(file.path)
+		return attachment{}, errAttachmentStorage
+	}
+	file.path = ""
 	if name == "" {
 		name = id
 	}
-	return attachment{ID: id, Name: name, Mime: normalizeUploadMime(item.Mime, ext, detected), Size: int(size)}, nil
+	return attachment{ID: id, Name: name, Mime: normalizeUploadMime(item.Mime, ext, file.detected), Size: file.size}, nil
 }
 
 func (a *app) saveAttachments(uploads []fileUpload) ([]attachment, error) {
@@ -158,9 +207,6 @@ func (a *app) saveAttachments(uploads []fileUpload) ([]attachment, error) {
 		return nil, errors.New("最多上传 6 个附件")
 	}
 	dir := filepath.Join(a.home, "attachments")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
-	}
 	saved := make([]attachment, 0, len(uploads))
 	for _, item := range uploads {
 		att, err := item.save(dir)

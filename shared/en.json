@@ -16,6 +16,7 @@
     "文件数据无效，请重新选择": "Invalid file data. Choose another file.",
     "最多上传 6 个附件": "You can attach up to 6 files.",
     "无法读取附件文件": "Couldn’t read the attached file.",
+    "无法保存附件，请检查电脑的可用空间和目录权限": "Couldn’t save the attachment. Check free space and folder permissions on the computer.",
     "附件": "Attachments",
     "添加文件": "Attach files",
     "选择照片": "Choose photos",

@@ -55,7 +55,7 @@ static char* secret_lookup(const char *id) {
 
 static int secret_remove(const char *id) {
 	GError *err = NULL;
-	gboolean ok = secret_password_clear_sync(
+	secret_password_clear_sync(
 		memoryh_schema(),
 		NULL,
 		&err,
@@ -66,7 +66,7 @@ static int secret_remove(const char *id) {
 		g_error_free(err);
 		return -1;
 	}
-	return ok ? 0 : -1;
+	return 0;
 }
 */
 import "C"

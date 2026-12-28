@@ -1,11 +1,13 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 if (process.platform === "darwin") {
   execFileSync("open", ["apps/desktop/src-tauri/target/release/bundle/macos/One IDE.app"], {
     stdio: "inherit",
   });
-} else if (process.platform === "win32") {
-  execFileSync("apps/desktop/src-tauri/target/release/one-ide.exe", [], { stdio: "inherit" });
 } else {
-  execFileSync("apps/desktop/src-tauri/target/release/one-ide", [], { stdio: "inherit" });
+  const bin =
+    process.platform === "win32"
+      ? "apps/desktop/src-tauri/target/release/one-ide.exe"
+      : "apps/desktop/src-tauri/target/release/one-ide";
+  spawn(bin, [], { detached: true, stdio: "ignore" }).unref();
 }

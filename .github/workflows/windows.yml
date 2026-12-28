@@ -68,6 +68,9 @@ jobs:
           one run toolchain --ui stream
       - name: Prepare workspace
         run: one run setup --ui stream
+      - name: Install Linux server build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libsecret-1-dev pkg-config
       - name: Check workspace
         run: one run check --ui stream
       - name: Build Android preview APK

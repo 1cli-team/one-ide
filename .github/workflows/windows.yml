@@ -66,6 +66,9 @@ jobs:
       - name: Check workspace
         run: one run check --ui stream
       - name: Build Android debug APK
+        # mise looks up Gradle releases through the GitHub API on a fresh runner.
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
         run: one run android-build --ui stream
       - name: Verify camera pairing and app restart in the Android emulator
         if: runner.os == 'Linux'

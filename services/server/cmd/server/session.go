@@ -451,8 +451,20 @@ func (s *session) initialize(dir string) (acp.InitializeResponse, error) {
 	}()
 	ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
 	defer cancel()
-	return s.conn.Initialize(ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber,
-		ClientCapabilities: acp.ClientCapabilities{Session: &acp.ClientSessionCapabilities{ConfigOptions: &acp.SessionConfigOptionsCapabilities{Boolean: &acp.BooleanConfigOptionCapabilities{}}}}})
+	caps := acp.ClientCapabilities{
+		Session: &acp.ClientSessionCapabilities{
+			ConfigOptions: &acp.SessionConfigOptionsCapabilities{
+				Boolean: &acp.BooleanConfigOptionCapabilities{},
+			},
+		},
+	}
+	if s.agent == cursorID {
+		caps.Meta = acp.Meta{"parameterizedModelPicker": json.RawMessage("true")}
+	}
+	return s.conn.Initialize(ctx, acp.InitializeRequest{
+		ProtocolVersion:    acp.ProtocolVersionNumber,
+		ClientCapabilities: caps,
+	})
 }
 
 func (s *session) connect(dir string) error {

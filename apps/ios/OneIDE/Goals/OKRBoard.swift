@@ -48,9 +48,7 @@ struct OKRBoard: View {
       .font(.caption).monospacedDigit().foregroundStyle(.inkSecondary)
       .padding(.vertical, Deernova.space3)
       ForEach(results) { result in
-        let target = OKRTarget(
-          kind: "keyResult", key: result.key, version: result.version,
-          text: result.description + " — " + result.measurement, status: result.status)
+        let target = result.commentTarget
         Divider()
         HStack(spacing: 0) {
           VStack(alignment: .leading, spacing: Deernova.space1) {

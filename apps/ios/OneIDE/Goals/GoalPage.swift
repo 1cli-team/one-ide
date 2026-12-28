@@ -40,6 +40,7 @@ struct GoalPage: View {
   @State private var dayExpansion: [String: Bool] = [:]
   @State private var infoOverride: Bool?
   @State private var okrTarget: OKRTarget?
+  @State private var detachedDraft: String?
   @State private var scrollTarget: String?
   @State private var replying = ""
   @State private var commentDrafts = CommentDrafts()
@@ -320,7 +321,7 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
-        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? activeReply)
+        @Bindable var draft = commentDrafts.draft(for: okrTarget?.id ?? detachedDraft ?? activeReply)
         CommentComposer(
           board: board,
           goal: goal,
@@ -328,6 +329,7 @@ struct GoalPage: View {
           text: $draft.text,
           drafts: draft.attachments,
           okrTarget: $okrTarget,
+          detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
           replySource: okrTarget?.citation
             ?? index.open.first(where: { $0.id == activeReply }).map {
@@ -390,6 +392,7 @@ struct GoalPage: View {
     if section == .turns {
       OKRBoard(goal: goal, turns: goalTurns) { target in
         replying = ""
+        detachedDraft = nil
         okrTarget = target
         section = .comments
         focusTick += 1
@@ -588,6 +591,7 @@ struct GoalPage: View {
       },
       reply: {
         okrTarget = nil
+        detachedDraft = nil
         replying = item.id
         focusTick += 1
       }
@@ -687,6 +691,7 @@ private struct CommentComposer: View {
   @Binding var text: String
   @Bindable var drafts: AttachmentDrafts
   @Binding var okrTarget: OKRTarget?
+  @Binding var detachedDraft: String?
   @Binding var replying: String
   let replySource: String?
   let commentHint: String
@@ -717,6 +722,8 @@ private struct CommentComposer: View {
   }
 
   var body: some View {
+    let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
+    let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
     VStack(spacing: Deernova.space2) {
       if let match = activeMention {
         MentionSuggestBar(
@@ -739,15 +746,34 @@ private struct CommentComposer: View {
           Text(source).font(.caption).foregroundStyle(.inkSecondary).lineLimit(1)
           Spacer()
           Button {
+            detachedDraft = hasDraftContent ? okrTarget?.id : nil
             replying = ""
             okrTarget = nil
           } label: {
             Image(systemName: "xmark").font(.caption).foregroundStyle(.inkTertiary)
               .frame(width: 32, height: 32)
-          }.accessibilityLabel(tr("取消回复"))
+          }.disabled(board.working)
+            .accessibilityLabel(okrTarget == nil ? tr("取消回复") : tr("取消引用"))
         }
         .padding(.leading, Deernova.space3)
         .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
+      }
+      if changed {
+        HStack(spacing: Deernova.space2) {
+          if let current {
+            Text(tr("现值 %@", current.citation)).lineLimit(2).truncationMode(.middle)
+            Spacer(minLength: 0)
+            Button(tr("引用新值")) {
+              okrTarget = current
+            }
+            .foregroundStyle(.ink).frame(minHeight: Deernova.hitMin).fixedSize()
+            .disabled(board.working)
+          } else {
+            Text(tr("此项已清空，请取消引用"))
+          }
+        }
+        .font(.caption).foregroundStyle(.inkSecondary)
+        .padding(.horizontal, Deernova.space3)
       }
       DraftAttachmentStrip(
         api: nil,
@@ -810,9 +836,9 @@ private struct CommentComposer: View {
         .disabled(board.working)
         .accessibilityLabel(tr("引用文件"))
 
-        let allowed = !board.working && hasDraftContent
+        let allowed = !board.working && hasDraftContent && !changed
         Button {
-          comment()
+          comment(citation: current)
         } label: {
           Image(systemName: "arrow.up")
             .font(.subheadline.weight(.semibold))
@@ -849,10 +875,11 @@ private struct CommentComposer: View {
     .attachmentPickers(drafts, existingCount: 0)
   }
 
-  private func comment() {
+  private func comment(citation: OKRTarget?) {
     let content = text
     let targetReply = replying
-    let citation = okrTarget
+    let selected = okrTarget
+    let detached = detachedDraft
     let pendingItems = drafts.items
     let sentIds = Set(pendingItems.map(\.id))
     Task {
@@ -865,7 +892,8 @@ private struct CommentComposer: View {
         let _: Reply = try await board.api.post("/comments", body: fields)
         if text == content { text = "" }
         if replying == targetReply { replying = "" }
-        if okrTarget == citation { okrTarget = nil }
+        if okrTarget == selected { okrTarget = nil }
+        if detachedDraft == detached { detachedDraft = nil }
         drafts.remove(ids: sentIds)
       }
     }

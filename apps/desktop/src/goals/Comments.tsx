@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } 
 import { useMutation } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
-import { okrLabel, anchorId } from "./OkrBoard";
+import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
 import {
 	AttachmentList,
 	AttachmentPreview,
@@ -85,6 +85,14 @@ function CommentComposer({
 	const draftKeyRef = useRef(draftKey);
 	draftKeyRef.current = draftKey;
 	const [dragging, setDragging] = useState(false);
+	const quoted = target?.okrTarget;
+	const current = quoted && currentOkrTarget(goal.okr, quoted);
+	// A sibling summary field can change the shared version without changing the quote.
+	const changed =
+		quoted &&
+		(quoted.text !== current?.text ||
+			(quoted.kind === "keyResult" &&
+				(current?.kind !== "keyResult" || quoted.status !== current.status)));
 
 	const mentionAttachments = useMemo<MentionAttachment[]>(() => {
 		const out: MentionAttachment[] = files.map((f) => ({
@@ -155,7 +163,7 @@ function CommentComposer({
 	}, [open, target, active?.id, editor]);
 
 	const agent = agentName(goal.agent);
-	const disabled = save.isPending || (!body.trim() && !files.length);
+	const disabled = save.isPending || changed || (!body.trim() && !files.length);
 	const label = goal.busy
 		? tr("本轮结束后发给 %@", agent)
 		: !goal.session
@@ -181,14 +189,14 @@ function CommentComposer({
 						turnId: entry?.id ?? target?.turnId,
 						quote: target?.quote,
 						quoteStart: target?.quoteStart,
-						okrTarget: target?.okrTarget,
+						okrTarget: current,
 						body: body.trim(),
 						attachments: [...files],
 					});
 				}
 			}}
 		>
-			{target && !active && (
+			{target && !active && !target.detachedDraft && (
 				<div className="actions quoted">
 					<span className="clip" title={quoteLabel}>
 						{quoteLabel}
@@ -196,11 +204,38 @@ function CommentComposer({
 					<Action
 						name="close"
 						label={tr("取消引用")}
+						disabled={save.isPending}
 						run={() => {
+							if (quoted && (body || files.length)) {
+								resetSave();
+								choose({ turnId: "", detachedDraft: draftKey });
+								return;
+							}
 							onSubmitted(draftKey);
 							clear();
 						}}
 					/>
+				</div>
+			)}
+			{changed && (
+				<div className="actions quoted updatedQuote" role="status">
+					{current ? (
+						<>
+							<span title={okrLabel(current)}>{tr("现值 %@", okrLabel(current))}</span>
+							<button
+								type="button"
+								disabled={save.isPending}
+								onClick={() => {
+									resetSave();
+									choose({ turnId: "", okrTarget: current });
+								}}
+							>
+								{tr("引用新值")}
+							</button>
+						</>
+					) : (
+						tr("此项已清空，请取消引用")
+					)}
 				</div>
 			)}
 			<DraftAttachmentList
@@ -322,6 +357,7 @@ export function Comments({
 
 	const draftKey =
 		active?.id ??
+		target?.detachedDraft ??
 		JSON.stringify([
 			entry?.id ?? "",
 			target?.turnId ?? "",
@@ -458,7 +494,7 @@ export function Comments({
 					? replyHint(active)
 					: target?.okrTarget
 						? tr("评论现状…")
-						: entry || target
+						: entry || (target && !target.detachedDraft)
 							? tr("评论本轮…")
 							: tr("添加评论…")
 			}

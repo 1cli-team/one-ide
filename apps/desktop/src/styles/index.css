@@ -1527,6 +1527,13 @@ header small {
 	justify-content: space-between;
 	margin-bottom: var(--gap-inline);
 }
+.updatedQuote span {
+	overflow-wrap: anywhere;
+}
+.updatedQuote button {
+	font: var(--type-caption);
+	color: var(--ink);
+}
 .citation {
 	width: 100%;
 	height: auto;

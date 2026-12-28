@@ -42,9 +42,30 @@ struct GoalOKR: Decodable, Equatable {
     let version, turn, updatedAt: Int
     var id: String { key }
     var measurement: String { target.isEmpty ? progress : "\(progress) / \(target)" }
+    var commentTarget: OKRTarget {
+      OKRTarget(
+        kind: "keyResult", key: key, version: version, text: description + " — " + measurement,
+        status: status)
+    }
   }
   let summary: Summary?
   let keyResults: [Result]
+
+  func currentTarget(for target: OKRTarget) -> OKRTarget? {
+    if target.kind == "keyResult" {
+      return keyResults.first { $0.key == target.key }?.commentTarget
+    }
+    guard let summary, target.kind == "summary" else { return nil }
+    let text: String
+    switch target.key {
+    case "progress": text = summary.progress
+    case "decision": text = summary.decision
+    case "nextFocus": text = summary.nextFocus
+    default: return nil
+    }
+    guard !text.isEmpty else { return nil }
+    return OKRTarget(kind: target.kind, key: target.key, version: summary.version, text: text)
+  }
 }
 
 struct OKRTarget: Codable, Equatable, Identifiable, Sendable {

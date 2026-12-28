@@ -78,9 +78,16 @@ export default function App() {
 	useEffect(() => {
 		const shortcut = (event: KeyboardEvent) => {
 			if (isIMEEvent(event) || event.defaultPrevented) return;
-			if (settings && event.key === "Escape") {
+			if (event.key === "Escape") {
+				if (settings) setSettings(false);
+				else if (modal) return;
+				else if (side) setSide(false);
+				else if (drawer || (!phone && panel !== "closed")) setPanel("closed");
+				else if (!phone) return;
+				else if (!narrowList && turnBack.current) turnBack.current.click();
+				else if (!narrowList && narrowWindow.matches) setList(true);
+				else return;
 				event.preventDefault();
-				setSettings(false);
 			} else if ((event.metaKey || event.ctrlKey) && event.key === "," && !modal) {
 				event.preventDefault();
 				manage();
@@ -88,7 +95,7 @@ export default function App() {
 		};
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [modal, settings]);
+	}, [modal, settings, side, drawer, panel, narrowList]);
 	const selectProject = (id: string) => {
 		localStorage.setItem("project", id);
 		setProject(id);
@@ -118,29 +125,6 @@ export default function App() {
 	const d = state.data;
 	const root = d?.mobile?.root;
 	const mayAdd = !phone || !!root;
-	useEffect(() => {
-		if (!phone) return;
-		function back(event: Event) {
-			const popup = document.querySelector('[role="menu"], [role="listbox"]');
-			const dialogs = document.querySelectorAll<HTMLButtonElement>(
-				'.sheet [aria-label="' + tr("关闭") + '"]',
-			);
-			if (popup)
-				(document.activeElement ?? document).dispatchEvent(
-					new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-				);
-			else if (dialogs.length) dialogs[dialogs.length - 1].click();
-			else if (settings) setSettings(false);
-			else if (side) setSide(false);
-			else if (drawer) setPanel("closed");
-			else if (turnId && !narrowList) turnBack.current?.click();
-			else if (!narrowList && narrowWindow.matches) setList(true);
-			else return;
-			event.preventDefault();
-		}
-		window.addEventListener("phoneback", back);
-		return () => window.removeEventListener("phoneback", back);
-	}, [settings, side, drawer, turnId, narrowList]);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -318,10 +302,6 @@ export default function App() {
 					filesOpen || commentsOpen ? "openPane" : "",
 					collapsed ? "collapsed" : "",
 				].join(" ")}
-				onKeyDown={(e) => {
-					if (e.key === "Escape" && !e.defaultPrevented && !isIMEEvent(e.nativeEvent) && !modal)
-						dismiss();
-				}}
 			>
 				<button className="scrim" aria-label={tr("收起面板")} onClick={dismiss} />
 				{current && (

@@ -32,6 +32,17 @@ type Reply = { id: number; value: unknown; error?: keyof typeof errors; pull?: b
 const pending = new Map<number, (reply: Reply) => void>();
 let serial = 0;
 if (bridge) {
+	// Give the focused control and its enclosing layers the same chance to handle
+	// Back as Escape. Android backgrounds the task only if nothing handled it.
+	window.addEventListener("phoneback", (back) => {
+		const escape = new KeyboardEvent("keydown", {
+			key: "Escape",
+			code: "Escape",
+			bubbles: true,
+			cancelable: true,
+		});
+		if (!(document.activeElement ?? document).dispatchEvent(escape)) back.preventDefault();
+	});
 	bridge.onmessage = (event) => {
 		const reply: Reply = JSON.parse(event.data);
 		pending.get(reply.id)?.(reply);

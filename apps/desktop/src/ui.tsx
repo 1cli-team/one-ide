@@ -307,6 +307,7 @@ export function Sheet({
 	size = "md",
 	children,
 	close,
+	onEscape,
 	done = false,
 	suspended = false,
 }: {
@@ -314,6 +315,7 @@ export function Sheet({
 	size?: "md" | "lg";
 	children: ReactNode;
 	close: () => void;
+	onEscape?: () => void;
 	done?: boolean;
 	suspended?: boolean;
 }) {
@@ -323,7 +325,15 @@ export function Sheet({
 	return (
 		<Dialog.Root
 			open={open && !done && !suspended}
-			onOpenChange={setOpen}
+			onOpenChange={(visible, details) => {
+				if (!visible && onEscape && details.reason === "escape-key") {
+					details.cancel();
+					details.event.preventDefault();
+					onEscape();
+					return;
+				}
+				setOpen(visible);
+			}}
 			onOpenChangeComplete={(visible) => {
 				if (!visible && !suspended) close();
 			}}

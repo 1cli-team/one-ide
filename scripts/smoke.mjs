@@ -271,6 +271,7 @@ async function pairFromCamera(exchange) {
     );
   }
   const tap = (point) => shell("input", "tap", ...point);
+  const back = () => shell("input", "keyevent", "KEYCODE_BACK");
 
   // Insert text into the focused password field of the disposable debug APK.
   // Keep the invitation out of adb arguments, logs and the Android clipboard.
@@ -350,7 +351,9 @@ async function pairFromCamera(exchange) {
     tap(await permissionButton("permission_deny_button"));
     await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
     tap(await control("粘贴配对信息"));
-    tap(await control("返回扫码"));
+    await control("返回扫码");
+    back();
+    await control("扫码连接电脑");
     const pending = await request("/mobile");
     assert.ok(pending.inviting && pending.devices.length === 0, "Expected unused invitation");
     console.log("Camera denial kept the invitation and manual pairing available");
@@ -361,7 +364,10 @@ async function pairFromCamera(exchange) {
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
-    await request("/mobile/access", { id: devices[0].id, root: home, commands: true });
+    const root = join(work, "Phone projects");
+    const folder = "Demo workspace";
+    mkdirSync(join(root, folder), { recursive: true });
+    await request("/mobile/access", { id: devices[0].id, root, commands: true });
     // Only change connectivity inside this disposable emulator. The foreground
     // workspace should report an outage even when WebView reports offline.
     await request("/mobile/invite", {});
@@ -391,16 +397,34 @@ async function pairFromCamera(exchange) {
     assert.ok(!online.inviting && !online.retrying);
     assert.equal(online.devices[0].id, devices[0].id);
     assert.equal(online.devices[0].commands, 1);
+    assert.equal(online.devices[0].root, root);
     await control("设置");
+    tap(await control("打开项目"));
+    const workspace = () =>
+      waitForControl(
+        "granted subfolder",
+        (node) => node.includes('package="' + pkg + '"') && node.includes('="' + folder + '"'),
+      );
+    tap(await workspace());
+    await control("没有子目录");
+    back();
+    await workspace();
+    back();
     await control("新建项目");
+    assert.equal((await request("/state")).projects.length, 0);
     console.log(
-      "Android reconnected directly to the restored private address with its folder grant",
+      "Android reconnected, browsed the granted folder and backed out without opening a project",
     );
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log(
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );
+    tap(await control("移除此电脑", true));
+    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    back();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    console.log("Android Back dismissed the removal dialog without forgetting the computer");
     tap(await control("移除此电脑", true));
     await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
     tap(await control("移除此电脑", true));

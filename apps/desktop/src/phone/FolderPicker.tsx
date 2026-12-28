@@ -32,10 +32,11 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 		},
 	});
 	const absolute = remotePath(root, path);
+	const goUp = parts.length ? () => setParts(parts.slice(0, -1)) : undefined;
 	return (
-		<Sheet title={tr("选择目录")} close={close}>
+		<Sheet title={tr("选择目录")} close={close} onEscape={goUp}>
 			<div className="phoneFolders">
-				<button type="button" disabled={!parts.length} onClick={() => setParts(parts.slice(0, -1))}>
+				<button type="button" disabled={!goUp} onClick={goUp}>
 					<Icon name="chevron-left" />
 					<span className="clip">{absolute}</span>
 				</button>

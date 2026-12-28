@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { tr, useLanguage } from "../i18n";
 import { client } from "../api";
-import { Button, Loader, Problem, Sheet } from "../ui";
+import { Button, isIMEEvent, Loader, Problem, Sheet } from "../ui";
 import mark from "../one.svg";
 import { send } from "./bridge";
 import "./phone.css";
@@ -64,6 +64,25 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 			}
 		},
 	});
+	const { reset, isPending } = pair;
+	const changeMethod = useCallback(
+		(manual: boolean) => {
+			setPaste(manual);
+			setCode("");
+			reset();
+		},
+		[reset],
+	);
+	useEffect(() => {
+		if (!paste) return;
+		function back(event: KeyboardEvent) {
+			if (event.key !== "Escape" || event.defaultPrevented || isIMEEvent(event)) return;
+			event.preventDefault();
+			if (!isPending) changeMethod(false);
+		}
+		window.addEventListener("keydown", back);
+		return () => window.removeEventListener("keydown", back);
+	}, [paste, isPending, changeMethod]);
 	if (address === undefined)
 		return (
 			<div className="empty">
@@ -122,15 +141,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 						<Button type="submit" className="primary" busy={pair.isPending}>
 							{paste ? tr("连接电脑") : tr("扫码连接电脑")}
 						</Button>
-						<button
-							type="button"
-							disabled={pair.isPending}
-							onClick={() => {
-								setPaste(!paste);
-								setCode("");
-								pair.reset();
-							}}
-						>
+						<button type="button" disabled={pair.isPending} onClick={() => changeMethod(!paste)}>
 							{paste ? tr("返回扫码") : tr("粘贴配对信息")}
 						</button>
 						<Problem error={pair.error || error} />

@@ -70,10 +70,14 @@ jobs:
         env:
           MISE_GITHUB_TOKEN: ${{ github.token }}
         run: one run android-build --ui stream
-      - name: Verify camera pairing and app restart in the Android emulator
+      - name: Verify Android pairing and private network recovery
         if: runner.os == 'Linux'
+        shell: bash
         run: |
           sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          sudo ip link add one-phone type dummy
+          trap 'sudo ip link delete one-phone' EXIT
+          sudo ip link set one-phone up
           one run smoke --ui stream
       - name: Build Windows x64 installer
         if: runner.os == 'Windows'

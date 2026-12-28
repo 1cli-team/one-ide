@@ -44,6 +44,13 @@ const camera =
   process.platform === "linux" && process.env.RUNNER_ENVIRONMENT === "github-hosted"
     ? join(work, "camera.png")
     : undefined;
+// The emulator routes to a disposable interface created by the workflow.
+// All other runs, including local Linux, stay on loopback.
+const phoneHost = camera ? "192.168.243.17" : "127.0.0.1";
+function updatePhoneAddress(action) {
+  assert.ok(camera, "Private test interface requires the hosted Android runner");
+  execFileSync("sudo", ["-n", "ip", "address", action, phoneHost + "/32", "dev", "one-phone"]);
+}
 const profile = join(work, "User 测试");
 const home = join(profile, showDesktop ? ".one-ide" : ".one-ide-test");
 const desktopEnv = {
@@ -187,7 +194,7 @@ function prepareAndroid() {
   };
 }
 
-async function pairFromCamera(port, exchange) {
+async function pairFromCamera(exchange) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
   const image = "system-images;android-35;google_apis;x86_64";
@@ -335,7 +342,6 @@ async function pairFromCamera(port, exchange) {
       await sleep(1000);
     }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
-    adb("reverse", "tcp:" + port, "tcp:" + port);
     adb("install", apk);
     console.log("Android emulator booted and debug APK installed");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
@@ -352,13 +358,34 @@ async function pairFromCamera(port, exchange) {
     tap(await permissionButton("permission_allow_foreground_only_button"));
     console.log("Allowed camera access while using the Android app");
     await control("设置");
-    const { devices } = await request("/mobile");
+    const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
     await request("/mobile/access", { id: devices[0].id, root: home, commands: true });
     shell("am", "force-stop", pkg);
+    // Lose the desktop's address while a second invitation is open. The
+    // first phone must be able to use its saved credentials on the same IP.
+    await request("/mobile/invite", {});
+    updatePhoneAddress("del");
+    try {
+      await assert.rejects(request("/mobile/invite", {}));
+      const offline = await request("/mobile");
+      assert.equal(offline.address, address);
+      assert.ok(offline.retrying && !offline.running && !offline.inviting);
+    } finally {
+      updatePhoneAddress("add");
+    }
+    const online = await waitFor((s) => s.running, "/mobile");
+    assert.equal(online.address, address);
+    assert.ok(!online.inviting && !online.retrying);
+    assert.equal(online.devices[0].id, devices[0].id);
+    assert.equal(online.devices[0].commands, 1);
     start();
     await control("设置");
+    await control("新建项目");
+    console.log(
+      "Android reconnected directly to the restored private address with its folder grant",
+    );
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log(
@@ -542,17 +569,22 @@ try {
     403,
   );
   assert.equal((await request("/state")).projects.length, 0);
-  // Pair against this isolated service on loopback only. Never display the invitation.
-  assert.equal((await request("/mobile")).running, false);
+  // Never bind the smoke service to a real network interface.
+  const initialMobile = await request("/mobile");
+  assert.equal(initialMobile.running, false);
+  if (camera) {
+    assert.ok(!initialMobile.hosts.includes(phoneHost), "Private smoke address already in use");
+    updatePhoneAddress("add");
+  }
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
-  const reserve = createServer().listen(0, "127.0.0.1");
+  const reserve = createServer().listen(0, phoneHost);
   await once(reserve, "listening");
   const port = reserve.address().port;
-  const address = "127.0.0.1:" + port;
+  const address = phoneHost + ":" + port;
   await new Promise((resolve) => reserve.close(resolve));
   async function restartWithBusyPort(whileWaiting) {
     await stopServer();
-    reserve.listen(port, "127.0.0.1");
+    reserve.listen(port, phoneHost);
     await once(reserve, "listening");
     try {
       await boot();
@@ -566,7 +598,7 @@ try {
     }
   }
   await request("/mobile/start", { path: address });
-  if (camera) await pairFromCamera(port, exchange);
+  if (camera) await pairFromCamera(exchange);
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
@@ -577,6 +609,7 @@ try {
   );
   // Apple rejects long-lived TLS certificates before the phone can submit a pairing code.
   assert.ok(leaf.validToDate - leaf.validFromDate <= 365 * 86400000);
+  assert.equal(leaf.checkIP(phoneHost), phoneHost);
   assert.equal(createHash("sha256").update(leaf.raw).digest("base64url"), pin);
   function phone(path, credential, body) {
     return new Promise((resolve, reject) => {

@@ -69,7 +69,10 @@ export function MobileSettings({ active }: { active: boolean }) {
 		queryKey: ["mobile"],
 		enabled: active || !!invite,
 		queryFn: () => api<Status>("/mobile"),
-		refetchInterval: (query) => (invite || query.state.data?.retrying ? 1500 : false),
+		refetchInterval: (query) => {
+			if (invite || query.state.data?.retrying) return 1500;
+			return query.state.data?.running ? 5000 : false;
+		},
 	});
 	const data = status.data;
 	const [saved, previous] = data?.address.split(":") ?? [];
@@ -96,7 +99,11 @@ export function MobileSettings({ active }: { active: boolean }) {
 			}
 			return api<Invitation | null>("/mobile/" + action, { path: address });
 		},
-		onError: () => status.refetch(),
+		onError: async (_, action) => {
+			const { data } = await status.refetch();
+			// The live listener status owns the error until the address returns.
+			if ((action === "invite" || action === "pair") && data?.retrying) manage.reset();
+		},
 		onSuccess: async (result) => {
 			await status.refetch();
 			setAdvanced(false);

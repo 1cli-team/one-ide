@@ -24,6 +24,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { stageSidecars } from "./sidecars.mjs";
+import english from "../shared/en.json" with { type: "json" };
 import { attachmentForm, streamForm } from "../apps/desktop/src/uploads.ts";
 
 let count = 0;
@@ -99,11 +100,11 @@ function prepareAndroid() {
         if (args.length > 0) {
           // Center the first invitation inside the scanner's camera crop.
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
-          var frame = new java.awt.image.BufferedImage(1280, 960, java.awt.image.BufferedImage.TYPE_INT_RGB);
+          var frame = new java.awt.image.BufferedImage(1280, 720, java.awt.image.BufferedImage.TYPE_INT_RGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
-          g.fillRect(0, 0, 1280, 960);
-          g.drawImage(image, 460, 300, null);
+          g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
+          g.drawImage(image, (frame.getWidth()-image.getWidth())/2, (frame.getHeight()-image.getHeight())/2, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
@@ -218,9 +219,10 @@ async function pairFromCamera(port, exchange) {
   const shell = (...args) => adb("shell", ...args);
   async function control(label) {
     const deadline = Date.now() + 45_000;
+    let tree = "";
     while (Date.now() < deadline) {
-      const tree = shell(
-        "uiautomator dump /data/local/tmp/one.xml >/dev/null && cat /data/local/tmp/one.xml",
+      tree = shell(
+        "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
       );
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
         if (!node.includes('package="' + pkg + '"') || !node.includes('="' + label + '"')) continue;
@@ -231,7 +233,14 @@ async function pairFromCamera(port, exchange) {
       }
       await sleep(500);
     }
-    throw Error("Android control missing: " + label);
+    // Report only known UI labels, never the hierarchy or a pairing frame.
+    const visible = Object.values(english.messages).filter((text) =>
+      tree.includes('="' + text + '"'),
+    );
+    const { devices, inviting } = await request("/mobile");
+    throw Error(
+      `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
+    );
   }
 
   // Generate the short-lived invitation after the SDK installation. Only the
@@ -294,8 +303,14 @@ async function pairFromCamera(port, exchange) {
       "Android APK scanned the QR code, restored pairing after restart and detected revocation",
     );
   } finally {
+    if (emulator.exitCode === null && !emulator.signalCode) {
+      const exited = once(emulator, "exit");
+      emulator.kill();
+      const timer = setTimeout(() => emulator.kill("SIGKILL"), 10_000);
+      await exited;
+      clearTimeout(timer);
+    }
     rmSync(camera, { force: true });
-    if (emulator.exitCode === null) emulator.kill();
   }
 }
 

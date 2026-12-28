@@ -424,7 +424,6 @@ async function pairFromCamera(exchange) {
     assert.equal(replacement.root, "");
     assert.equal(replacement.commands, 0);
     assert.equal(fresh.inviting, false);
-    await request("/mobile/revoke", { id: replacement.id });
     console.log("Manual pairing after removal created a new device without the old permissions");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
@@ -473,6 +472,17 @@ function openPhoneSettings() {
       Set-Clipboard -Value ' '
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
+      (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Turn on'
+      (Wait-Control 'Connection options').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $port = (Wait-Control 'Phone connection port').GetCurrentPattern([ValuePattern]::Pattern)
+      $alternate = if ($port.Current.Value -eq '7348') { '7349' } else { '7348' }
+      $port.SetValue($alternate)
+      (Wait-Control 'Review connection change').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Change and pair'
+      (Wait-Control 'Keep current settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Turn on').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Pair phone'
       if (!$app.CloseMainWindow() -or !$app.WaitForExit(15000) -or $app.ExitCode -ne 0) {
         throw 'One IDE did not close normally'
       }
@@ -493,6 +503,7 @@ function openPhoneSettings() {
   console.log(
     "Windows WebView2 displayed both phones and created, copied and cancelled an invitation",
   );
+  console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }
 
 async function boot() {
@@ -587,11 +598,22 @@ try {
     updatePhoneAddress("add");
   }
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
-  const reserve = createServer().listen(0, phoneHost);
-  await once(reserve, "listening");
-  const port = reserve.address().port;
+  const reserve = createServer();
+  async function freePort() {
+    reserve.listen(0, phoneHost);
+    await once(reserve, "listening");
+    const free = reserve.address().port;
+    await new Promise((resolve) => reserve.close(resolve));
+    return free;
+  }
+  let replaceAddress;
+  if (camera) {
+    replaceAddress = phoneHost + ":" + (await freePort());
+    await request("/mobile/start", { path: replaceAddress });
+    await pairFromCamera(exchange);
+  }
+  const port = await freePort();
   const address = phoneHost + ":" + port;
-  await new Promise((resolve) => reserve.close(resolve));
   async function restartWithBusyPort(whileWaiting) {
     await stopServer();
     reserve.listen(port, phoneHost);
@@ -607,8 +629,15 @@ try {
       await new Promise((resolve) => reserve.close(resolve));
     }
   }
-  await request("/mobile/start", { path: address });
-  if (camera) await pairFromCamera(exchange);
+  // Replace the emulator's endpoint before pairing the two clients below.
+  if (camera) await request("/mobile/stop", {});
+  await request("/mobile/start", { path: address, replaceAddress });
+  if (camera) {
+    const changed = await request("/mobile");
+    assert.equal(changed.address, address);
+    assert.equal(changed.devices.length, 0);
+    console.log("Confirmed port change retired the emulator pairing before pairing again");
+  }
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
@@ -666,13 +695,30 @@ try {
   const iphone = JSON.parse(other.data).token;
   const devices = (await request("/mobile")).devices;
   const deviceID = devices.find((d) => d.name === "Android").id;
+  // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
+  reserve.listen(0, phoneHost);
+  await once(reserve, "listening");
+  try {
+    const path = phoneHost + ":" + reserve.address().port;
+    await request("/mobile/stop", {});
+    await assert.rejects(request("/mobile/start", { path }), /请确认更换原地址/);
+    await assert.rejects(
+      request("/mobile/start", { path, replaceAddress: path }),
+      /请确认更换原地址/,
+    );
+    await assert.rejects(request("/mobile/start", { path, replaceAddress: address }), /无法监听/);
+    await request("/mobile/start", { path: phoneHost + ":0" + port });
+  } finally {
+    await new Promise((resolve) => reserve.close(resolve));
+  }
   if (showDesktop) {
     await stopServer();
     openPhoneSettings();
     await boot();
-    assert.equal((await androidRequest("/state")).status, 200);
-    assert.equal((await phone("/state", iphone)).status, 200);
   }
+  assert.equal((await request("/mobile")).address, address);
+  assert.equal((await androidRequest("/state")).status, 200);
+  assert.equal((await phone("/state", iphone)).status, 200);
   passed("Desktop QR pairing, Android certificate pinning and independent iPhone access");
 
   const phoneAPI = async (path, body) => {

@@ -144,7 +144,7 @@ func (a *app) resumeMobile() {
 // Wi-Fi and VPN addresses may appear after the desktop starts. Retry only
 // the saved endpoint, never an alternate interface. Caller holds m.Lock().
 func (a *app) restoreMobile(address string, delay time.Duration) {
-	err := a.startMobile(address)
+	err := a.startMobile(address, "")
 	if errors.Is(err, errMobileListen) || errors.Is(err, errMobileAddress) {
 		a.retryMobile(address, delay, err)
 	} else if err != nil {
@@ -197,7 +197,7 @@ func (m *mobileServer) close() {
 }
 
 // Caller holds m.Lock().
-func (a *app) startMobile(address string) error {
+func (a *app) startMobile(address, replaceAddress string) error {
 	m := &a.mobile
 	if m.server != nil || m.retry != nil {
 		return errors.New("请先关闭当前连接")
@@ -220,7 +220,14 @@ func (a *app) startMobile(address string) error {
 	if err = a.db.QueryRow("SELECT address,identity,EXISTS(SELECT 1 FROM mobile_devices) FROM mobile_listener").Scan(&previous, &saved, &paired); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if previous != address {
+	// Compare endpoints by value so padding a port cannot rotate the identity.
+	address = endpoint.String()
+	old, _ := netip.ParseAddrPort(previous)
+	changed := old != endpoint
+	if changed {
+		if paired && replaceAddress != previous {
+			return errors.New("请确认更换原地址并移除所有手机的配对和授权")
+		}
 		saved = nil
 	}
 	cert, data, err := identity(host, saved, paired)
@@ -237,7 +244,7 @@ func (a *app) startMobile(address string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if previous != address || (len(saved) > 0 && !bytes.Equal(saved, data)) {
+	if changed || (len(saved) > 0 && !bytes.Equal(saved, data)) {
 		_, err = tx.Exec("DELETE FROM mobile_devices")
 	}
 	if err == nil {
@@ -324,7 +331,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 	case "/mobile/access":
 		return nil, a.setMobileAccess(p)
 	case "/mobile/start":
-		return nil, a.startMobile(p.Path)
+		return nil, a.startMobile(p.Path, p.ReplaceAddress)
 	case "/mobile/stop":
 		m.close()
 		_, err := a.db.Exec("UPDATE mobile_listener SET enabled=0")

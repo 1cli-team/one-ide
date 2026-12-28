@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
-import { Action, Button, Choice, date, Problem, Reveal } from "../ui";
+import { Action, Button, Choice, date, Problem, Reveal, Sheet } from "../ui";
 
 type Status = {
 	hosts: string[];
@@ -16,6 +16,7 @@ type Status = {
 	devices: { id: string; name: string; created: number; root: string; commands: number }[];
 };
 type Invitation = { png: string; code: string; expires: number };
+type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
 
 function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
@@ -60,10 +61,124 @@ function network(ip: string) {
 	return first === 127 ? "仅模拟器" : "局域网";
 }
 
-export function MobileSettings({ active }: { active: boolean }) {
+function ConnectionForm({
+	data,
+	busy,
+	start,
+	refresh,
+}: {
+	data: Status;
+	busy: boolean;
+	start: (settings: StartConnection) => void;
+	refresh: () => void;
+}) {
 	const [selected, select] = useState("");
 	const [port, setPort] = useState<string>();
 	const [advanced, setAdvanced] = useState(false);
+	const [replacement, setReplacement] = useState<{ path: string; replaceAddress: string }>();
+	const [saved, previous] = data.address.split(":");
+	const { hosts } = data;
+	const paired = data.devices.length > 0;
+	// A temporary network change must not select a different endpoint for paired phones.
+	const host =
+		selected ||
+		(paired || hosts.includes(saved)
+			? saved
+			: hosts.find((h) => network(h) === "虚拟网络") ||
+				hosts.find((h) => network(h) === "局域网") ||
+				hosts[0] ||
+				"");
+	const unavailable = !!host && !hosts.includes(host);
+	const options = hosts.map((ip) => ({ value: ip, label: tr(network(ip)) + "  " + ip }));
+	if (unavailable) options.unshift({ value: host, label: tr("%@（暂不可用）", host) });
+	const number = port ?? previous ?? "7347";
+	const portNumber = Number(number);
+	const address = host + ":" + portNumber;
+	const validPort = /^\d+$/.test(number) && portNumber >= 1024 && portNumber <= 65535;
+	const changing = paired && (host !== saved || portNumber !== Number(previous));
+	const canStart = !!host && !unavailable && validPort;
+
+	function reset() {
+		select("");
+		setPort(undefined);
+		setReplacement(undefined);
+	}
+	return (
+		<>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (busy || !canStart) return;
+					if (changing) setReplacement({ path: address, replaceAddress: data.address });
+					else start({ path: address, pair: !paired });
+				}}
+			>
+				<div className="line">
+					<div className="hostSelect">
+						<Choice label={tr("监听地址")} value={host} onChange={select} options={options} />
+					</div>
+					<Action name="options" label={tr("连接选项")} run={() => setAdvanced(!advanced)} />
+					<Button type="submit" className="primary" busy={busy} disabled={!canStart}>
+						{changing ? tr("更换连接…") : paired ? tr("开启连接") : tr("开启并配对")}
+					</Button>
+				</div>
+				<Reveal open={advanced || !validPort || unavailable}>
+					<div className="line mobileOptions">
+						<label className="line">
+							{tr("端口")}
+							<input
+								className="mobilePort"
+								type="text"
+								inputMode="numeric"
+								aria-label={tr("手机连接端口")}
+								aria-invalid={!validPort}
+								required
+								value={number}
+								onChange={(e) => setPort(e.target.value)}
+							/>
+						</label>
+						<Action
+							name="regenerate"
+							label={tr("刷新网络地址")}
+							run={() => {
+								select("");
+								refresh();
+							}}
+						/>
+						<small>
+							{!validPort
+								? tr("端口请输入 1024 至 65535 之间的整数。")
+								: unavailable
+									? tr("请接入原网络后刷新地址，或手动选择其他地址。")
+									: tr("远程连接时，两端需接入同一私有网络，如 Tailscale。")}
+						</small>
+					</div>
+				</Reveal>
+			</form>
+			{replacement && (
+				<Sheet title={tr("更换手机连接？")} close={() => setReplacement(undefined)}>
+					<p>{tr("从 %@ 更换为 %@。", replacement.replaceAddress, replacement.path)}</p>
+					<p>{tr("所有手机都需要重新配对，项目目录和命令权限将重置。电脑上的项目不受影响。")}</p>
+					<footer>
+						<button onClick={reset}>{tr("保留原设置")}</button>
+						<Button
+							className="danger"
+							busy={busy}
+							onClick={() => {
+								setReplacement(undefined);
+								start({ ...replacement, pair: true });
+							}}
+						>
+							{tr("更换并配对")}
+						</Button>
+					</footer>
+				</Sheet>
+			)}
+		</>
+	);
+}
+
+export function MobileSettings({ active }: { active: boolean }) {
 	const [invite, setInvite] = useState<Invitation>();
 	const status = useQuery({
 		queryKey: ["mobile"],
@@ -75,38 +190,24 @@ export function MobileSettings({ active }: { active: boolean }) {
 		},
 	});
 	const data = status.data;
-	const [saved, previous] = data?.address.split(":") ?? [];
-	const hosts = data?.hosts ?? [];
-	const host =
-		selected ||
-		(hosts.includes(saved)
-			? saved
-			: hosts.find((h) => network(h) === "虚拟网络") ||
-				hosts.find((h) => network(h) === "局域网") ||
-				hosts[0] ||
-				"");
-	const number = port ?? previous ?? "7347";
-	const address = host ? host + ":" + number : "";
-	const validPort = /^\d+$/.test(number) && Number(number) >= 1024 && Number(number) <= 65535;
 	const manage = useMutation({
 		gcTime: 0,
-		mutationFn: async (action: "start" | "stop" | "invite" | "cancel" | "pair") => {
+		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
 			revoke.reset();
 			access.reset();
-			if (action === "pair") {
-				await api("/mobile/start", { path: address });
-				return api<Invitation>("/mobile/invite", {});
-			}
-			return api<Invitation | null>("/mobile/" + action, { path: address });
+			if (typeof action === "string") return api<Invitation | null>("/mobile/" + action, {});
+			const { pair, ...settings } = action;
+			await api("/mobile/start", settings);
+			return pair ? api<Invitation>("/mobile/invite", {}) : null;
 		},
 		onError: async (_, action) => {
 			const { data } = await status.refetch();
 			// The live listener status owns the error until the address returns.
-			if ((action === "invite" || action === "pair") && data?.retrying) manage.reset();
+			if ((action === "invite" || (typeof action !== "string" && action.pair)) && data?.retrying)
+				manage.reset();
 		},
 		onSuccess: async (result) => {
 			await status.refetch();
-			setAdvanced(false);
 			setInvite(result ?? undefined);
 		},
 	});
@@ -169,7 +270,9 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<div className="line">
 						<div className="networkStatus">
 							<h2 aria-live="polite">
-								{data.retrying ? tr("正在等待网络或端口恢复") : tr("%@已开启", tr(network(saved)))}
+								{data.retrying
+									? tr("正在等待网络或端口恢复")
+									: tr("%@已开启", tr(network(data.address.split(":")[0])))}
 							</h2>
 							<small>https://{data.address}</small>
 						</div>
@@ -188,58 +291,12 @@ export function MobileSettings({ active }: { active: boolean }) {
 					</div>
 				) : (
 					data && (
-						<form
-							onSubmit={(e) => {
-								e.preventDefault();
-								if (!manage.isPending && validPort && hosts.includes(host))
-									manage.mutate(data.devices.length ? "start" : "pair");
-							}}
-						>
-							<div className="line">
-								<div className="hostSelect">
-									<Choice
-										label={tr("监听地址")}
-										value={host}
-										onChange={select}
-										options={hosts.map((ip) => ({ value: ip, label: tr(network(ip)) + "  " + ip }))}
-									/>
-								</div>
-								<Action name="options" label={tr("连接选项")} run={() => setAdvanced(!advanced)} />
-								<Button
-									type="submit"
-									className="primary"
-									busy={manage.isPending}
-									disabled={!hosts.includes(host) || !validPort}
-								>
-									{data.devices.length ? tr("开启连接") : tr("开启并配对")}
-								</Button>
-							</div>
-							<Reveal open={advanced || !validPort}>
-								<div className="line mobileOptions">
-									<label className="line">
-										{tr("端口")}
-										<input
-											className="mobilePort"
-											type="number"
-											min="1024"
-											max="65535"
-											required
-											value={number}
-											onChange={(e) => setPort(e.target.value)}
-										/>
-									</label>
-									<Action
-										name="regenerate"
-										label={tr("刷新网络地址")}
-										run={() => {
-											select("");
-											void status.refetch();
-										}}
-									/>
-									<small>{tr("远程连接时，两端需接入同一私有网络，如 Tailscale。")}</small>
-								</div>
-							</Reveal>
-						</form>
+						<ConnectionForm
+							data={data}
+							busy={manage.isPending}
+							start={manage.mutate}
+							refresh={() => void status.refetch()}
+						/>
 					)
 				)}
 				{data && (
@@ -254,12 +311,6 @@ export function MobileSettings({ active }: { active: boolean }) {
 							: tr("请关闭并重新开启连接以更新旧证书，再配对安卓手机。")}
 					</small>
 				)}
-				{!data?.running &&
-					!data?.retrying &&
-					!!data?.devices.length &&
-					data.address !== address && (
-						<small>{tr("更换地址或端口后，所有手机都需要重新配对。")}</small>
-					)}
 				{data?.problem && !data.retrying && (
 					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}

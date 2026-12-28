@@ -614,6 +614,7 @@ type input struct {
 	Quote                                                                                      string
 	QuoteStart                                                                                 *int
 	Commands                                                                                   *bool
+	ReplaceAddress                                                                             string
 	Root                                                                                       *string
 	Execution                                                                                  *execution
 	Attachments                                                                                []fileUpload

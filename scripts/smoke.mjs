@@ -570,7 +570,10 @@ function openPhoneSettings(device, otherAndroid) {
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
       $null = Wait-Control $loopback.Name
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control 'One-time pairing code for One IDE'
+      $qr = (Wait-Control 'One-time pairing code for One IDE').Current.BoundingRectangle
+      if ($qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
+        throw 'Pairing QR code was missing or distorted in WebView2'
+      }
       (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pairing details copied'
       Set-Clipboard -Value ' '
@@ -606,7 +609,7 @@ function openPhoneSettings(device, otherAndroid) {
     timeout: 120_000,
   });
   console.log(
-    "Windows WebView2 showed both phones, the pairing ID and adapter, then created, copied and cancelled an invitation",
+    "Windows WebView2 showed the pairing IDs and adapter, then displayed, copied and cancelled an invitation",
   );
   console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }

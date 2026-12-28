@@ -46,7 +46,7 @@ Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/o
 
 检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run toolchain` 安装指定版本的工具，再运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
 
-[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。首条配对流程会在 GitHub 托管运行器上打开已安装的 One IDE，在 WebView2 的「设置 → 手机连接」核对两台已配对设备，生成配对码、复制配对信息、核对成功提示并取消配对。随后关闭连接，修改端口，选择「保留原设置」并重新开启。关闭窗口后，原设备应能重新连接。安卓网络层在 JVM 上运行，手机真机扫码仍需另行验收。
+[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。首条配对流程会在 GitHub 托管运行器上打开已安装的 One IDE，在 WebView2 的「设置 → 手机连接」核对两台同名安卓的配对编号，给第一台开启命令权限，取消一次撤销操作，再确认撤销第二台。随后检查配对图、复制配对信息并取消配对。再关闭连接，修改端口，选择「保留原设置」并重新开启。关闭窗口后，第一台安卓应保留命令权限，第二台应无法连接，iPhone 的权限应保持不变。安卓网络层在 JVM 上运行，手机真机扫码仍需另行验收。
 
 本机可通过 One 将工作区变量 `ONE_IDE_SMOKE_INSTALL_DIR` 指向实际安装目录，运行 `one run smoke`，验收后移除该变量。此时直接使用安装包中的服务、One CLI 和 MemoryH，跳过窗口操作，以免干扰正在运行的单实例应用。
 

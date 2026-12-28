@@ -2828,8 +2828,8 @@ footer {
 	border-block: var(--edge);
 }
 .pairing img {
-	width: calc(var(--space-12) * 4);
 	max-width: 100%;
+	height: auto;
 }
 .pairing .actions {
 	margin-top: var(--space-3);

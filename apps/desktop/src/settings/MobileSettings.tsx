@@ -45,7 +45,10 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 
 	return (
 		<div className="pairing line">
-			<img src={"data:image/png;base64," + invite.png} alt={tr("One IDE 一次性配对二维码")} />
+			<img
+				srcSet={"data:image/png;base64," + invite.png + " 2x"}
+				alt={tr("One IDE 一次性配对二维码")}
+			/>
 			<div>
 				<h3 aria-live="polite">
 					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}

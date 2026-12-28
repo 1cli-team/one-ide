@@ -374,7 +374,9 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		}
 		nonce := rand.Text()
 		code := "oneide:1:" + m.server.Addr + ":" + m.pin + ":" + nonce
-		png, err := qrcode.Encode(code, qrcode.Medium, 360)
+		// A negative size fixes the pixels per module, including the quiet zone.
+		// The desktop displays the PNG at 2x density (four CSS pixels per module).
+		png, err := qrcode.Encode(code, qrcode.Medium, -8)
 		if err != nil {
 			return nil, err
 		}

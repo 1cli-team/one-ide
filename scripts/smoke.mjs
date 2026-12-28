@@ -433,14 +433,39 @@ async function pairFromCamera(exchange) {
       );
     tap(await workspace());
     await control("没有子目录");
+    // The desktop can switch shares while a phone is still inside a folder.
+    const nextRoot = join(work, "Shared again");
+    mkdirSync(join(nextRoot, folder), { recursive: true });
+    await request("/mobile/access", { id: devices[0].id, root: nextRoot });
+    await control("电脑已更换共享目录，请重新选择");
+    tap(await control("重新选择"));
+    tap(await workspace());
+    await control("没有子目录");
     back();
     await workspace();
     back();
-    await control("新建项目");
+    tap(await control("新建项目"));
+    const draft = "phoneDraft";
+    const titleInput = (node) =>
+      node.includes('package="' + pkg + '"') && node.includes('class="android.widget.EditText"');
+    tap(await waitForControl("project name", titleInput));
+    shell("input", "text", draft);
+    const draftVisible = () =>
+      waitForControl("project draft", (node) => titleInput(node) && node.includes(draft));
+    await draftVisible();
+    await request("/mobile/access", { id: devices[0].id, root: "" });
+    await control("电脑已停止共享目录，请在电脑上重新授权。");
+    await request("/mobile/access", { id: devices[0].id, root });
+    await control("电脑已更换共享目录，请重新选择");
+    await draftVisible();
+    tap(await control("选择目录", true));
+    await workspace();
+    tap(await control("选择此目录", true));
+    await draftVisible();
+    tap(await control("关闭", true));
+    await control("打开项目");
     assert.equal((await request("/state")).projects.length, 0);
-    console.log(
-      "Android reconnected, browsed the granted folder and backed out without opening a project",
-    );
+    console.log("Android reconnected, reselected a changed share and retained its project draft");
     await request("/mobile/revoke", { id: devices[0].id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log(
@@ -835,13 +860,39 @@ try {
   assert.equal(badName.status, 400);
   assert.match(JSON.parse(badName.data).error, /项目名称只能以字母或数字开头/);
   const project = (
-    await phoneAPI("/projects/create", { title: "workspace", path: "", template: "empty-app" })
+    await phoneAPI("/projects/create", {
+      title: "workspace",
+      path: "",
+      template: "empty-app",
+      expectedRoot: granted.root,
+    })
   ).id;
   const path = join(home, "workspace");
   assert.ok(existsSync(join(path, "one.manifest.toml")));
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
   assert.ok((await phoneAPI("/projects/folders?path=workspace%2Fapps")).includes("app"));
-  assert.equal((await phoneAPI("/projects/open", { path: "workspace" })).id, project);
+  // Keep the selection tied to the shared folder even before the next phone sync.
+  const selection = { path: "workspace", expectedRoot: granted.root };
+  const alternateRoot = join(work, "项目 + #2");
+  mkdirSync(join(alternateRoot, selection.path), { recursive: true });
+  await request("/mobile/access", { id: deviceID, root: alternateRoot });
+  const stale = [
+    await androidRequest("/projects/folders?" + new URLSearchParams(selection)),
+    await androidRequest("/projects/open", selection),
+    await androidRequest("/projects/create", { ...selection, title: "outdated" }),
+  ];
+  for (const response of stale) {
+    assert.equal(response.status, 400);
+    assert.equal(JSON.parse(response.data).error, "电脑已更换共享目录，请重新选择");
+  }
+  assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated")));
+  assert.equal((await request("/state")).projects.length, 1);
+  const { mobile } = await phoneAPI("/state");
+  const currentFolders = "/projects/folders?" + new URLSearchParams({ expectedRoot: mobile.root });
+  assert.ok((await phoneAPI(currentFolders)).includes(selection.path));
+  await request("/mobile/access", { id: deviceID, root: home });
+  assert.equal((await phoneAPI("/projects/open", selection)).id, project);
+  console.log("Changing desktop shares did not redirect a pending phone selection");
   assert.equal((await request("/projects/open", { path })).id, project);
   const tree = await phoneAPI("/projects/tree?project=" + project);
   assert.ok(tree.some((f) => f.folder && f.name === "apps"));

@@ -555,7 +555,8 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 		if phone == nil {
 			err = errors.New("仅用于手机选择项目目录")
 		} else {
-			data, err = phone.folders(r.URL.Query().Get("path"))
+			q := r.URL.Query()
+			data, err = phone.folders(q.Get("path"), q.Get("expectedRoot"))
 		}
 	case "GET /turns/trace":
 		data, err = a.trajectory(r.URL.Query().Get("goal"), r.URL.Query().Get("turn"))
@@ -590,7 +591,7 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 				return
 			}
 			if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
-				req.Path, err = phone.projectPath(req.Path)
+				req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
 			}
 			if err == nil {
 				data, err = a.change(r.Context(), r.URL.Path, req)
@@ -615,6 +616,7 @@ type input struct {
 	QuoteStart                                                                                 *int
 	Commands                                                                                   *bool
 	ReplaceAddress                                                                             string
+	ExpectedRoot                                                                               string
 	Root                                                                                       *string
 	Execution                                                                                  *execution
 	Attachments                                                                                []fileUpload

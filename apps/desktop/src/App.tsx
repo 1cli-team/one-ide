@@ -107,9 +107,9 @@ export default function App() {
 		setList(true);
 	};
 	const pick = useMutation({
-		mutationFn: async (remote?: string) => {
-			const path = remote ?? (await open({ directory: true }));
-			if (path !== null) selectProject((await api("/projects/open", { path })).id);
+		mutationFn: async (remote?: { path: string; expectedRoot: string }) => {
+			const destination = remote ?? { path: await open({ directory: true }) };
+			if (destination.path !== null) selectProject((await api("/projects/open", destination)).id);
 		},
 	});
 	const openProject = () => (phone ? show("open") : pick.mutate());
@@ -123,7 +123,8 @@ export default function App() {
 		setEditingGoalId("");
 	};
 	const d = state.data;
-	const root = d?.mobile?.root;
+	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
+	const root = phone ? (d?.mobile?.root ?? "") : undefined;
 	const mayAdd = !phone || !!root;
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
@@ -524,12 +525,14 @@ export default function App() {
 						/>
 					</Reveal>
 				)}
-				{modal === "open" && root && (
-					<FolderPicker key={root} root={root} close={close} choose={(path) => pick.mutate(path)} />
+				{modal === "open" && root !== undefined && (
+					<FolderPicker
+						root={root}
+						close={close}
+						choose={(path) => pick.mutate({ path, expectedRoot: root })}
+					/>
 				)}
-				{modal === "create" && mayAdd && (
-					<ProjectForm key={root} root={root} close={close} select={selectProject} />
-				)}
+				{modal === "create" && <ProjectForm root={root} close={close} select={selectProject} />}
 
 				{current && (modal === "goal" || (modal === "edit" && editingGoal)) && (
 					<GoalForm

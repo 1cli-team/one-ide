@@ -44,6 +44,8 @@
 
 在手机协议中，项目路径、授权根目录和目标工作目录统一以 `/` 分隔。Windows 的盘符与共享路径前缀保留。手机选项目时提交相对授权根目录的路径，指定目标工作目录时提交项目内的绝对路径。服务负责按电脑系统转换分隔符、校验目录和保存执行配置。
 
+安卓浏览、打开或新建项目时，将选址时快照中的 `mobile.root` 作为 `expectedRoot` 传入，浏览用查询参数，打开和新建用 JSON 字段。电脑先核对当前授权目录，目录已更换时返回 400 并要求重新选择。路径始终基于电脑保存的授权目录解析。旧客户端省略此字段时沿用原行为。
+
 POST /mobile/access 按设备 id 独立更新 root 或 commands，省略的项保持原值。新增设备默认为空目录和关闭命令。手机 GET /state 返回当前设备的 mobile 权限。GET /projects/folders 和 POST /projects/{create,open} 的 path 相对 root，拒绝越界和符号链接。创建前校验模板 ID。commands 控制已打开项目的 tasks、run、stop 和 runs 接口，输出在内存中每条命令保留最后 32 KiB。这两项权限不限制 Agent 自身的工作区权限。
 
 工作区状态通过 GET /state 查询，GET /events 只发送变更通知。写操作使用带 Bearer 认证的 POST 请求。没有独立的任务队列或运行历史表。Agent 安装状态从应用私有目录读取。

@@ -27,6 +27,7 @@ final class Desktop implements AutoCloseable {
     private static final MediaType JSON = MediaType.get("application/json");
     private final HttpUrl endpoint;
     private final OkHttpClient reads;
+    private final OkHttpClient snapshots;
     private final OkHttpClient writes;
     private final String token;
     private volatile boolean closed;
@@ -45,8 +46,10 @@ final class Desktop implements AutoCloseable {
                 .followRedirects(false).followSslRedirects(false)
                 .connectTimeout(8, TimeUnit.SECONDS).readTimeout(120, TimeUnit.SECONDS)
                 .build();
-        // Share the pool and dispatcher. A GET can recover a stale socket after
-        // desktop restart. Never replay an invitation or mutation on failure.
+        // A silent socket must not stall foreground polling for the full file
+        // transfer timeout. Limit idle reads, not the size or duration of a snapshot.
+        snapshots = reads.newBuilder().readTimeout(12, TimeUnit.SECONDS).build();
+        // Share the pool and dispatcher. Never replay an invitation or mutation.
         writes = reads.newBuilder().retryOnConnectionFailure(false).build();
     }
 
@@ -90,7 +93,8 @@ final class Desktop implements AutoCloseable {
         // Let the desktop check access before pulling the first file chunk from WebView.
         if (body instanceof UploadBody) request.header("Expect", "100-continue");
         if (body != null) request.post(body);
-        return (body == null ? reads : writes).newCall(request.build()).execute();
+        OkHttpClient client = body != null ? writes : "/state".equals(url.encodedPath()) ? snapshots : reads;
+        return client.newCall(request.build()).execute();
     }
 
     // The caller owns the stream. Only raster images may enter the WebView origin.

@@ -368,6 +368,8 @@ async function pairFromCamera(exchange) {
     const folder = "Demo workspace";
     mkdirSync(join(root, folder), { recursive: true });
     await request("/mobile/access", { id: devices[0].id, root, commands: true });
+    await control("打开项目");
+    console.log("Android received the folder grant before going offline");
     // Only change connectivity inside this disposable emulator. The foreground
     // workspace should report an outage even when WebView reports offline.
     await request("/mobile/invite", {});

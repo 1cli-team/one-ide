@@ -3,7 +3,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { FolderPicker, remotePath } from "../phone/FolderPicker";
+import { FolderPicker, remotePath, sharedFolderIssue } from "../phone/FolderPicker";
 import { Choice, Button, Problem, Sheet } from "../ui";
 
 export function ProjectForm({
@@ -16,7 +16,8 @@ export function ProjectForm({
 	select: (id: string) => void;
 }) {
 	const [title, setTitle] = useState("");
-	const [path, setPath] = useState("");
+	const [destination, setDestination] = useState({ expectedRoot: root, path: "" });
+	const issue = sharedFolderIssue(root, destination.expectedRoot);
 	const [choosing, setChoosing] = useState(false);
 	const [template, choose] = useState("");
 	const [pickError, setPickError] = useState<unknown>();
@@ -25,9 +26,14 @@ export function ProjectForm({
 		queryFn: () => api<{ templates: { id: string; name: string }[] }>("/templates"),
 	});
 	const save = useMutation({
-		mutationFn: (name: string) => api("/projects/create", { title: name, path, template }),
+		mutationFn: (name: string) =>
+			api("/projects/create", { title: name, ...destination, template }),
 	});
-	const canSubmit = !!title.trim() && (!!root || !!path.trim());
+	const canSubmit = !issue && !!title.trim() && (!!root || !!destination.path.trim());
+	function setPath(path: string) {
+		setDestination({ expectedRoot: root, path });
+		if (save.isError) save.reset();
+	}
 	return (
 		<Sheet
 			title={tr("新建项目")}
@@ -62,8 +68,8 @@ export function ProjectForm({
 					{tr("保存位置")}
 					<div className="line">
 						<input
-							value={root ? remotePath(root, path) : path}
-							readOnly={!!root}
+							value={issue ? "" : root ? remotePath(root, destination.path) : destination.path}
+							readOnly={root !== undefined}
 							required
 							placeholder={tr("父目录")}
 							onChange={(e) => setPath(e.target.value)}
@@ -71,9 +77,10 @@ export function ProjectForm({
 						<button
 							type="button"
 							className="secondary"
+							disabled={root === "" || save.isPending}
 							onClick={async () => {
 								setPickError(undefined);
-								if (root) return setChoosing(true);
+								if (root !== undefined) return setChoosing(true);
 								try {
 									const v = await open({ directory: true });
 									if (v) setPath(v);
@@ -103,14 +110,14 @@ export function ProjectForm({
 						</Button>
 					)}
 				</div>
-				<Problem error={pickError || save.error || templates.error} />
+				<Problem error={issue || pickError || save.error || templates.error} />
 				<footer>
 					<Button type="submit" className="primary" busy={save.isPending} disabled={!canSubmit}>
 						{tr("创建项目")}
 					</Button>
 				</footer>
 			</form>
-			{root && choosing && (
+			{root !== undefined && choosing && (
 				<FolderPicker root={root} close={() => setChoosing(false)} choose={setPath} />
 			)}
 		</Sheet>

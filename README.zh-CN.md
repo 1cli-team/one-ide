@@ -40,7 +40,9 @@ One IDE 用 **项目 → 目标 → 轮次** 组织跨越数天甚至数周的�
 
 ## 下载
 
-[Windows x64](apps/desktop/README.md#windows-x64) 和 [Android 10 及以上](apps/android/README.md) 可从源码构建。下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
+[Windows x64 和 Android 10 及以上](apps/desktop/README.md#windows-x64) 可在 Windows 上运行 `one run windows-preview` 生成同版本的安装程序和 APK。维护者也可以[手动运行工作流](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml)，勾选保留试用包和校验值，供下载七天。电脑和手机上请分别打开 **One IDE Preview** 并单独配对。Windows 试用版使用独立数据库，安卓试用版使用构建机的开发签名。
+
+下方 Mac 预览版已包含安卓配对修复。如果「设置 → 手机连接」提示旧证书，更新前请先查看[配对说明](apps/android/README.md#连接和授权)。
 
 [**0.6.0 预览版 4 · 构建 20**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4) · [SHA-256 校验值](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/SHA256SUMS) · [全部版本](https://github.com/1cli-team/one-ide/releases)
 
@@ -121,6 +123,8 @@ one run setup
 | `one run windows-cli` | 在 Windows 或 macOS 上校验并提取 Windows x64 版 One CLI 和 mise 许可 |
 | `one run android-check` | Android Lint |
 | `one run android-package` | 安卓未签名发布包 |
+| `one run android-preview` | 可安装的安卓试用包，应用标识独立，关闭调试 |
+| `one run windows-preview` | 在装有两端工具链的 Windows x64 上生成 NSIS 安装程序、安卓试用包和校验值，输出到 `dist/<版本>-<构建号>/windows-android/` |
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 DMG、未签名 IPA、模拟器 ZIP 和校验值 |
 | `one run release` | 本地试用 DMG 和适用于已注册设备的开发签名 IPA，需要 Apple Development 身份 |
 

@@ -3,19 +3,68 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
-import { Action, Button, Choice, date, Problem, Reveal } from "../ui";
+import { Action, Button, Choice, date, Problem, Reveal, Sheet } from "../ui";
 
 type Status = {
 	hosts: string[];
+	adapters?: Record<string, string[]>;
 	running: boolean;
 	retrying: boolean;
 	inviting: boolean;
 	legacyCertificate: boolean;
 	address: string;
 	problem: string;
-	devices: { id: string; name: string; created: number; root: string; commands: number }[];
+	devices: {
+		id: string;
+		name: string;
+		pairingRef?: string;
+		created: number;
+		root: string;
+		commands: number;
+	}[];
 };
 type Invitation = { png: string; code: string; expires: number };
+type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
+
+function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
+	const [copy, setCopy] = useState<"copied" | "failed">();
+	useEffect(() => {
+		if (copy !== "copied") return;
+		const timer = window.setTimeout(() => setCopy(undefined), 2500);
+		return () => window.clearTimeout(timer);
+	}, [copy]);
+
+	async function copyDetails() {
+		try {
+			await navigator.clipboard.writeText(invite.code);
+			setCopy("copied");
+		} catch {
+			setCopy("failed");
+		}
+	}
+
+	return (
+		<div className="pairing line">
+			<img
+				srcSet={"data:image/png;base64," + invite.png + " 2x"}
+				alt={tr("One IDE 一次性配对二维码")}
+			/>
+			<div>
+				<h3 aria-live="polite">
+					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
+				</h3>
+				<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
+				<div className="actions">
+					<button className="secondary" onClick={copyDetails}>
+						{tr("复制配对信息")}
+					</button>
+					<button onClick={cancel}>{tr("取消配对")}</button>
+				</div>
+				{copy === "failed" && <Problem error={tr("无法复制，请直接扫码")} />}
+			</div>
+		</div>
+	);
+}
 
 function network(ip: string) {
 	const [first, second] = ip.split(".").map(Number);
@@ -23,83 +72,281 @@ function network(ip: string) {
 	return first === 127 ? "仅模拟器" : "局域网";
 }
 
-export function MobileSettings({ active }: { active: boolean }) {
+function ConnectionForm({
+	data,
+	busy,
+	start,
+	refresh,
+}: {
+	data: Status;
+	busy: boolean;
+	start: (settings: StartConnection) => void;
+	refresh: () => void;
+}) {
 	const [selected, select] = useState("");
 	const [port, setPort] = useState<string>();
 	const [advanced, setAdvanced] = useState(false);
-	const [invite, setInvite] = useState<Invitation>();
-	const [copyError, setCopyError] = useState<unknown>();
-	const status = useQuery({
-		queryKey: ["mobile"],
-		enabled: active || !!invite,
-		queryFn: () => api<Status>("/mobile"),
-		refetchInterval: (query) => (invite || query.state.data?.retrying ? 1500 : false),
-	});
-	const data = status.data;
-	const [saved, previous] = data?.address.split(":") ?? [];
-	const hosts = data?.hosts ?? [];
+	const [replacement, setReplacement] = useState<{ path: string; replaceAddress: string }>();
+	const [saved, previous] = data.address.split(":");
+	const { hosts } = data;
+	const paired = data.devices.length > 0;
+	// A temporary network change must not select a different endpoint for paired phones.
 	const host =
 		selected ||
-		(hosts.includes(saved)
+		(paired || hosts.includes(saved)
 			? saved
 			: hosts.find((h) => network(h) === "虚拟网络") ||
 				hosts.find((h) => network(h) === "局域网") ||
 				hosts[0] ||
 				"");
+	const unavailable = !!host && !hosts.includes(host);
+	const options = hosts.map((ip) => {
+		const kind = network(ip);
+		const name = kind === "仅模拟器" ? tr(kind) : data.adapters?.[ip]?.join(", ") || tr(kind);
+		return { value: ip, label: ip + " · " + name };
+	});
+	if (unavailable) options.unshift({ value: host, label: tr("%@（暂不可用）", host) });
 	const number = port ?? previous ?? "7347";
-	const address = host ? host + ":" + number : "";
-	const validPort = /^\d+$/.test(number) && Number(number) >= 1024 && Number(number) <= 65535;
-	const manage = useMutation({
-		mutationFn: async (action: "start" | "stop" | "invite" | "cancel" | "pair") => {
-			revoke.reset();
-			access.reset();
-			if (action === "pair") {
-				await api("/mobile/start", { path: address });
-				return api<Invitation>("/mobile/invite", {});
-			}
-			return api<Invitation | null>("/mobile/" + action, { path: address });
-		},
-		onError: () => status.refetch(),
-		onSuccess: async (result) => {
-			await status.refetch();
-			setAdvanced(false);
-			setInvite(result ?? undefined);
-			setCopyError(null);
-		},
-	});
-	const revoke = useMutation({
-		mutationFn: (id: string) => {
-			manage.reset();
-			access.reset();
-			return api("/mobile/revoke", { id });
-		},
-		onSuccess: () => status.refetch(),
-	});
+	const portNumber = Number(number);
+	const address = host + ":" + portNumber;
+	const validPort = /^\d+$/.test(number) && portNumber >= 1024 && portNumber <= 65535;
+	const changing = paired && (host !== saved || portNumber !== Number(previous));
+	const canStart = !!host && !unavailable && validPort;
+
+	function reset() {
+		select("");
+		setPort(undefined);
+		setReplacement(undefined);
+	}
+	return (
+		<>
+			<form
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (busy || !canStart) return;
+					if (changing) setReplacement({ path: address, replaceAddress: data.address });
+					else start({ path: address, pair: !paired });
+				}}
+			>
+				<div className="line">
+					<div className="hostSelect" title={options.find((o) => o.value === host)?.label}>
+						<Choice label={tr("监听地址")} value={host} onChange={select} options={options} />
+					</div>
+					<Action name="options" label={tr("连接选项")} run={() => setAdvanced(!advanced)} />
+					<Button type="submit" className="primary" busy={busy} disabled={!canStart}>
+						{changing ? tr("更换连接…") : paired ? tr("开启连接") : tr("开启并配对")}
+					</Button>
+				</div>
+				<Reveal open={advanced || !validPort || unavailable}>
+					<div className="line mobileOptions">
+						<label className="line">
+							{tr("端口")}
+							<input
+								className="mobilePort"
+								type="text"
+								inputMode="numeric"
+								aria-label={tr("手机连接端口")}
+								aria-invalid={!validPort}
+								required
+								value={number}
+								onChange={(e) => setPort(e.target.value)}
+							/>
+						</label>
+						<Action
+							name="regenerate"
+							label={tr("刷新网络地址")}
+							run={() => {
+								select("");
+								refresh();
+							}}
+						/>
+						<small>
+							{!validPort
+								? tr("端口请输入 1024 至 65535 之间的整数。")
+								: unavailable
+									? tr("请接入原网络后刷新地址，或手动选择其他地址。")
+									: tr("远程连接时，两端需接入同一私有网络，如 Tailscale。")}
+						</small>
+					</div>
+				</Reveal>
+			</form>
+			{replacement && (
+				<Sheet title={tr("更换手机连接？")} close={() => setReplacement(undefined)}>
+					<p>{tr("从 %@ 更换为 %@。", replacement.replaceAddress, replacement.path)}</p>
+					<p>{tr("所有手机都需要重新配对，项目目录和命令权限将重置。电脑上的项目不受影响。")}</p>
+					<footer>
+						<button onClick={reset}>{tr("保留原设置")}</button>
+						<Button
+							className="danger"
+							busy={busy}
+							onClick={() => {
+								setReplacement(undefined);
+								start({ ...replacement, pair: true });
+							}}
+						>
+							{tr("更换并配对")}
+						</Button>
+					</footer>
+				</Sheet>
+			)}
+		</>
+	);
+}
+
+function PairedDevice({
+	device,
+	refresh,
+}: {
+	device: Status["devices"][number];
+	refresh: () => Promise<unknown>;
+}) {
+	const { id, name, pairingRef, root, commands } = device;
+	const identity = "device-" + id;
+	const label = pairingRef ? name + " (" + tr("配对编号 %@", pairingRef) + ")" : name;
+	const [confirm, setConfirm] = useState<"enable" | "revoke">();
 	const access = useMutation({
-		mutationFn: async ({
-			device,
-			action,
-		}: {
-			device: Status["devices"][number];
-			action: "folder" | "clear" | "toggle";
-		}) => {
-			manage.reset();
-			revoke.reset();
-			if (action === "toggle") {
-				await api("/mobile/access", { id: device.id, commands: !device.commands });
-				return;
-			}
-			const root =
+		mutationFn: async (action: "folder" | "clear" | "enable" | "disable" | "revoke") => {
+			if (action === "revoke") return api("/mobile/revoke", { id });
+			if (action === "enable" || action === "disable")
+				return api("/mobile/access", { id, commands: action === "enable" });
+			const folder =
 				action === "clear"
 					? ""
 					: await open({
 							directory: true,
-							defaultPath: device.root || undefined,
-							title: tr("允许这台手机在此目录内打开和新建项目"),
+							defaultPath: root || undefined,
+							title: tr("允许 %@ 在此目录内打开和新建项目", label),
 						});
-			if (root !== null) await api("/mobile/access", { id: device.id, root });
+			if (folder !== null) await api("/mobile/access", { id, root: folder });
 		},
-		onSuccess: () => status.refetch(),
+		onSuccess: refresh,
+	});
+	const busy = access.isPending;
+	const revoke = confirm === "revoke";
+	return (
+		<div className="pairedDevice" role="group" aria-labelledby={identity}>
+			<div className="line">
+				<div className="deviceIdentity" id={identity}>
+					<span className="clip" title={name}>
+						{name}
+					</span>
+					{pairingRef && <small>{tr("配对编号 %@", pairingRef)}</small>}
+				</div>
+				<small>{tr("%@ 配对", date(device.created))}</small>
+				<button
+					aria-label={tr("撤销 %@ 的访问权限", label)}
+					disabled={busy}
+					onClick={() => setConfirm("revoke")}
+				>
+					{tr("撤销访问")}
+				</button>
+			</div>
+			<div className="line">
+				<span className="clip" title={root}>
+					{root || tr("未授权项目目录")}
+				</span>
+				<button
+					className="secondary"
+					aria-describedby={identity}
+					disabled={busy}
+					onClick={() => access.mutate("folder")}
+				>
+					{root ? tr("更换目录") : tr("选择项目目录")}
+				</button>
+				{root && (
+					<button
+						aria-describedby={identity}
+						disabled={busy}
+						onClick={() => access.mutate("clear")}
+					>
+						{tr("移除目录")}
+					</button>
+				)}
+			</div>
+			{root && <small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>}
+			<div className="line">
+				<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
+				<button
+					type="button"
+					className="switch"
+					role="switch"
+					aria-label={tr("%@ 的命令权限", label)}
+					aria-checked={!!commands}
+					disabled={busy}
+					onClick={() => (commands ? access.mutate("disable") : setConfirm("enable"))}
+				>
+					<span />
+				</button>
+			</div>
+			<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
+			<Problem error={access.error} />
+			{confirm && (
+				<Sheet
+					title={revoke ? tr("撤销这台手机的访问权限？") : tr("允许运行命令和查看日志？")}
+					close={() => setConfirm(undefined)}
+				>
+					<p>
+						<strong>
+							<bdi>{name}</bdi>
+						</strong>
+					</p>
+					{pairingRef && <p>{tr("请核对手机上的配对编号 %@", pairingRef)}</p>}
+					<p>
+						{revoke
+							? tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。")
+							: tr("以当前电脑用户身份运行所有已打开项目的命令。")}
+					</p>
+					<footer>
+						<button onClick={() => setConfirm(undefined)}>{tr("取消")}</button>
+						<Button
+							className={revoke ? "danger" : "primary"}
+							busy={busy}
+							onClick={() => {
+								access.mutate(confirm);
+								setConfirm(undefined);
+							}}
+						>
+							{revoke ? tr("确认撤销") : tr("允许命令访问")}
+						</Button>
+					</footer>
+				</Sheet>
+			)}
+		</div>
+	);
+}
+
+export function MobileSettings({ active }: { active: boolean }) {
+	const [invite, setInvite] = useState<Invitation>();
+	const status = useQuery({
+		queryKey: ["mobile"],
+		enabled: active || !!invite,
+		queryFn: () => api<Status>("/mobile"),
+		refetchInterval: (query) => {
+			if (invite || query.state.data?.retrying) return 1500;
+			return query.state.data?.running ? 5000 : false;
+		},
+	});
+	const data = status.data;
+	const host = data?.address.split(":")[0] ?? "";
+	const adapters = data?.adapters?.[host]?.join(", ");
+	const manage = useMutation({
+		gcTime: 0,
+		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
+			if (typeof action === "string") return api<Invitation | null>("/mobile/" + action, {});
+			const { pair, ...settings } = action;
+			await api("/mobile/start", settings);
+			return pair ? api<Invitation>("/mobile/invite", {}) : null;
+		},
+		onError: async (_, action) => {
+			const { data } = await status.refetch();
+			// The live listener status owns the error until the address returns.
+			if ((action === "invite" || (typeof action !== "string" && action.pair)) && data?.retrying)
+				manage.reset();
+		},
+		onSuccess: async (result) => {
+			await status.refetch();
+			setInvite(result ?? undefined);
+		},
 	});
 	const invitingRef = useRef(false);
 	invitingRef.current = !!invite && !!data?.inviting;
@@ -126,9 +373,16 @@ export function MobileSettings({ active }: { active: boolean }) {
 					<div className="line">
 						<div className="networkStatus">
 							<h2 aria-live="polite">
-								{data.retrying ? tr("正在等待网络或端口恢复") : tr("%@已开启", tr(network(saved)))}
+								{data.retrying ? tr("正在等待网络或端口恢复") : tr("%@已开启", tr(network(host)))}
 							</h2>
 							<small>https://{data.address}</small>
+							{adapters && (
+								<small>
+									<bdi className="clip" title={adapters}>
+										{adapters}
+									</bdi>
+								</small>
+							)}
 						</div>
 						{data.running && (
 							<button
@@ -145,59 +399,16 @@ export function MobileSettings({ active }: { active: boolean }) {
 					</div>
 				) : (
 					data && (
-						<form
-							onSubmit={(e) => {
-								e.preventDefault();
-								if (!manage.isPending && validPort && hosts.includes(host))
-									manage.mutate(data.devices.length ? "start" : "pair");
-							}}
-						>
-							<div className="line">
-								<div className="hostSelect">
-									<Choice
-										label={tr("监听地址")}
-										value={host}
-										onChange={select}
-										options={hosts.map((ip) => ({ value: ip, label: tr(network(ip)) + "  " + ip }))}
-									/>
-								</div>
-								<Action name="options" label={tr("连接选项")} run={() => setAdvanced(!advanced)} />
-								<Button
-									type="submit"
-									className="primary"
-									busy={manage.isPending}
-									disabled={!hosts.includes(host) || !validPort}
-								>
-									{data.devices.length ? tr("开启连接") : tr("开启并配对")}
-								</Button>
-							</div>
-							<Reveal open={advanced || !validPort}>
-								<div className="line mobileOptions">
-									<label className="line">
-										{tr("端口")}
-										<input
-											className="mobilePort"
-											type="number"
-											min="1024"
-											max="65535"
-											required
-											value={number}
-											onChange={(e) => setPort(e.target.value)}
-										/>
-									</label>
-									<Action
-										name="regenerate"
-										label={tr("刷新网络地址")}
-										run={() => {
-											select("");
-											void status.refetch();
-										}}
-									/>
-									<small>{tr("远程连接时，两端需接入同一私有网络，如 Tailscale。")}</small>
-								</div>
-							</Reveal>
-						</form>
+						<ConnectionForm
+							data={data}
+							busy={manage.isPending}
+							start={manage.mutate}
+							refresh={() => void status.refetch()}
+						/>
 					)
+				)}
+				{data?.running && network(host) === "仅模拟器" && (
+					<small>{tr("连接真机时，请先关闭连接，再选择与手机同网的地址。")}</small>
 				)}
 				{data && (
 					<p className="muted">{tr("已配对的手机可查看全部项目、执行目标和批准 Agent 请求。")}</p>
@@ -211,100 +422,17 @@ export function MobileSettings({ active }: { active: boolean }) {
 							: tr("请关闭并重新开启连接以更新旧证书，再配对安卓手机。")}
 					</small>
 				)}
-				{!data?.running &&
-					!data?.retrying &&
-					!!data?.devices.length &&
-					data.address !== address && (
-						<small>{tr("更换地址或端口后，所有手机都需要重新配对。")}</small>
-					)}
 				{data?.problem && !data.retrying && (
 					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{invite && data?.inviting && (
-					<div className="pairing line">
-						<img src={"data:image/png;base64," + invite.png} alt={tr("One IDE 一次性配对二维码")} />
-						<div>
-							<h3>{tr("用手机上的 One IDE 扫码")}</h3>
-							<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
-							<div className="actions">
-								<button
-									className="secondary"
-									onClick={async () => {
-										try {
-											await navigator.clipboard.writeText(invite.code);
-											setCopyError(null);
-										} catch {
-											setCopyError(tr("无法复制，请直接扫码"));
-										}
-									}}
-								>
-									{tr("复制配对信息")}
-								</button>
-								<button onClick={() => manage.mutate("cancel")}>{tr("取消配对")}</button>
-							</div>
-						</div>
-					</div>
+					<PairingInvite invite={invite} cancel={() => manage.mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
-				{data?.devices.map((d) => (
-					<div className="pairedDevice" key={d.id}>
-						<div className="line">
-							<span className="clip">{d.name}</span>
-							<small>{tr("%@ 配对", date(d.created))}</small>
-							<button disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>
-								{tr("撤销访问")}
-							</button>
-						</div>
-						<div className="line">
-							<span className="clip" title={d.root}>
-								{d.root || tr("未授权项目目录")}
-							</span>
-							<button
-								className="secondary"
-								disabled={access.isPending}
-								onClick={() => access.mutate({ device: d, action: "folder" })}
-							>
-								{d.root ? tr("更换目录") : tr("选择项目目录")}
-							</button>
-							{d.root && (
-								<button
-									disabled={access.isPending}
-									onClick={() => access.mutate({ device: d, action: "clear" })}
-								>
-									{tr("移除目录")}
-								</button>
-							)}
-						</div>
-						{d.root && (
-							<small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>
-						)}
-						<div className="line">
-							<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
-							<button
-								type="button"
-								className="switch"
-								role="switch"
-								aria-label={tr("%@ 的命令权限", d.name)}
-								aria-checked={!!d.commands}
-								disabled={access.isPending}
-								onClick={() => access.mutate({ device: d, action: "toggle" })}
-							>
-								<span />
-							</button>
-						</div>
-						<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
-					</div>
+				{data?.devices.map((device) => (
+					<PairedDevice key={device.id} device={device} refresh={() => status.refetch()} />
 				))}
-				<Problem
-					error={
-						status.error ||
-						manage.error ||
-						revoke.error ||
-						access.error ||
-						data?.problem ||
-						copyError
-					}
-				/>
+				<Problem error={status.error || manage.error || data?.problem} />
 			</div>
 		</div>
 	);

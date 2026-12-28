@@ -40,7 +40,9 @@ The **Execution log** keeps the findings and summary for each turn. Open **Proce
 
 ## Download
 
-[Windows x64](apps/desktop/README.md#windows-x64) and [Android 10+](apps/android/README.md) are available as source builds. The Mac download below includes the Android pairing fix. If **Settings → Phone** shows a legacy certificate, review the [pairing instructions](apps/android/README.md#连接和授权) before replacing it.
+For [Windows x64 and Android 10+](apps/desktop/README.md#windows-x64), build a matching installer and APK with `one run windows-preview` on Windows. Maintainers can also [run the workflow](https://github.com/1cli-team/one-ide/actions/workflows/windows.yml) manually and opt in to keeping the two packages and checksums for seven days. Open **One IDE Preview** on both devices and pair them separately. The Windows preview uses its own database. The Android preview uses the build machine’s development signature.
+
+The Mac download below includes the Android pairing fix. If **Settings → Phone** shows a legacy certificate, review the [pairing instructions](apps/android/README.md#连接和授权) before replacing it.
 
 [**0.6.0 Preview 4 · build 20**](https://github.com/1cli-team/one-ide/releases/tag/v0.6.0-preview.4) · [SHA-256 checksums](https://github.com/1cli-team/one-ide/releases/download/v0.6.0-preview.4/SHA256SUMS) · [All releases](https://github.com/1cli-team/one-ide/releases)
 
@@ -121,6 +123,8 @@ The first desktop build compiles MemoryH and, on macOS, llama.cpp. Development d
 | `one run windows-cli` | Prepare the checksum-verified Windows x64 One CLI and mise license on Windows or macOS |
 | `one run android-check` | Android Lint |
 | `one run android-package` | Unsigned release APK |
+| `one run android-preview` | Installable, non-debuggable Android trial APK with a separate application ID |
+| `one run windows-preview` | On Windows x64 with both toolchains, create an NSIS installer, Android trial APK and SHA256SUMS in `dist/<version>-<build>/windows-android/` |
 | `one run release-preview` | DMG, unsigned IPA, simulator ZIP and checksums in `dist/<version>-<build>/preview/` |
 | `one run release` | Local DMG and development-signed IPA for registered devices. Requires an Apple Development identity. |
 

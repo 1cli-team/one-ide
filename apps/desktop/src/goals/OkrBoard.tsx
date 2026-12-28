@@ -1,6 +1,7 @@
 import type { Entry, ExecutionTurn, Goal, KeyResult, OkrTarget } from "../api";
 import { language, tr } from "../i18n";
 import { Action } from "../ui";
+import { useCommentDrafts } from "./CommentDrafts";
 import type { CommentTarget } from "./Turn";
 
 const conclusions = { progress: "进展", decision: "取舍", nextFocus: "下一步" } as const;
@@ -43,6 +44,18 @@ function latestSummary(turns: ExecutionTurn[]) {
 		const last = [...(t.events ?? [])].reverse().find((e) => e.kind === "summary" && e.text.trim());
 		if (last) return { turn: t.turn, text: last.text };
 	}
+}
+
+function ClearedDraft({ id, comment }: { id: string; comment: (target: CommentTarget) => void }) {
+	const [drafts] = useCommentDrafts();
+	const draft = drafts[id];
+	if (!draft || (!draft.body.trim() && !draft.files.length)) return null;
+	const resume = draft.okrTarget ? { okrTarget: draft.okrTarget } : { detachedDraft: id };
+	return (
+		<button type="button" className="okrSource" onClick={() => comment({ turnId: "", ...resume })}>
+			{tr("继续草稿")}
+		</button>
+	);
 }
 
 export function OkrBoard({
@@ -120,7 +133,8 @@ export function OkrBoard({
 			{summary && (
 				<>
 					<div className="okrHeading">
-						<h2>{tr("当前现状")}</h2>
+						<h2>{board.summaryNeedsReview ? tr("上次摘要") : tr("当前现状")}</h2>
+						{board.summaryNeedsReview && <span>{tr("关键结果有更新")}</span>}
 						{source(summary.turn)}
 					</div>
 					{(["progress", "decision", "nextFocus"] as const).map((key) => {
@@ -130,7 +144,11 @@ export function OkrBoard({
 							<div key={key} id={anchorId(target)} className="okrFact" tabIndex={-1}>
 								<span className="okrLabel">{tr(conclusions[key])}</span>
 								<span>{text || "—"}</span>
-								{text && discuss(target)}
+								{text
+									? discuss(target)
+									: goal.status !== "archived" && (
+											<ClearedDraft id={anchorId(target)} comment={comment} />
+										)}
 							</div>
 						);
 					})}

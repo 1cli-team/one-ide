@@ -255,17 +255,19 @@ function TurnBody({
 			if (!measured || measured.quote !== popup.target.quote) clear();
 		};
 		const escape = (e: KeyboardEvent) => {
-			if (e.key === "Escape" && !isIMEEvent(e)) clear();
+			if (e.key !== "Escape" || e.defaultPrevented || isIMEEvent(e)) return;
+			e.preventDefault();
+			clear();
 		};
 		document.addEventListener("selectionchange", changed);
 		document.addEventListener("scroll", clear, true);
 		window.addEventListener("resize", clear);
-		window.addEventListener("keydown", escape);
+		document.addEventListener("keydown", escape);
 		return () => {
 			document.removeEventListener("selectionchange", changed);
 			document.removeEventListener("scroll", clear, true);
 			window.removeEventListener("resize", clear);
-			window.removeEventListener("keydown", escape);
+			document.removeEventListener("keydown", escape);
 		};
 	}, [popup]);
 

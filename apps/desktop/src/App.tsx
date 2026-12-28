@@ -280,6 +280,7 @@ export default function App() {
 				<Settings
 					agents={d.agents}
 					projects={d.projects}
+					mobile={d.mobile}
 					close={() => setSettings(false)}
 					backLabel={
 						modal === "goal"

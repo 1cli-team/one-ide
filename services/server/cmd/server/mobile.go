@@ -330,7 +330,7 @@ func (a *app) mobileStatus() (object, error) {
 		adapters[ip] = slices.Compact(names)
 	}
 	slices.Sort(hosts)
-	devices, err := a.rows("SELECT id,name,created,root,commands FROM mobile_devices ORDER BY created DESC")
+	devices, err := a.rows("SELECT id,name,created," + mobileAccessColumns + " FROM mobile_devices ORDER BY created DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -423,7 +423,7 @@ func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot
 	a.mu.Lock()
 	revision := a.revision
 	a.mu.Unlock()
-	view := fmt.Sprintf("%s:%q:%t:%q:%t", revision, project, overview, access.Root, access.Commands)
+	view := fmt.Sprintf("%s:%q:%t:%q:%q:%t", revision, project, overview, access.PairingRef, access.Root, access.Commands)
 	digest := sha256.Sum256([]byte(view))
 	access.Revision = base64.RawURLEncoding.EncodeToString(digest[:])
 	access.Multipart = true
@@ -461,8 +461,8 @@ func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAcc
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	digest := sha256.Sum256([]byte(token))
 	var phone mobileAccess
-	const query = "SELECT root,commands FROM mobile_devices WHERE digest=?"
-	if !ok || a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.Root, &phone.Commands) != nil {
+	const query = "SELECT " + mobileAccessColumns + " FROM mobile_devices WHERE digest=?"
+	if !ok || a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.PairingRef, &phone.Root, &phone.Commands) != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil
 	}

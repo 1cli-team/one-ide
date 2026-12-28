@@ -7,12 +7,16 @@ import (
 	"slices"
 )
 
-// Only the loopback desktop endpoint can change these grants.
+// Both settings screens use a short prefix of the per-pairing ID for display.
+// Only the desktop receives the full ID used to change grants.
+const mobileAccessColumns = "substr(id,1,8) AS pairingRef,root,commands"
+
 type mobileAccess struct {
-	Root      string `json:"root"`
-	Commands  bool   `json:"commands"`
-	Revision  string `json:"revision,omitempty"`
-	Multipart bool   `json:"multipart,omitempty"`
+	PairingRef string `json:"pairingRef"`
+	Root       string `json:"root"`
+	Commands   bool   `json:"commands"`
+	Revision   string `json:"revision,omitempty"`
+	Multipart  bool   `json:"multipart,omitempty"`
 }
 
 func (a *app) setMobileAccess(p input) error {

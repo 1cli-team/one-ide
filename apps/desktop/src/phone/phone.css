@@ -34,11 +34,17 @@
 .phoneStatus .problem {
 	max-width: var(--sheet-width-md);
 }
-.pairedComputer {
+.pairedComputer,
+.phoneAccess {
 	display: grid;
 	gap: var(--gap-tight);
 }
-.pairedComputer bdi {
+.phoneAccess {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+.pairedComputer bdi,
+.phoneAccess bdi {
 	color: var(--ink-secondary);
 	font-variant-numeric: tabular-nums;
 	user-select: text;

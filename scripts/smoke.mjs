@@ -194,6 +194,11 @@ function prepareAndroid() {
   };
 }
 
+function pairingLabel(device) {
+  assert.match(device.pairingRef, /^[A-Z2-7]{8}$/);
+  return english.messages["配对编号 %@"].replace("%@", device.pairingRef);
+}
+
 async function pairFromCamera(exchange) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
@@ -272,6 +277,16 @@ async function pairFromCamera(exchange) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
+  async function checkNewPairing(device) {
+    tap(await control("设置"));
+    const label = pairingLabel(device);
+    await waitForControl(
+      "matching pairing ID",
+      (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
+    );
+    await control("未授权项目目录");
+    await control("未授权运行命令和查看日志");
+  }
 
   // Insert text into the focused password field of the disposable debug APK.
   // Keep the invitation out of adb arguments, logs and the Android clipboard.
@@ -364,12 +379,19 @@ async function pairFromCamera(exchange) {
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
     assert.equal(devices[0].name, "Android");
+    await checkNewPairing(devices[0]);
     const root = join(work, "Phone projects");
     const folder = "Demo workspace";
     mkdirSync(join(root, folder), { recursive: true });
     await request("/mobile/access", { id: devices[0].id, root, commands: true });
+    await control("已允许运行命令和查看日志");
+    await waitForControl(
+      "granted project folder",
+      (node) => node.includes('package="' + pkg + '"') && node.includes(root),
+    );
+    back();
     await control("打开项目");
-    console.log("Android received the folder grant before going offline");
+    console.log("Android matched the desktop pairing ID and showed live folder and command grants");
     // Only change connectivity inside this disposable emulator. The foreground
     // workspace should report an outage even when WebView reports offline.
     await request("/mobile/invite", {});
@@ -448,10 +470,13 @@ async function pairFromCamera(exchange) {
     await control("设置");
     const [replacement] = fresh.devices;
     assert.notEqual(replacement.id, devices[0].id);
+    assert.notEqual(replacement.pairingRef, devices[0].pairingRef);
     assert.equal(replacement.name, "Android");
     assert.equal(replacement.root, "");
     assert.equal(replacement.commands, 0);
     assert.equal(fresh.inviting, false);
+    await checkNewPairing(replacement);
+    back();
     console.log("Manual pairing after removal created a new device without the old permissions");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
@@ -467,7 +492,7 @@ async function pairFromCamera(exchange) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-function openPhoneSettings() {
+function openPhoneSettings(device) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -493,6 +518,9 @@ function openPhoneSettings() {
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
+      $label = [Console]::ReadLine()
+      if (!$label) { throw 'Missing pairing ID label' }
+      $null = Wait-Control $label
       $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
@@ -529,11 +557,12 @@ function openPhoneSettings() {
       WEBVIEW2_USER_DATA_FOLDER: join(profile, "WebView2"),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    stdio: "inherit",
+    input: pairingLabel(device) + "\n",
+    stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });
   console.log(
-    "Windows WebView2 showed the adapter and both phones, then created, copied and cancelled an invitation",
+    "Windows WebView2 showed both phones, the pairing ID and adapter, then created, copied and cancelled an invitation",
   );
   console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }
@@ -735,7 +764,8 @@ try {
   const iphone = JSON.parse(other.data).token;
   const { devices, adapters } = await request("/mobile");
   assert.ok(adapters[phoneHost]?.some((name) => name.length > 0));
-  const deviceID = devices.find((d) => d.name === "Android").id;
+  const androidDevice = devices.find((d) => d.name === "Android");
+  const deviceID = androidDevice.id;
   // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
   reserve.listen(0, phoneHost);
   await once(reserve, "listening");
@@ -754,7 +784,7 @@ try {
   }
   if (showDesktop) {
     await stopServer();
-    openPhoneSettings();
+    openPhoneSettings(androidDevice);
     await boot();
   }
   assert.equal((await request("/mobile")).address, address);
@@ -769,8 +799,15 @@ try {
   };
   const initial = await phoneAPI("/state");
   assert.equal(initial.mobile.multipart, true);
+  assert.equal(pairingLabel(initial.mobile), pairingLabel(androidDevice));
   const polling = "/state?since=" + initial.mobile.revision;
   assert.equal(await phoneAPI(polling), null);
+  const otherPhone = JSON.parse((await phone(polling, iphone)).data);
+  assert.equal(
+    pairingLabel(otherPhone.mobile),
+    pairingLabel(devices.find((d) => d.name === "iPhone")),
+  );
+  assert.notEqual(otherPhone.mobile.pairingRef, initial.mobile.pairingRef);
   assert.equal(
     (await androidRequest("/mobile/access", { id: deviceID, root: home, commands: true })).status,
     403,

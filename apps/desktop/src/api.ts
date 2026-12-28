@@ -120,7 +120,13 @@ export interface Entry {
 	attachments?: Attachment[];
 }
 export interface State {
-	mobile?: { root: string; commands: boolean; revision?: string; multipart?: boolean };
+	mobile?: {
+		pairingRef?: string;
+		root: string;
+		commands: boolean;
+		revision?: string;
+		multipart?: boolean;
+	};
 	projects: Project[];
 	project: string;
 	goals: Goal[];

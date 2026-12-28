@@ -14,7 +14,14 @@ type Status = {
 	legacyCertificate: boolean;
 	address: string;
 	problem: string;
-	devices: { id: string; name: string; created: number; root: string; commands: number }[];
+	devices: {
+		id: string;
+		name: string;
+		pairingRef?: string;
+		created: number;
+		root: string;
+		commands: number;
+	}[];
 };
 type Invitation = { png: string; code: string; expires: number };
 type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
@@ -334,9 +341,14 @@ export function MobileSettings({ active }: { active: boolean }) {
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((d) => (
-					<div className="pairedDevice" key={d.id}>
+					<div className="pairedDevice" key={d.id} role="group" aria-labelledby={"device-" + d.id}>
 						<div className="line">
-							<span className="clip">{d.name}</span>
+							<div className="deviceIdentity" id={"device-" + d.id}>
+								<span className="clip" title={d.name}>
+									{d.name}
+								</span>
+								{d.pairingRef && <small>{tr("配对编号 %@", d.pairingRef)}</small>}
+							</div>
 							<small>{tr("%@ 配对", date(d.created))}</small>
 							<button disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>
 								{tr("撤销访问")}

@@ -92,6 +92,9 @@ function prepareAndroid() {
     import com.google.zxing.*;
     import com.google.zxing.common.HybridBinarizer;
     import com.google.zxing.qrcode.QRCodeReader;
+    import java.awt.Rectangle;
+    import java.awt.Robot;
+    import java.awt.image.BufferedImage;
     import java.io.*;
     import java.security.DigestOutputStream;
     import java.security.MessageDigest;
@@ -103,15 +106,50 @@ function prepareAndroid() {
     import static java.nio.charset.StandardCharsets.UTF_8;
 
     class Phone {
+      static String decode(BufferedImage qr) throws Exception {
+        int w = qr.getWidth(), h = qr.getHeight();
+        var pixels = new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
+        return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText();
+      }
+
+      // Only the hosted Windows UI flow supplies a screen rectangle. Return the
+      // public pairing ID to UI Automation, never the pixels, invitation or token.
+      static void scanWindow(String[] args) throws Exception {
+        var bounds = new Rectangle(Integer.parseInt(args[2]), Integer.parseInt(args[3]),
+                                   Integer.parseInt(args[4]), Integer.parseInt(args[5]));
+        String code = decode(new Robot().createScreenCapture(bounds));
+        if (!code.startsWith("oneide:1:127.0.0.1:" + args[1] + ":"))
+          throw new AssertionError("Rendered code did not identify the temporary listener");
+        try (var desktop = new Desktop(Desktop.pair(code, "Android"))) {
+          var state = new JSONObject(desktop.request("/state", null).getString("data"));
+          var access = state.getJSONObject("mobile");
+          if (access.getBoolean("commands") || !access.getString("root").isEmpty())
+            throw new AssertionError("New phone inherited an existing grant");
+          System.out.println(access.getString("pairingRef"));
+          // The desktop lists the newly paired device on the next status refresh.
+          for (int i = 0; i < 60; i++) {
+            Thread.sleep(250);
+            int status = desktop.request("/state", null).getInt("status");
+            if (status == 401) return;
+            if (status != 200) throw new AssertionError("Unexpected phone status: " + status);
+          }
+          throw new AssertionError("Phone still had access after desktop revocation");
+        }
+      }
+
       public static void main(String[] args) throws Exception {
         ImageIO.setUseCache(false);
+        if (args.length == 6 && args[0].equals("--window")) {
+          scanWindow(args);
+          return;
+        }
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
         if (args.length > 0) {
           // The Pixel 5 emulator rotates and crops imagefile input. The portrait
           // viewfinder covers the left 540 pixels of a 1280-pixel square.
           var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
-          var frame = new java.awt.image.BufferedImage(1280, 1280, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+          var frame = new BufferedImage(1280, 1280, BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
@@ -125,10 +163,7 @@ function prepareAndroid() {
         }
         String png = in.readLine();
         if (png == null) return;
-        var qr = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
-        int w = qr.getWidth(), h = qr.getHeight();
-        var pixels = new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
-        String code = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText();
+        String code = decode(ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png))));
         String[] wrong = code.split(":");
         wrong[4] = (wrong[4].startsWith("A") ? "B" : "A") + wrong[4].substring(1);
         try {
@@ -606,7 +641,7 @@ async function pairFromCamera(exchange) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-function openPhoneSettings(device, otherAndroid) {
+function openPhoneSettings(device, otherAndroid, port) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -641,6 +676,47 @@ function openPhoneSettings(device, otherAndroid) {
         Start-Sleep -Milliseconds 250
       } while ([DateTime]::UtcNow -lt $deadline)
       throw 'Pairing countdown missing or stalled'
+    }
+    function Wait-PairingImage {
+      (Wait-Control 'Copy pairing details').SetFocus()
+      $image = Wait-Control 'One-time pairing code for One IDE'
+      $scroll = $null
+      if ($image.TryGetCurrentPattern([ScrollItemPattern]::Pattern, [ref]$scroll)) {
+        $scroll.ScrollIntoView()
+      }
+      $null = Wait-PairingTime (Wait-PairingTime 121)
+      $qr = $image.Current.BoundingRectangle
+      if ($image.Current.IsOffscreen -or $qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
+        throw 'Pairing QR code was missing or distorted in WebView2'
+      }
+      return $qr
+    }
+    function Scan-Invitation([int]$port) {
+      # UI Automation reports physical pixels. Keep the capture in the JVM,
+      # using just the QR element in the disposable preview window.
+      $qr = Wait-PairingImage
+      $rect = @([int]$qr.X, [int]$qr.Y, [int]$qr.Width, [int]$qr.Height)
+      $phone = [Diagnostics.Process]::new()
+      $phone.StartInfo.FileName = 'java'
+      $phone.StartInfo.Arguments = "-Dsun.java2d.uiScale=1 -cp phone/build/install/phone/lib/* dev.onecli.ide.Phone --window $port $rect"
+      $phone.StartInfo.UseShellExecute = $false
+      $phone.StartInfo.CreateNoWindow = $true
+      $phone.StartInfo.RedirectStandardOutput = $true
+      $null = $phone.Start()
+      try {
+        $reply = $phone.StandardOutput.ReadLineAsync()
+        if (!$reply.Wait(20000)) { throw 'Timed out scanning the WebView2 QR code' }
+        $id = $reply.Result
+        if (!$id -or $id -cnotmatch '^[A-Z2-7]{8}$') { throw 'Could not pair from the WebView2 QR code' }
+        (Wait-Control "Revoke access for Android (Pairing ID $id)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control "Check pairing ID $id on the phone"
+        (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        if (!$phone.WaitForExit(20000) -or $phone.ExitCode -ne 0) { throw 'Phone did not confirm revocation' }
+        Write-Output 'Android decoded the rendered WebView2 QR, matched the pairing ID and received 401 after revocation'
+      } finally {
+        if (!$phone.HasExited) { $phone.Kill() }
+        $phone.Dispose()
+      }
     }
     try {
       # Keep the regular app running while opening the paired preview.
@@ -701,18 +777,14 @@ function openPhoneSettings(device, otherAndroid) {
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
       $null = Wait-Control $loopback.Name
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $qr = (Wait-Control 'One-time pairing code for One IDE').Current.BoundingRectangle
-      if ($qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
-        throw 'Pairing QR code was missing or distorted in WebView2'
-      }
-      $initial = Wait-PairingTime 121
-      $null = Wait-PairingTime $initial
+      $null = Wait-PairingImage
       (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pairing details copied'
       Set-Clipboard -Value ' '
       (Wait-Control 'Generate new pairing code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Scan with One IDE on your phone'
-      $null = Wait-Control 'One-time pairing code for One IDE'
+      Scan-Invitation ([Console]::ReadLine())
+      (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -753,6 +825,7 @@ function openPhoneSettings(device, otherAndroid) {
       otherAndroid.pairingRef,
       device.root,
       otherAndroid.root,
+      port,
       "",
     ].join("\n"),
     stdio: ["pipe", "inherit", "inherit"],
@@ -1007,7 +1080,7 @@ try {
     const first = await share(androidDevice, "A");
     const second = await share(otherAndroid, "B");
     await stopServer();
-    openPhoneSettings(first, second);
+    openPhoneSettings(first, second, port);
     await boot();
     assert.equal((await phone("/state", JSON.parse(paired.data).token)).status, 401);
     const kept = await androidRequest("/state");

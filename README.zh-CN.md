@@ -130,7 +130,7 @@ one run setup
 | `one run release-preview` | 在 `dist/<版本>-<构建号>/preview/` 生成 DMG、未签名 IPA、模拟器 ZIP 和校验值 |
 | `one run release` | 本地试用 DMG 和适用于已注册设备的开发签名 IPA，需要 Apple Development 身份 |
 
-在 Apple Silicon Mac 和 Windows x64 上，默认冒烟任务首次运行时会下载并校验 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。[Windows 和安卓工作流](.github/workflows/windows.yml) 在两个运行器上执行同样的 10 条冒烟。Windows 使用安装版及其内置的服务、One CLI 和 MemoryH。Linux 还会在 Android 15 模拟器上运行调试 APK，验证扫码配对、应用重启后恢复连接和撤销授权。
+在 Apple Silicon Mac 和 Windows x64 上，默认冒烟任务首次运行时会下载并校验 [One CLI 0.1.28](https://github.com/1cli-team/one-cli/releases/tag/v0.1.28)。[Windows 和安卓工作流](.github/workflows/windows.yml) 在两个运行器上执行同样的 10 条冒烟。Windows 使用安装版及其内置的服务、One CLI 和 MemoryH。Linux 在 Android 15 模拟器上用 One IDE Preview 扫码配对，验证离线重启后恢复连接，再用同名的调试版配对，核对两版授权相互独立。
 
 两个发布命令都只在本地打包。预览版 DMG 自带同一版本的 One CLI。开发签名 IPA 内含设备描述文件，请私下保管。
 

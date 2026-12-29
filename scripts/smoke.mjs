@@ -214,9 +214,14 @@ async function pairFromCamera(exchange) {
   mkdirSync(avdHome);
   const env = { ...process.env, ANDROID_AVD_HOME: avdHome };
   const appId = "dev.onecli.ide";
-  let pkg = appId;
-  const apk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
-  assert.ok(existsSync(apk), "Build the debug APK before starting the emulator");
+  const previewId = appId + ".preview";
+  let pkg = previewId;
+  const debugApk = "apps/android/build/outputs/apk/debug/OneIDE-debug.apk";
+  const previewApk = "apps/android/build/outputs/apk/preview/OneIDE-preview.apk";
+  assert.ok(
+    existsSync(debugApk) && existsSync(previewApk),
+    "Build both APKs before starting the emulator",
+  );
   execFileSync(join(tools, "sdkmanager"), ["emulator", image], { stdio: "inherit" });
   execFileSync(
     join(tools, "avdmanager"),
@@ -289,20 +294,34 @@ async function pairFromCamera(exchange) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
-  async function checkNewPairing(device) {
+  async function openPhoneAccess(device) {
     tap(await control("设置"));
     const label = pairingLabel(device);
     await waitForControl(
       "matching pairing ID",
       (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
     );
+  }
+  async function checkNewPairing(device) {
+    assert.equal(device.name, "Android");
+    assert.equal(device.root, "");
+    assert.equal(device.commands, 0);
+    await openPhoneAccess(device);
     await control("未授权项目目录");
     await control("未授权运行命令和查看日志");
+  }
+  async function checkGrantedFolder(root) {
+    await control("已允许运行命令和查看日志");
+    await waitForControl(
+      "granted project folder",
+      (node) => node.includes('package="' + pkg + '"') && node.includes(root),
+    );
   }
 
   // Insert text into the focused password field of the disposable debug APK.
   // Keep the invitation out of adb arguments, logs and the Android clipboard.
   async function enterInvitation() {
+    assert.equal(pkg, appId, "Only the debug app accepts automated text entry");
     const pid = shell("pidof", "-s", pkg);
     assert.match(pid, /^\d+$/);
     const local = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid);
@@ -327,6 +346,28 @@ async function pairFromCamera(exchange) {
     } finally {
       adb("forward", "--remove", "tcp:" + local);
     }
+  }
+
+  async function pairDebugApp(preview) {
+    await control("扫码连接电脑");
+    tap(await control("粘贴配对信息"));
+    tap(
+      await waitForControl(
+        "pairing field",
+        (node) => node.includes('package="' + pkg + '"') && node.includes('password="true"'),
+      ),
+    );
+    await enterInvitation();
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    await control("设置");
+    const { devices, inviting } = await request("/mobile");
+    assert.equal(inviting, false);
+    assert.equal(devices.length, 2);
+    assert.ok(devices.some((d) => d.id === preview.id));
+    const debug = devices.find((d) => d.id !== preview.id);
+    assert.notEqual(debug.pairingRef, preview.pairingRef);
+    await checkNewPairing(debug);
+    return debug;
   }
 
   adb("start-server");
@@ -370,11 +411,13 @@ async function pairFromCamera(exchange) {
       await sleep(1000);
     }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
-    adb("install", apk);
-    console.log("Android emulator booted and debug APK installed");
+    adb("install", previewApk);
+    const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
+    assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
+    console.log("Android emulator booted and non-debuggable preview APK installed");
     // Keep cold boot and installation outside the two-minute invitation.
     assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
-    const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
+    const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
     start();
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_deny_button"));
@@ -392,8 +435,8 @@ async function pairFromCamera(exchange) {
     await control("设置");
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
-    assert.equal(devices[0].name, "Android");
-    await checkNewPairing(devices[0]);
+    const [preview] = devices;
+    await checkNewPairing(preview);
     const root = join(work, "Phone projects");
     const prefix = "Demo workspace with a long shared folder name";
     const folder = prefix + " B";
@@ -402,12 +445,8 @@ async function pairFromCamera(exchange) {
       mkdirSync(join(share, folder), { recursive: true });
     }
     prepareShare(root);
-    await request("/mobile/access", { id: devices[0].id, root, commands: true });
-    await control("已允许运行命令和查看日志");
-    await waitForControl(
-      "granted project folder",
-      (node) => node.includes('package="' + pkg + '"') && node.includes(root),
-    );
+    await request("/mobile/access", { id: preview.id, root, commands: true });
+    await checkGrantedFolder(root);
     back();
     await control("打开项目");
     console.log("Android matched the desktop pairing ID and showed live folder and command grants");
@@ -440,7 +479,7 @@ async function pairFromCamera(exchange) {
     assert.equal(online.address, address);
     assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
     assert.ok(!online.inviting && !online.retrying);
-    assert.equal(online.devices[0].id, devices[0].id);
+    assert.equal(online.devices[0].id, preview.id);
     assert.equal(online.devices[0].commands, 1);
     assert.equal(online.devices[0].root, root);
     await control("设置");
@@ -468,7 +507,7 @@ async function pairFromCamera(exchange) {
     // The desktop can switch shares while a phone is still inside a folder.
     const nextRoot = join(work, "Shared again");
     prepareShare(nextRoot);
-    await request("/mobile/access", { id: devices[0].id, root: nextRoot });
+    await request("/mobile/access", { id: preview.id, root: nextRoot });
     await control("电脑已更换共享目录，请重新选择");
     tap(await control("重新选择"));
     await enterWorkspace(nextRoot);
@@ -484,9 +523,9 @@ async function pairFromCamera(exchange) {
     const draftVisible = () =>
       waitForControl("project draft", (node) => titleInput(node) && node.includes(draft));
     await draftVisible();
-    await request("/mobile/access", { id: devices[0].id, root: "" });
+    await request("/mobile/access", { id: preview.id, root: "" });
     await control("电脑已停止共享目录，请在电脑上重新授权。");
-    await request("/mobile/access", { id: devices[0].id, root });
+    await request("/mobile/access", { id: preview.id, root });
     await control("电脑已更换共享目录，请重新选择");
     await draftVisible();
     tap(await control("选择目录", true));
@@ -497,25 +536,18 @@ async function pairFromCamera(exchange) {
     await control("打开项目");
     assert.equal((await request("/state")).projects.length, 0);
     console.log("Android reconnected, reselected a changed share and retained its project draft");
-    await request("/mobile/revoke", { id: devices[0].id });
-    await control("访问已撤销，请移除此电脑并重新配对。");
 
-    // The trial app must install alongside a paired development build
-    // without seeing its saved computer or exposing a debug WebView.
-    pkg = appId + ".preview";
-    adb("install", "apps/android/build/outputs/apk/preview/OneIDE-preview.apk");
-    const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
-    assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
-    shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
-    await control("扫码连接电脑");
+    // Keep the preview paired while the same phone joins from the debug app.
+    // Both devices have the same display name, but different grants.
     shell("am", "force-stop", pkg);
     pkg = appId;
+    adb("install", debugApk);
     start();
+    const debug = await pairDebugApp(preview);
+    await request("/mobile/access", { id: debug.id, root: nextRoot, commands: true });
+    await checkGrantedFolder(nextRoot);
+    await request("/mobile/revoke", { id: debug.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
-    console.log("Android preview installed separately and opened without the saved pairing");
-    console.log(
-      "Android APK scanned the QR code, restored pairing after restart and detected revocation",
-    );
     tap(await control("移除此电脑", true));
     await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
     back();
@@ -527,27 +559,21 @@ async function pairFromCamera(exchange) {
     await control("扫码连接电脑");
     shell("am", "force-stop", pkg);
     start();
-    tap(await control("粘贴配对信息"));
-    tap(
-      await waitForControl(
-        "pairing field",
-        (node) => node.includes('package="' + pkg + '"') && node.includes('password="true"'),
-      ),
-    );
-    await enterInvitation();
-    shell("input", "keyevent", "KEYCODE_ENTER");
-    const fresh = await waitFor((state) => state.devices.length === 1, "/mobile");
-    await control("设置");
-    const [replacement] = fresh.devices;
-    assert.notEqual(replacement.id, devices[0].id);
-    assert.notEqual(replacement.pairingRef, devices[0].pairingRef);
-    assert.equal(replacement.name, "Android");
-    assert.equal(replacement.root, "");
-    assert.equal(replacement.commands, 0);
-    assert.equal(fresh.inviting, false);
-    await checkNewPairing(replacement);
-    back();
+    const replacement = await pairDebugApp(preview);
+    assert.notEqual(replacement.id, debug.id);
+    assert.notEqual(replacement.pairingRef, debug.pairingRef);
     console.log("Manual pairing after removal created a new device without the old permissions");
+
+    shell("am", "force-stop", pkg);
+    pkg = previewId;
+    start();
+    await openPhoneAccess(preview);
+    await checkGrantedFolder(root);
+    await request("/mobile/revoke", { id: preview.id });
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    const remaining = await request("/mobile");
+    assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
+    console.log("Android preview retained its original grants until revoked independently");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");

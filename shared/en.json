@@ -548,6 +548,8 @@
     "无法验证电脑证书，请更新桌面端并重新扫码。": "Couldn’t verify the computer’s certificate. Update One IDE on your computer and scan a new code.",
     "电脑未响应，请确认手机连接已开启，且两端在同一局域网或 Tailscale 网络。": "No response. Enable phone connections and check that both devices are on the same LAN or Tailscale network.",
     "无法连接电脑。请核对电脑「设置 → 手机连接」中的地址和端口，并检查两端网络和电脑防火墙。": "Can't reach the computer. Check the address and port in Settings → Phone on your computer, both devices’ networks, and the computer’s firewall.",
+    "无法连接 %@。此地址指向手机本机。请在电脑「设置 → 手机连接」中改选与手机同网的地址，重新生成配对码。": "Cannot reach %@. This address points to your phone. In Settings → Phone on your computer, choose an address on the same network as your phone and generate a new code.",
+    "无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。": "Cannot reach %@. Check the address and port in Settings → Phone on your computer, both devices’ networks and the computer’s firewall.",
     "连接失败，请检查两端网络和本地网络权限。": "Connection failed. Check both networks and local network access.",
     "刷新": "Refresh",
     "移除此电脑": "Remove computer",

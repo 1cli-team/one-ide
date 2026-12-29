@@ -1,7 +1,10 @@
 package dev.onecli.ide;
 
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.cert.CertificateException;
@@ -53,6 +56,15 @@ final class Desktop implements AutoCloseable {
         writes = reads.newBuilder().retryOnConnectionFailure(false).build();
     }
 
+    static final class PairingUnavailable extends IOException {
+        final String address;
+
+        PairingUnavailable(String address, IOException cause) {
+            super("Pairing endpoint unavailable", cause);
+            this.address = address;
+        }
+    }
+
     static JSONObject pair(String invitation, String name) throws Exception {
         String[] parts = invitation.trim().split(":", -1);
         if (parts.length != 6 || !parts[0].equals("oneide") || !parts[1].equals("1")
@@ -60,7 +72,8 @@ final class Desktop implements AutoCloseable {
                 || Integer.parseInt(parts[3]) < 1024 || Integer.parseInt(parts[3]) > 65535
                 || !parts[4].matches("[a-zA-Z0-9_-]{43}") || !parts[5].matches("[A-Z2-7]{26,64}")
                 || name.trim().isEmpty()) throw new IllegalArgumentException();
-        JSONObject saved = new JSONObject().put("address", parts[2] + ":" + parts[3]).put("pin", parts[4]);
+        String address = parts[2] + ":" + parts[3];
+        JSONObject saved = new JSONObject().put("address", address).put("pin", parts[4]);
         JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim());
         try (Desktop candidate = new Desktop(saved);
              Response response = candidate.execute("/pair", RequestBody.create(body.toString(), JSON))) {
@@ -69,6 +82,9 @@ final class Desktop implements AutoCloseable {
             String token = new JSONObject(response.body().string()).getString("token");
             if (token.isEmpty()) throw new IOException();
             return saved.put("token", token);
+        } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
+            // Only the validated endpoint is suitable for display, never the invitation.
+            throw new PairingUnavailable(address, e);
         }
     }
 

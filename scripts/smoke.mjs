@@ -145,10 +145,11 @@ function prepareAndroid() {
         }
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
-        if (args.length > 0) {
+        String png = in.readLine();
+        while (args.length > 0 && png != null && png.startsWith("frame:")) {
           // The Pixel 5 emulator rotates and crops imagefile input. The portrait
           // viewfinder covers the left 540 pixels of a 1280-pixel square.
-          var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(in.readLine())));
+          var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png.substring(6))));
           var frame = new BufferedImage(1280, 1280, BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
@@ -160,8 +161,8 @@ function prepareAndroid() {
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
+          png = in.readLine();
         }
-        String png = in.readLine();
         if (png == null) return;
         String code = decode(ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png))));
         String[] wrong = code.split(":");
@@ -246,7 +247,7 @@ function hostedVersion() {
   return `v${desktop.version} (${sha.slice(0, 10)})`;
 }
 
-async function pairFromCamera(exchange) {
+async function pairFromCamera(exchange, lanAddress) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
   const image = "system-images;android-35;google_apis;x86_64";
@@ -339,6 +340,14 @@ async function pairFromCamera(exchange) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
+  async function showInvitation() {
+    const { png } = await request("/mobile/invite", {});
+    assert.equal(await exchange("frame:" + png), "ready");
+  }
+  async function checkUnreachable(message, address) {
+    await appText(english.messages[message].replace("%@", address));
+    assert.equal((await request("/mobile")).devices.length, 0);
+  }
   async function openPhoneAccess(device) {
     tap(await control("设置"));
     const label = pairingLabel(device);
@@ -467,7 +476,7 @@ async function pairFromCamera(exchange) {
     await appText(hostedVersion());
     console.log("Android preview showed the installed version and checkout revision before scanning");
     // Keep boot, installation and version checks outside the two-minute invitation.
-    assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
+    await showInvitation();
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_deny_button"));
     await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
@@ -481,6 +490,27 @@ async function pairFromCamera(exchange) {
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_allow_foreground_only_button"));
     console.log("Allowed camera access while using the Android app");
+    // A desktop loopback invitation points back to the phone without port forwarding.
+    await checkUnreachable(
+      "无法连接 %@。此地址指向手机本机。请在电脑「设置 → 手机连接」中改选与手机同网的地址，重新生成配对码。",
+      pending.address,
+    );
+    assert.ok((await request("/mobile")).inviting, "Phone reached the desktop loopback listener");
+    console.log("Android identified the unreachable loopback address and suggested another adapter");
+    // The user switches to the LAN adapter, but the desktop stops before the scan.
+    await request("/mobile/stop", {});
+    await request("/mobile/start", { path: lanAddress });
+    await showInvitation();
+    await request("/mobile/stop", {});
+    tap(await control("扫码连接电脑"));
+    await checkUnreachable(
+      "无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。",
+      lanAddress,
+    );
+    console.log("Android showed the unreachable private address and port before pairing");
+    await request("/mobile/start", { path: lanAddress });
+    await showInvitation();
+    tap(await control("扫码连接电脑"));
     await control("设置");
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
@@ -940,8 +970,8 @@ try {
   }
   await assert.rejects(request("/mobile/start", { path: "0.0.0.0:7347" }));
   const reserve = createServer();
-  async function freePort() {
-    reserve.listen(0, phoneHost);
+  async function freePort(host = phoneHost) {
+    reserve.listen(0, host);
     await once(reserve, "listening");
     const free = reserve.address().port;
     await new Promise((resolve) => reserve.close(resolve));
@@ -950,8 +980,8 @@ try {
   let replaceAddress;
   if (camera) {
     replaceAddress = phoneHost + ":" + (await freePort());
-    await request("/mobile/start", { path: replaceAddress });
-    await pairFromCamera(exchange);
+    await request("/mobile/start", { path: "127.0.0.1:" + (await freePort("127.0.0.1")) });
+    await pairFromCamera(exchange, replaceAddress);
   }
   const port = await freePort();
   const address = phoneHost + ":" + port;

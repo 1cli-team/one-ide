@@ -29,6 +29,22 @@ const errors = {
 	upload: "无法读取附件文件",
 } as const;
 type Reply = { id: number; value: unknown; error?: keyof typeof errors; pull?: boolean };
+
+function errorMessage(error: keyof typeof errors, value: unknown) {
+	if (error === "unreachable" && typeof value === "string") {
+		return value.startsWith("127.")
+			? tr(
+					"无法连接 %@。此地址指向手机本机。请在电脑「设置 → 手机连接」中改选与手机同网的地址，重新生成配对码。",
+					value,
+				)
+			: tr(
+					"无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。",
+					value,
+				);
+	}
+	return tr(errors[error] ?? errors.network);
+}
+
 const pending = new Map<number, (reply: Reply) => void>();
 let serial = 0;
 if (bridge) {
@@ -80,7 +96,7 @@ export function send<T>(message: Message, signal?: AbortSignal) {
 			signal?.removeEventListener("abort", abort);
 			pending.delete(id);
 			void upload?.chunks.return();
-			if (error) reject(Error(tr(errors[error] ?? errors.network)));
+			if (error) reject(Error(errorMessage(error, value)));
 			else resolve(value as T);
 		});
 		try {

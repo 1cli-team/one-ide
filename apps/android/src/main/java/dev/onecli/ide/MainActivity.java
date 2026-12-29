@@ -264,6 +264,8 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "upload");
             } catch (SSLException e) {
                 reply.send(null, "certificate");
+            } catch (Desktop.PairingUnavailable e) {
+                reply.send(e.address, "unreachable");
             } catch (ConnectException | NoRouteToHostException e) {
                 reply.send(null, "unreachable");
             } catch (IllegalArgumentException e) {

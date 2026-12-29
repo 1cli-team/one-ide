@@ -68,10 +68,18 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 	return (
 		<Sheet title={tr("选择目录")} close={close} onEscape={goUp}>
 			<div className="phoneFolders">
-				<button type="button" disabled={!goUp} onClick={goUp}>
-					<Icon name="chevron-left" />
-					<span className="clip">{absolute}</span>
-				</button>
+				<div className="phoneFolderPath">
+					<button
+						className="icon"
+						type="button"
+						aria-label={tr("父目录")}
+						disabled={!goUp}
+						onClick={goUp}
+					>
+						<Icon name="chevron-left" />
+					</button>
+					<bdi dir="ltr">{absolute}</bdi>
+				</div>
 				<div className="scroll">
 					{folders.isPending && <Loader />}
 					{folders.error && (
@@ -91,7 +99,7 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 							onClick={() => setParts([...parts, name])}
 						>
 							<Icon name="folder" />
-							<span className="clip">{name}</span>
+							<bdi>{name}</bdi>
 							<Icon name="chevron-right" />
 						</button>
 					))}

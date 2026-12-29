@@ -17,15 +17,25 @@
 .phoneFolders button {
 	min-height: var(--hit-min);
 }
-.phoneFolders > button {
-	max-width: 100%;
+.phoneFolderPath {
+	display: flex;
+	align-items: center;
+	gap: var(--gap-inline);
+	color: var(--ink-secondary);
+	font: var(--type-footnote);
+	user-select: text;
+}
+.phoneFolders .nav {
+	height: auto;
+	padding-block: var(--space-2);
+}
+.phoneFolders bdi {
+	flex: 1;
+	min-width: 0;
+	white-space: pre-wrap;
 }
 .phoneFolders .scroll {
 	max-height: 48dvh;
-}
-.phoneFolders .clip {
-	text-align: left;
-	flex: 1;
 }
 .phoneStatus {
 	height: 100dvh;

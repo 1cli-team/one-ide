@@ -234,20 +234,26 @@ async function pairFromCamera(exchange) {
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
-  async function waitForControl(label, matches) {
+  async function waitForControl(label, matches, { stable = false } = {}) {
     const deadline = Date.now() + 45_000;
     let tree = "";
+    let previous;
     while (Date.now() < deadline) {
       tree = shell(
         "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
       );
+      let current;
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
         if (!matches(node)) continue;
         const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
         if (!bounds) continue;
         const [, x, y, right, bottom] = bounds.map(Number);
+        if (right <= x || bottom <= y) continue;
+        current = bounds[0];
+        if (stable && current !== previous) break;
         return [String((x + right) >> 1), String((y + bottom) >> 1)];
       }
+      previous = current;
       await sleep(500);
     }
     // Report only known UI labels, never the hierarchy or a pairing frame.
@@ -384,8 +390,13 @@ async function pairFromCamera(exchange) {
     assert.equal(devices[0].name, "Android");
     await checkNewPairing(devices[0]);
     const root = join(work, "Phone projects");
-    const folder = "Demo workspace";
-    mkdirSync(join(root, folder), { recursive: true });
+    const prefix = "Demo workspace with a long shared folder name";
+    const folder = prefix + " B";
+    function prepareShare(share) {
+      mkdirSync(join(share, prefix + " A"), { recursive: true });
+      mkdirSync(join(share, folder), { recursive: true });
+    }
+    prepareShare(root);
     await request("/mobile/access", { id: devices[0].id, root, commands: true });
     await control("已允许运行命令和查看日志");
     await waitForControl(
@@ -429,21 +440,33 @@ async function pairFromCamera(exchange) {
     assert.equal(online.devices[0].root, root);
     await control("设置");
     tap(await control("打开项目"));
+    // The bottom sheet slides in while the listing loads. Tap the row only
+    // once its bounds agree across two consecutive accessibility snapshots.
     const workspace = () =>
       waitForControl(
         "granted subfolder",
-        (node) => node.includes('package="' + pkg + '"') && node.includes('="' + folder + '"'),
+        (node) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + folder + '"') &&
+          node.includes('clickable="true"'),
+        { stable: true },
       );
-    tap(await workspace());
-    await control("没有子目录");
+    async function enterWorkspace(share) {
+      tap(await workspace());
+      await waitForControl(
+        "selected subfolder path",
+        (node) => node.includes('package="' + pkg + '"') && node.includes(join(share, folder)),
+      );
+      await control("没有子目录");
+    }
+    await enterWorkspace(root);
     // The desktop can switch shares while a phone is still inside a folder.
     const nextRoot = join(work, "Shared again");
-    mkdirSync(join(nextRoot, folder), { recursive: true });
+    prepareShare(nextRoot);
     await request("/mobile/access", { id: devices[0].id, root: nextRoot });
     await control("电脑已更换共享目录，请重新选择");
     tap(await control("重新选择"));
-    tap(await workspace());
-    await control("没有子目录");
+    await enterWorkspace(nextRoot);
     back();
     await workspace();
     back();

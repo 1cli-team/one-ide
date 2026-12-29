@@ -414,6 +414,7 @@ struct MentionSuggestBar: View {
                   .foregroundStyle(.inkSecondary)
               }
               Text(item.name).font(.subheadline).foregroundStyle(.ink).lineLimit(1)
+                .truncationMode(.middle)
               Spacer(minLength: 0)
             }
             .padding(.horizontal, Deernova.space3)
@@ -599,9 +600,39 @@ private struct SavedImageFullView: View {
   }
 }
 
+private struct AttachmentLabel: View {
+  let mark: String
+  let name: String
+  let size: String
+  var downloading = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    HStack(spacing: Deernova.gapInline) {
+      if downloading {
+        ProgressView().controlSize(.mini)
+      } else {
+        Mark(mark, size: Deernova.iconSizeMd).foregroundStyle(.inkSecondary)
+      }
+      Text(name).font(.caption).foregroundStyle(.ink)
+        .lineLimit(1).truncationMode(.middle)
+      if !typeSize.isAccessibilitySize {
+        Text(size).font(.caption2).monospacedDigit().foregroundStyle(.inkTertiary)
+          .fixedSize()
+      }
+    }
+    .frame(minHeight: typeSize.isAccessibilitySize ? Deernova.hitMin : Deernova.buttonHeightSm)
+    .contentShape(.rect)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(name))
+    .accessibilityValue(Text(size))
+  }
+}
+
 struct SavedAttachmentStrip: View {
   let api: API
   let items: [Attachment]
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var previewImage: SavedImagePreviewItem?
   @State private var shareFile: SavedFileShareItem?
   @State private var pendingCleanupDir: URL?
@@ -622,22 +653,12 @@ struct SavedAttachmentStrip: View {
                 Button {
                   openFile(att)
                 } label: {
-                  HStack(spacing: Deernova.gapInline) {
-                    if downloadingId == att.id {
-                      ProgressView().controlSize(.mini)
-                    } else {
-                      Mark(att.fileMark, size: Deernova.iconSizeMd).foregroundStyle(.inkSecondary)
-                    }
-                    Text(att.displayName)
-                      .font(.caption).foregroundStyle(.ink)
-                      .lineLimit(1).truncationMode(.middle)
-                    Text(att.formattedSize)
-                      .font(.caption2).monospacedDigit().foregroundStyle(.inkTertiary)
-                      .fixedSize()
-                  }
+                  AttachmentLabel(
+                    mark: att.fileMark, name: att.displayName, size: att.formattedSize,
+                    downloading: downloadingId == att.id
+                  )
                   .padding(.horizontal, Deernova.space2)
-                  .frame(height: Deernova.buttonHeightSm)
-                  .frame(maxWidth: 220)
+                  .frame(maxWidth: typeSize.isAccessibilitySize ? 280 : 220)
                   .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
                 }
                 .buttonStyle(.plain)
@@ -711,6 +732,14 @@ struct DraftAttachmentStrip: View {
   let onRemoveExisting: ((String) -> Void)?
   let onRemoveDraft: (UUID) -> Void
   var thumbnailSize: CGFloat = 52
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var fileInfo: FileInfo?
+
+  private struct FileInfo: Identifiable {
+    let id = UUID()
+    let name: String
+    let size: String
+  }
 
   var body: some View {
     if !existing.isEmpty || !drafts.isEmpty {
@@ -760,6 +789,15 @@ struct DraftAttachmentStrip: View {
         }
         .padding(.horizontal, Deernova.space1)
       }
+      .sheet(item: $fileInfo) { file in
+        GoalDetailReader(title: tr("附件")) {
+          VStack(alignment: .leading, spacing: Deernova.space2) {
+            Text(file.name).font(.callout).foregroundStyle(.ink)
+            Text(file.size).font(.footnote).monospacedDigit().foregroundStyle(.inkSecondary)
+          }
+        }
+        .presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+      }
     }
   }
 
@@ -780,20 +818,22 @@ struct DraftAttachmentStrip: View {
   private func fileChip(
     mark: String, name: String, size: String, onRemove: (() -> Void)?
   ) -> some View {
-    HStack(spacing: Deernova.gapInline) {
-      Mark(mark, size: Deernova.iconSizeMd).foregroundStyle(.inkSecondary)
-      Text(name)
-        .font(.caption).foregroundStyle(.ink)
-        .lineLimit(1).truncationMode(.middle)
-      Text(size)
-        .font(.caption2).monospacedDigit().foregroundStyle(.inkTertiary)
-        .fixedSize()
+    let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 24
+    return HStack(spacing: Deernova.gapInline) {
+      Button {
+        fileInfo = FileInfo(name: name, size: size)
+      } label: {
+        AttachmentLabel(mark: mark, name: name, size: size)
+      }
+      .buttonStyle(.plain)
+      .accessibilityHint(tr("展开全文"))
       if let onRemove {
         Button(action: onRemove) {
           Image(systemName: "xmark")
             .font(.caption2.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(.inkTertiary)
-            .frame(width: 24, height: 24)
+            .frame(width: controlSize, height: controlSize)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -802,8 +842,7 @@ struct DraftAttachmentStrip: View {
     }
     .padding(.leading, Deernova.space2)
     .padding(.trailing, onRemove == nil ? Deernova.space2 : Deernova.space1)
-    .frame(height: Deernova.buttonHeightSm)
-    .frame(maxWidth: 220)
+    .frame(maxWidth: typeSize.isAccessibilitySize ? 280 : 220)
     .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
   }
 }

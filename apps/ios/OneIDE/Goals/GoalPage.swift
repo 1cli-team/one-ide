@@ -725,6 +725,64 @@ struct GoalPage: View {
   }
 }
 
+struct GoalDetailReader<Content: View>: View {
+  let title: String
+  @ViewBuilder let content: () -> Content
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var jump: UnitPoint?
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      VStack(spacing: 0) {
+        HStack(spacing: Deernova.space2) {
+          if let jump {
+            Button {
+              withAnimation(reduceMotion ? nil : .default) {
+                proxy.scrollTo("detail", anchor: jump)
+              }
+            } label: {
+              Image(systemName: jump == .top ? "arrow.up.to.line" : "arrow.down.to.line")
+                .frame(width: Deernova.hitMin, height: Deernova.hitMin)
+                .contentShape(.rect)
+            }
+            .accessibilityLabel(jump == .top ? tr("回到顶部") : tr("跳到末尾"))
+          } else {
+            Color.clear.frame(width: Deernova.hitMin, height: Deernova.hitMin)
+          }
+          Text(title).font(.headline).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).accessibilityAddTraits(.isHeader)
+          Button {
+            dismiss()
+          } label: {
+            Image(systemName: "xmark").frame(width: Deernova.hitMin, height: Deernova.hitMin)
+              .contentShape(.rect)
+          }.accessibilityLabel(tr("关闭"))
+        }
+        .buttonStyle(.plain).foregroundStyle(.ink)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .padding(.horizontal, Deernova.space2).padding(.vertical, Deernova.space1)
+        Divider()
+        ScrollView {
+          content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(Deernova.pageMargin).textSelection(.enabled)
+            .id("detail")
+            .onGeometryChange(for: UnitPoint?.self) { geometry in
+              guard let viewport = geometry.bounds(of: .scrollView),
+                geometry.size.height > viewport.height + 1
+              else { return nil }
+              return viewport.maxY >= geometry.size.height - 1 ? .top : .bottom
+            } action: {
+              jump = $0
+            }
+        }
+      }
+      .background(.surface)
+    }
+  }
+}
+
 private struct CommentComposer: View {
   let board: Board
   let goal: Goal
@@ -834,31 +892,21 @@ private struct CommentComposer: View {
         .padding(.leading, Deernova.space3)
         .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
         .sheet(isPresented: $readingCitation) {
-          NavigationStack {
-            ScrollView {
-              VStack(alignment: .leading, spacing: Deernova.space3) {
-                Text(source)
-                if changed {
-                  Divider()
-                  Text(current.map { tr("现值 %@", $0.citation) } ?? tr("此项已清空，请取消引用"))
-                  if compareInSheet, let current {
-                    Button(tr("引用新值")) {
-                      okrTarget = current
-                      readingCitation = false
-                    }
-                    .buttonStyle(.bordered).tint(.ink).font(.callout.weight(.medium))
-                    .frame(minHeight: Deernova.hitMin)
-                    .disabled(board.working)
+          GoalDetailReader(title: tr("评论引用")) {
+            VStack(alignment: .leading, spacing: Deernova.space3) {
+              Text(source)
+              if changed {
+                Divider()
+                Text(current.map { tr("现值 %@", $0.citation) } ?? tr("此项已清空，请取消引用"))
+                if compareInSheet, let current {
+                  Button(tr("引用新值")) {
+                    okrTarget = current
+                    readingCitation = false
                   }
+                  .buttonStyle(.bordered).tint(.ink).font(.callout.weight(.medium))
+                  .frame(minHeight: Deernova.hitMin)
+                  .disabled(board.working)
                 }
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .padding(Deernova.pageMargin).textSelection(.enabled)
-            }
-            .navigationTitle(tr("评论引用")).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-              ToolbarItem(placement: .confirmationAction) {
-                Button(tr("关闭")) { readingCitation = false }
               }
             }
           }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])

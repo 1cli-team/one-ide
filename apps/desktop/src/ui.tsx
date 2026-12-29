@@ -470,9 +470,9 @@ function isSameDay(a: Date, b: Date) {
 	);
 }
 
-export function isoTime(t: number) {
-	if (!Number.isFinite(t) || t <= 0) return undefined;
-	const d = new Date(t >= 1e12 ? t : t * 1000);
+export function isoTime(seconds: number) {
+	if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+	const d = new Date(seconds * 1000);
 	return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
 }
 
@@ -490,9 +490,13 @@ export function dayHeading(at: Date) {
 	);
 }
 
-export function date(t: number, future = false) {
-	if (!Number.isFinite(t) || t <= 0) return "";
-	const d = new Date(t >= 1e12 ? t : t * 1000);
+export function date(seconds: number, future = false) {
+	return dateFromMillis(seconds * 1000, future);
+}
+
+export function dateFromMillis(milliseconds: number, future = false) {
+	if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "";
+	const d = new Date(milliseconds);
 	if (!Number.isFinite(d.getTime())) return "";
 	const now = new Date();
 	const hhmm = d.toLocaleTimeString(language, {

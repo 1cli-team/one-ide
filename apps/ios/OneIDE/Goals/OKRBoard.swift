@@ -18,11 +18,25 @@ struct OKRBoard: View {
   }
 
   var body: some View {
+    let lastSummary = goal.okr?.summary == nil && results.isEmpty ? previous : nil
+    let unfinished = goal.okr?.unfinishedTurn
+    let pending = unfinished?.turn != lastSummary?.0 ? unfinished : nil
     if let failures = goal.okr?.recentFailures {
       HStack(spacing: Deernova.space2) {
         Text(failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count))
           .font(.footnote.weight(.medium)).monospacedDigit().foregroundStyle(.ink)
         source(failures.turn)
+        if let pending, pending.turn == failures.turn {
+          preview(pending)
+        }
+      }
+    }
+    if let pending, pending.turn != goal.okr?.recentFailures?.turn {
+      HStack(spacing: Deernova.space2) {
+        Text(pending.status == "interrupted" ? tr("中断前的记录") : tr("失败前的记录"))
+          .font(.footnote).foregroundStyle(.inkSecondary)
+        source(pending.turn)
+        preview(pending)
       }
     }
     if let summary = goal.okr?.summary {
@@ -42,7 +56,7 @@ struct OKRBoard: View {
         conclusion(summary, "decision", summary.decision)
         conclusion(summary, "nextFocus", summary.nextFocus)
       }
-    } else if results.isEmpty, let (number, text) = previous {
+    } else if let (number, text) = lastSummary {
       HStack {
         Text(tr("最近一次总结")).font(.headline)
         Spacer()
@@ -76,6 +90,13 @@ struct OKRBoard: View {
           discuss(target)
         }.padding(.vertical, Deernova.space2).id(target.id)
       }
+    }
+  }
+
+  @ViewBuilder private func preview(_ turn: GoalOKR.UnfinishedTurn) -> some View {
+    if let last = turn.events.last {
+      Text(last.text).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)
+        .layoutPriority(-1)
     }
   }
 

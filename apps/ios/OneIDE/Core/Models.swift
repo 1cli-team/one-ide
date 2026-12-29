@@ -44,6 +44,12 @@ struct GoalOKR: Decodable, Equatable {
   struct RecentFailures: Decodable, Equatable {
     let count, turn: Int
   }
+  struct UnfinishedTurn: Decodable, Equatable {
+    struct Event: Decodable, Equatable { let text: String }
+    let turn: Int
+    let status: String
+    let events: [Event]
+  }
   struct Summary: Decodable, Equatable {
     let progress, decision, nextFocus: String
     let version, turn, updatedAt: Int
@@ -60,6 +66,7 @@ struct GoalOKR: Decodable, Equatable {
     }
   }
   let recentFailures: RecentFailures?
+  let unfinishedTurn: UnfinishedTurn?
   let summaryNeedsReview: Bool?
   let summary: Summary?
   let keyResults: [Result]

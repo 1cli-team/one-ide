@@ -15,7 +15,7 @@ import {
 	agentName,
 	Button,
 	Clamp,
-	date,
+	dateFromMillis,
 	formatDuration,
 	Icon,
 	isIMEEvent,
@@ -368,7 +368,7 @@ function TurnBody({
 						>
 							{events.map((ev) => (
 								<li key={ev.id} className="eventRow" data-kind={ev.kind}>
-									<time data-quote-ignore>{date(ev.created)}</time>
+									<time data-quote-ignore>{dateFromMillis(ev.created)}</time>
 									<span className="eventKind" data-quote-ignore>
 										{tr(eventKinds[ev.kind])}
 									</span>
@@ -480,7 +480,7 @@ export function TurnDetail({
 				{entry.ended != null && entry.ended > entry.started && (
 					<span>{formatDuration(entry.ended - entry.started)}</span>
 				)}
-				<time>{date(entry.created)}</time>
+				<time>{dateFromMillis(entry.started)}</time>
 			</div>
 			<Tabs.Root
 				value={tab}

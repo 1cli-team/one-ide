@@ -108,7 +108,9 @@ export function OkrBoard({
 		);
 	};
 	const previous = !summary && !results.length ? latestSummary(turns) : undefined;
-	if (!summary && !results.length && !previous && !failures) return null;
+	const unfinished = board?.unfinishedTurn;
+	const pending = unfinished?.turn !== previous?.turn ? unfinished : undefined;
+	if (!summary && !results.length && !previous && !failures && !pending) return null;
 	return (
 		<section className="okrBoard">
 			{failures && (
@@ -119,6 +121,16 @@ export function OkrBoard({
 							: tr("连续 %@ 轮推进失败", failures.count)}
 					</span>
 					{source(failures.turn, "failure")}
+					{pending?.turn === failures.turn && (
+						<span className="clip">{pending.events.at(-1)?.text}</span>
+					)}
+				</div>
+			)}
+			{pending && pending.turn !== failures?.turn && (
+				<div className="okrHeading">
+					<span>{pending.status === "interrupted" ? tr("中断前的记录") : tr("失败前的记录")}</span>
+					{source(pending.turn, "unfinished")}
+					<span className="clip">{pending.events.at(-1)?.text}</span>
 				</div>
 			)}
 			{previous && (

@@ -46,6 +46,11 @@ export interface Goal {
 		summary: GoalSummary | null;
 		summaryNeedsReview?: boolean;
 		recentFailures?: { count: number; turn: number };
+		unfinishedTurn?: {
+			turn: number;
+			status: "failed" | "interrupted";
+			events: Pick<TurnEvent, "kind" | "text">[];
+		};
 	};
 	id: string;
 	project: string;

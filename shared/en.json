@@ -49,6 +49,8 @@
     "最近一次总结": "Latest summary",
     "最近一次推进失败": "Last goal run failed",
     "连续 %@ 轮推进失败": "%@ consecutive goal runs failed",
+    "中断前的记录": "Records before interruption",
+    "失败前的记录": "Records before failure",
     "关键结果": "Key results",
     "%@ 项有风险": "%@ at risk",
     "%@ 项已达标": "%@ achieved",

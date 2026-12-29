@@ -2817,10 +2817,16 @@ footer {
 	flex: 1 1 var(--menu-min-width);
 	min-width: 0;
 }
-.pairedDevice .commandAccess,
-.pairedDevice .clip {
+.pairedDevice .commandAccess {
 	flex: 1;
 	min-width: 0;
+}
+.deviceFolder {
+	flex: 1 1 var(--menu-min-width);
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
 }
 .deviceIdentity {
 	display: grid;
@@ -3057,7 +3063,7 @@ footer {
 	.mobileConfig form button[type="submit"] {
 		width: 100%;
 	}
-	.pairedDevice .clip[title]:not([title=""]) {
+	.deviceFolder {
 		flex-basis: 100%;
 	}
 	.pairedDevice .line {

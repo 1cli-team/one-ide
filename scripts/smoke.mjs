@@ -560,6 +560,10 @@ async function pairFromCamera(exchange) {
     const debug = await pairDebugApp(preview);
     await request("/mobile/access", { id: debug.id, root: nextRoot, commands: true });
     await checkGrantedFolder(nextRoot);
+    await request("/mobile/access", { id: debug.id, root: "" });
+    await control("未授权项目目录");
+    await control("已允许运行命令和查看日志");
+    console.log("Android reflected folder removal without losing command access");
     await request("/mobile/revoke", { id: debug.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     tap(await control("移除此电脑", true));
@@ -659,11 +663,24 @@ function openPhoneSettings(device, otherAndroid) {
       $null = Wait-Control 'iPhone'
       $first = [Console]::ReadLine()
       $second = [Console]::ReadLine()
+      $firstRoot = [Console]::ReadLine()
+      $secondRoot = [Console]::ReadLine()
       if (!$first -or !$second) { throw 'Missing pairing IDs' }
       $null = Wait-Control "Pairing ID $first"
       $null = Wait-Control "Pairing ID $second"
-      # Both phones are named Android. Grant commands to the first one,
-      # cancel its removal and confirm removal of only the second one.
+      # Each same-name phone has a long path with a different last character.
+      $null = Wait-Control $firstRoot
+      $folder = Wait-Control $secondRoot
+      $remove = Wait-Control "Remove folder for Android (Pairing ID $second)"
+      if ($folder.Current.BoundingRectangle.Height -le $remove.Current.BoundingRectangle.Height) {
+        throw 'Shared folder path did not wrap in WebView2'
+      }
+      $remove.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Choose folder for Android (Pairing ID $second)"
+      $null = Wait-Control "Change folder for Android (Pairing ID $first)"
+      $null = Wait-Control $firstRoot
+      Write-Output 'Windows wrapped the long paths and removed only the second Android folder'
+      # Grant commands to the first phone, cancel its removal and revoke the second.
       $commands = Wait-Control "Command access for Android (Pairing ID $first)"
       $toggle = $null
       if ($commands.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
@@ -730,7 +747,14 @@ function openPhoneSettings(device, otherAndroid) {
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    input: hostedVersion() + "\n" + device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
+    input: [
+      hostedVersion(),
+      device.pairingRef,
+      otherAndroid.pairingRef,
+      device.root,
+      otherAndroid.root,
+      "",
+    ].join("\n"),
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });
@@ -974,15 +998,26 @@ try {
       (d) => d.name === "Android" && d.id !== deviceID,
     );
     assert.notEqual(pairingLabel(otherAndroid), pairingLabel(androidDevice));
+    async function share(device, suffix) {
+      const root = join(work, "Shared projects with a long common folder name for Android " + suffix);
+      mkdirSync(join(root, "Project " + suffix), { recursive: true });
+      await request("/mobile/access", { id: device.id, root });
+      return (await request("/mobile")).devices.find((d) => d.id === device.id);
+    }
+    const first = await share(androidDevice, "A");
+    const second = await share(otherAndroid, "B");
     await stopServer();
-    openPhoneSettings(androidDevice, otherAndroid);
+    openPhoneSettings(first, second);
     await boot();
     assert.equal((await phone("/state", JSON.parse(paired.data).token)).status, 401);
     const kept = await androidRequest("/state");
     assert.equal(kept.status, 200);
-    assert.equal(JSON.parse(kept.data).mobile.commands, true);
+    const access = JSON.parse(kept.data).mobile;
+    assert.equal(access.commands, true);
+    assert.equal(access.root, first.root.split(sep).join("/"));
+    assert.deepEqual(JSON.parse((await androidRequest("/projects/folders")).data), ["Project A"]);
     assert.equal(JSON.parse((await phone("/state", iphone)).data).mobile.commands, false);
-    await request("/mobile/access", { id: deviceID, commands: false });
+    await request("/mobile/access", { id: deviceID, root: "", commands: false });
     console.log("Windows granted commands and revoked access for the intended same-name phones");
   }
   assert.equal((await request("/mobile")).address, address);

@@ -264,12 +264,12 @@ function PairedDevice({
 				</button>
 			</div>
 			<div className="line">
-				<span className="clip" title={root}>
+				<bdi className="deviceFolder" dir="ltr">
 					{root || tr("未授权项目目录")}
-				</span>
+				</bdi>
 				<button
 					className="secondary"
-					aria-describedby={identity}
+					aria-label={root ? tr("为 %@ 更换目录", label) : tr("为 %@ 选择项目目录", label)}
 					disabled={busy}
 					onClick={() => access.mutate("folder")}
 				>
@@ -277,7 +277,7 @@ function PairedDevice({
 				</button>
 				{root && (
 					<button
-						aria-describedby={identity}
+						aria-label={tr("为 %@ 移除目录", label)}
 						disabled={busy}
 						onClick={() => access.mutate("clear")}
 					>

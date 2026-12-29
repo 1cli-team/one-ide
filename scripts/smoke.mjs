@@ -1113,7 +1113,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   tool=params.mcpServers[0]
   memory=params.mcpServers.find(s=>s.name==='memoryh')
   if(params.cwd!==process.cwd())process.exit(1)
-  respond(cursor?{sessionId:'original',modes:cursorModes,models:cursorModels}:opencode?{sessionId:'original',configOptions:ocOptions()}:{sessionId:'original',configOptions})
+  const sid=method==='session/new'&&fs.existsSync('recovered-session')?'recovered':'original'
+  respond(cursor?{sessionId:sid,modes:cursorModes,models:cursorModels}:opencode?{sessionId:sid,configOptions:ocOptions()}:{sessionId:sid,configOptions})
  }
  if(!cursor&&!opencode&&method==='session/load')process.exit(1)
  if(method==='session/set_mode'){ cursorMode=params.modeId; respond({}) }
@@ -1203,7 +1204,16 @@ createInterface({input:process.stdin}).on('line',line=>{
        call('upsert_key_result',{...kr,progress:'47',expectedVersion:board.keyResults[0].version})
        // A delayed retry of the prior summary write must not confirm the new measurement.
        call('set_goal_summary',{...summary,expectedVersion:board.summary.version-1})
-       return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32000,message:'transient upstream timeout'}}))
+       return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32603,message:'Internal error',data:{details:'transient upstream timeout'}}}))
+     }
+     if(fs.existsSync('missing-thread')){
+       fs.unlinkSync('missing-thread')
+       fs.writeFileSync('recovered-session','')
+       return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32603,message:'Internal error',data:{details:'thread not found: '+params.sessionId}}}))
+     }
+     if(fs.existsSync('recovered-session')){
+       fs.unlinkSync('recovered-session')
+       if(params.sessionId!=='recovered'||!body.includes('原 Agent 会话记录已不可恢复'))process.exit(1)
      }
      if(board.recentFailures&&(!board.summaryNeedsReview||!body.includes(JSON.stringify(board))))process.exit(1)
      call('upsert_key_result',{...kr,progress:'48',status:'achieved',expectedVersion:board.keyResults[0].version})
@@ -1433,12 +1443,16 @@ createInterface({input:process.stdin}).on('line',line=>{
   }
   assert.ok(transient);
   assert.equal(transient.goals[0].status, "active");
+  assert.equal(transient.goals[0].error, "transient upstream timeout");
+  assert.equal(transient.turns[0].error, "transient upstream timeout");
   assert.ok(transient.goals[0].next > Date.now() / 1000);
   assert.equal(transient.turns[0].status, "failed");
   assert.deepEqual(transient.goals[0].okr.recentFailures, { count: 1, turn: 3 });
   assert.equal(transient.goals[0].okr.keyResults[0].progress, "47");
   assert.deepEqual(transient.goals[0].okr.summary, idle.goals[0].okr.summary);
   assert.equal(transient.goals[0].okr.summaryNeedsReview, true);
+  // A missing underlying ACP thread should open a fresh session with current OKR context.
+  writeFileSync(join(path, "missing-thread"), "");
   due(id);
   let recovered;
   for (let i = 0; i < 100; i++) {
@@ -1451,6 +1465,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   }
   assert.ok(recovered);
   assert.equal(recovered.goals[0].status, "active");
+  assert.equal(recovered.goals[0].session, "recovered");
   assert.equal(recovered.goals[0].error, "");
   assert.equal(recovered.turns[0].status, "completed");
   assert.equal(recovered.goals[0].okr.recentFailures, undefined);

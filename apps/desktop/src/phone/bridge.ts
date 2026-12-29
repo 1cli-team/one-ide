@@ -8,7 +8,7 @@ type Bridge = {
 const bridge = (window as Window & { OnePhone?: Bridge }).OnePhone;
 export const phone = !!bridge;
 type Message =
-	| { action: "restore" | "forget" }
+	| { action: "appInfo" | "restore" | "forget" }
 	| { action: "scan"; prompt: string }
 	| { action: "pair"; name: string; code: string }
 	| { action: "request"; path: string; body?: string }

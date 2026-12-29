@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
+import { AppBuild } from "../AppBuild";
 import { Action, Button, Choice, date, Problem, Reveal, Sheet } from "../ui";
 
 type Status = {
@@ -384,6 +385,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 	return (
 		<div>
 			<div className="mobileConfig">
+				<AppBuild />
 				{status.isPending && (
 					<div className="usageSkeleton" aria-label={tr("正在读取连接状态")} aria-busy="true">
 						<span />

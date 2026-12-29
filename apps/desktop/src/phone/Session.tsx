@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useMutation } from "@tanstack/react-query";
 import { tr, useLanguage } from "../i18n";
 import { client } from "../api";
+import { AppBuild } from "../AppBuild";
 import { Button, isIMEEvent, Loader, Problem, Sheet } from "../ui";
 import mark from "../one.svg";
 import { send } from "./bridge";
@@ -101,7 +102,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				}}
 			>
 				<img className="brand" src={mark} alt="" />
-				<h1>One IDE</h1>
+				<AppBuild heading />
 				{revoked ? (
 					<>
 						<p>{tr("访问已撤销，请移除此电脑并重新配对。")}</p>

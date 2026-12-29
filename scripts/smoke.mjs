@@ -26,6 +26,7 @@ import { DatabaseSync } from "node:sqlite";
 import assert from "node:assert/strict";
 import { stageSidecars } from "./sidecars.mjs";
 import english from "../shared/en.json" with { type: "json" };
+import desktop from "../apps/desktop/src-tauri/tauri.conf.json" with { type: "json" };
 import { attachmentForm, streamForm } from "../apps/desktop/src/uploads.ts";
 
 let count = 0;
@@ -204,6 +205,12 @@ function pairingLabel(device) {
   return english.messages["配对编号 %@"].replace("%@", device.pairingRef);
 }
 
+function hostedVersion() {
+  const sha = process.env.GITHUB_SHA;
+  assert.match(sha, /^[0-9a-f]{40}$/);
+  return `v${desktop.version} (${sha.slice(0, 10)})`;
+}
+
 async function pairFromCamera(exchange) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
@@ -276,6 +283,9 @@ async function pairFromCamera(exchange) {
   function control(key, clickable = false) {
     const label = english.messages[key];
     assert.ok(label, "Missing Android label: " + key);
+    return appText(label, clickable);
+  }
+  function appText(label, clickable = false) {
     return waitForControl(
       label,
       (node) =>
@@ -307,6 +317,7 @@ async function pairFromCamera(exchange) {
     assert.equal(device.root, "");
     assert.equal(device.commands, 0);
     await openPhoneAccess(device);
+    await appText((pkg === previewId ? "One IDE Preview " : "One IDE ") + hostedVersion());
     await control("未授权项目目录");
     await control("未授权运行命令和查看日志");
   }
@@ -415,10 +426,13 @@ async function pairFromCamera(exchange) {
     const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
     assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
     console.log("Android emulator booted and non-debuggable preview APK installed");
-    // Keep cold boot and installation outside the two-minute invitation.
-    assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
     start();
+    await appText("One IDE Preview");
+    await appText(hostedVersion());
+    console.log("Android preview showed the installed version and checkout revision before scanning");
+    // Keep boot, installation and version checks outside the two-minute invitation.
+    assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_deny_button"));
     await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
@@ -627,8 +641,10 @@ function openPhoneSettings(device, otherAndroid) {
     try {
       # Keep the regular app running while opening the paired preview.
       $app = $regular
+      $version = [Console]::ReadLine()
       (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control "One IDE $version"
       $null = Wait-Control 'Turn on and pair'
       if (!(Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.one-ide\\one-ide.db'))) {
         throw 'Regular desktop did not open its own database'
@@ -637,6 +653,8 @@ function openPhoneSettings(device, otherAndroid) {
       (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       if ($app.MainWindowTitle -ne 'One IDE Preview') { throw 'Missing preview window title' }
       (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control "One IDE Preview $version"
+      Write-Output 'Windows showed both installed app names, versions and checkout revisions'
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
       $first = [Console]::ReadLine()
@@ -712,7 +730,7 @@ function openPhoneSettings(device, otherAndroid) {
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    input: device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
+    input: hostedVersion() + "\n" + device.pairingRef + "\n" + otherAndroid.pairingRef + "\n",
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });

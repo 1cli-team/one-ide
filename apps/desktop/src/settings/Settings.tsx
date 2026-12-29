@@ -4,6 +4,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type Agent, type Project, type State } from "../api";
+import { AppBuild } from "../AppBuild";
 import { MemorySettings } from "./MemorySettings";
 import { Appearance } from "./Appearance";
 import { Usage } from "./Usage";
@@ -88,6 +89,7 @@ export function Settings({
 				{phone ? (
 					<Tabs.Panel value="connection" className="scroll">
 						<div className="settingsContent phonePreferences">
+							<AppBuild />
 							<PairedComputer />
 							{mobile && (
 								<div className="phoneAccess">

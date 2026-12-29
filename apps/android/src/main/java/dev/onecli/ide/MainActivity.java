@@ -210,6 +210,12 @@ public final class MainActivity extends ComponentActivity {
         pool.execute(() -> {
             try {
                 switch (action) {
+                    case "appInfo" -> {
+                        PackageManager manager = getPackageManager();
+                        reply.send(new JSONObject()
+                                .put("name", getApplicationInfo().loadLabel(manager).toString())
+                                .put("version", manager.getPackageInfo(getPackageName(), 0).versionName), null);
+                    }
                     case "restore" -> {
                         JSONObject saved = store.load();
                         if (saved != null) desktop = new Desktop(saved);

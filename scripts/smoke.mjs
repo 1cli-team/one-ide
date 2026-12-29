@@ -96,12 +96,14 @@ function prepareAndroid() {
     import java.awt.Robot;
     import java.awt.image.BufferedImage;
     import java.io.*;
+    import java.net.URLEncoder;
     import java.security.DigestOutputStream;
     import java.security.MessageDigest;
     import java.util.Base64;
     import java.util.HexFormat;
     import javax.imageio.ImageIO;
     import javax.net.ssl.SSLException;
+    import org.json.JSONArray;
     import org.json.JSONObject;
     import static java.nio.charset.StandardCharsets.UTF_8;
 
@@ -112,21 +114,38 @@ function prepareAndroid() {
         return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText();
       }
 
-      // Only the hosted Windows UI flow supplies a screen rectangle. Return the
-      // public pairing ID to UI Automation, never the pixels, invitation or token.
-      static void scanWindow(String[] args) throws Exception {
+      static JSONObject access(Desktop desktop) throws Exception {
+        return new JSONObject(desktop.request("/state", null).getString("data")).getJSONObject("mobile");
+      }
+
+      // The hosted desktop sends a path only once its picker has closed. Return
+      // the pairing ID and progress, never the pixels, invitation or token.
+      static void scanWindow(String[] args, BufferedReader in, PrintWriter out) throws Exception {
         var bounds = new Rectangle(Integer.parseInt(args[2]), Integer.parseInt(args[3]),
                                    Integer.parseInt(args[4]), Integer.parseInt(args[5]));
         String code = decode(new Robot().createScreenCapture(bounds));
         if (!code.startsWith("oneide:1:127.0.0.1:" + args[1] + ":"))
           throw new AssertionError("Rendered code did not identify the temporary listener");
         try (var desktop = new Desktop(Desktop.pair(code, "Android"))) {
-          var state = new JSONObject(desktop.request("/state", null).getString("data"));
-          var access = state.getJSONObject("mobile");
-          if (access.getBoolean("commands") || !access.getString("root").isEmpty())
+          var initial = access(desktop);
+          if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
             throw new AssertionError("New phone inherited an existing grant");
-          System.out.println(access.getString("pairingRef"));
-          // The desktop lists the newly paired device on the next status refresh.
+          out.println(initial.getString("pairingRef"));
+          String root = in.readLine();
+          if (root == null) throw new EOFException("Windows did not confirm folder selection");
+          root = root.replace(File.separatorChar, '/');
+          var shared = access(desktop);
+          if (!root.equals(shared.getString("root")) || shared.getBoolean("commands"))
+            throw new AssertionError("Phone did not receive just the chosen folder");
+          String path = "/projects/folders?expectedRoot=" + URLEncoder.encode(root, UTF_8);
+          var folders = new JSONArray(desktop.request(path, null).getString("data"));
+          if (folders.length() != 1 || !"Project B".equals(folders.getString(0)))
+            throw new AssertionError("Phone could not browse the chosen Windows folder");
+          out.println("shared");
+          if (!"removed".equals(in.readLine()) || !access(desktop).getString("root").isEmpty()
+              || desktop.request(path, null).getInt("status") != 400)
+            throw new AssertionError("Folder removal did not take effect on the paired phone");
+          out.println("removed");
           for (int i = 0; i < 60; i++) {
             Thread.sleep(250);
             int status = desktop.request("/state", null).getInt("status");
@@ -139,12 +158,12 @@ function prepareAndroid() {
 
       public static void main(String[] args) throws Exception {
         ImageIO.setUseCache(false);
-        if (args.length == 6 && args[0].equals("--window")) {
-          scanWindow(args);
-          return;
-        }
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
+        if (args.length == 6 && args[0].equals("--window")) {
+          scanWindow(args, in, out);
+          return;
+        }
         String png = in.readLine();
         while (args.length > 0 && png != null && png.startsWith("frame:")) {
           // The Pixel 5 emulator rotates and crops imagefile input. The portrait
@@ -671,7 +690,7 @@ async function pairFromCamera(exchange, lanAddress) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-function openPhoneSettings(device, otherAndroid, port) {
+function openPhoneSettings(device, secondRoot, port) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -721,6 +740,56 @@ function openPhoneSettings(device, otherAndroid, port) {
       }
       return $qr
     }
+    function Grant-FirstPhoneCommands {
+      $commands = Wait-Control "Command access for Android (Pairing ID $first)"
+      $toggle = $null
+      if ($commands.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
+        $toggle.Toggle()
+      } else {
+        $commands.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      }
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Allow commands').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control "Revoke access for Android (Pairing ID $first)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $first on the phone"
+      (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    }
+    function Select-PhoneFolder([string]$label, [string]$path) {
+      (Wait-Control "Choose folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      # The native picker is owned by the preview. Match its process and full
+      # title before interacting with a field, even with both editions running.
+      $title = "Allow $label to open and create projects in this folder"
+      $match = [AndCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
+        [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
+      $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+      $edits = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
+      $select = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
+      $deadline = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        Start-Sleep -Milliseconds 200
+        $dialog = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $match)
+        if (!$dialog) { $dialog = $window.FindFirst([TreeScope]::Descendants, $match) }
+        if (!$dialog) { continue }
+        $field = $dialog.FindAll([TreeScope]::Descendants, $edits) |
+          Where-Object { $_.Current.IsEnabled -and ($_.Current.Name -in 'Folder:', 'Folder' -or $_.Current.AutomationId -eq '1001') } |
+          Select-Object -First 1
+        $button = $dialog.FindFirst([TreeScope]::Descendants, $select)
+        if ($field -and $button) {
+          $field.SetFocus()
+          $field.GetCurrentPattern([ValuePattern]::Pattern).SetValue($path)
+          $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+          return
+        }
+      } while ([DateTime]::UtcNow -lt $deadline)
+      if (!$dialog) { throw 'Missing native folder dialog for the scanned pairing ID' }
+      throw "Missing Windows folder controls: field=$([bool]$field), select=$([bool]$button)"
+    }
+    function Read-PhoneReply($phone) {
+      $reply = $phone.StandardOutput.ReadLineAsync()
+      if (!$reply.Wait(20000) -or !$reply.Result) { throw 'Missing response from the Android client' }
+      return $reply.Result
+    }
     function Scan-Invitation([int]$port) {
       # UI Automation reports physical pixels. Keep the capture in the JVM,
       # using just the QR element in the disposable preview window.
@@ -731,14 +800,32 @@ function openPhoneSettings(device, otherAndroid, port) {
       $phone.StartInfo.Arguments = "-Dsun.java2d.uiScale=1 -cp phone/build/install/phone/lib/* dev.onecli.ide.Phone --window $port $rect"
       $phone.StartInfo.UseShellExecute = $false
       $phone.StartInfo.CreateNoWindow = $true
+      $phone.StartInfo.RedirectStandardInput = $true
       $phone.StartInfo.RedirectStandardOutput = $true
       $null = $phone.Start()
       try {
-        $reply = $phone.StandardOutput.ReadLineAsync()
-        if (!$reply.Wait(20000)) { throw 'Timed out scanning the WebView2 QR code' }
-        $id = $reply.Result
-        if (!$id -or $id -cnotmatch '^[A-Z2-7]{8}$') { throw 'Could not pair from the WebView2 QR code' }
-        (Wait-Control "Revoke access for Android (Pairing ID $id)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $id = Read-PhoneReply $phone
+        if ($id -cnotmatch '^[A-Z2-7]{8}$' -or $id -eq $first) { throw 'Expected a new pairing ID' }
+        $label = "Android (Pairing ID $id)"
+        $null = Wait-Control "Pairing ID $id"
+        Grant-FirstPhoneCommands
+        Select-PhoneFolder $label $secondRoot
+        $folder = Wait-Control $secondRoot
+        $remove = Wait-Control "Remove folder for $label"
+        if ($folder.Current.BoundingRectangle.Height -le $remove.Current.BoundingRectangle.Height) {
+          throw 'Shared folder path did not wrap in WebView2'
+        }
+        $phone.StandardInput.WriteLine($secondRoot)
+        if ((Read-PhoneReply $phone) -ne 'shared') { throw 'Android did not see its folder' }
+        Write-Output 'Android browsed the folder selected in the native Windows dialog by pairing ID'
+        $remove.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control "Choose folder for $label"
+        $phone.StandardInput.WriteLine('removed')
+        if ((Read-PhoneReply $phone) -ne 'removed') { throw 'Android still had folder access' }
+        $null = Wait-Control "Change folder for Android (Pairing ID $first)"
+        $null = Wait-Control $firstRoot
+        Write-Output 'Windows wrapped the long paths and removed only the second Android folder'
+        (Wait-Control "Revoke access for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Check pairing ID $id on the phone"
         (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         if (!$phone.WaitForExit(20000) -or $phone.ExitCode -ne 0) { throw 'Phone did not confirm revocation' }
@@ -768,40 +855,10 @@ function openPhoneSettings(device, otherAndroid, port) {
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'
       $first = [Console]::ReadLine()
-      $second = [Console]::ReadLine()
       $firstRoot = [Console]::ReadLine()
       $secondRoot = [Console]::ReadLine()
-      if (!$first -or !$second) { throw 'Missing pairing IDs' }
       $null = Wait-Control "Pairing ID $first"
-      $null = Wait-Control "Pairing ID $second"
-      # Each same-name phone has a long path with a different last character.
       $null = Wait-Control $firstRoot
-      $folder = Wait-Control $secondRoot
-      $remove = Wait-Control "Remove folder for Android (Pairing ID $second)"
-      if ($folder.Current.BoundingRectangle.Height -le $remove.Current.BoundingRectangle.Height) {
-        throw 'Shared folder path did not wrap in WebView2'
-      }
-      $remove.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control "Choose folder for Android (Pairing ID $second)"
-      $null = Wait-Control "Change folder for Android (Pairing ID $first)"
-      $null = Wait-Control $firstRoot
-      Write-Output 'Windows wrapped the long paths and removed only the second Android folder'
-      # Grant commands to the first phone, cancel its removal and revoke the second.
-      $commands = Wait-Control "Command access for Android (Pairing ID $first)"
-      $toggle = $null
-      if ($commands.TryGetCurrentPattern([TogglePattern]::Pattern, [ref]$toggle)) {
-        $toggle.Toggle()
-      } else {
-        $commands.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      }
-      $null = Wait-Control "Check pairing ID $first on the phone"
-      (Wait-Control 'Allow commands').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control "Revoke access for Android (Pairing ID $first)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control "Check pairing ID $first on the phone"
-      (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control "Revoke access for Android (Pairing ID $second)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control "Check pairing ID $second on the phone"
-      (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
@@ -849,15 +906,7 @@ function openPhoneSettings(device, otherAndroid, port) {
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    input: [
-      hostedVersion(),
-      device.pairingRef,
-      otherAndroid.pairingRef,
-      device.root,
-      otherAndroid.root,
-      port,
-      "",
-    ].join("\n"),
+    input: [hostedVersion(), device.pairingRef, device.root, secondRoot, port, ""].join("\n"),
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 120_000,
   });
@@ -1091,28 +1140,19 @@ try {
     await new Promise((resolve) => reserve.close(resolve));
   }
   if (showDesktop) {
-    const extra = await request("/mobile/invite", {});
-    const paired = await phone("/pair", null, {
-      code: extra.code.split(":").at(-1),
-      name: "Android",
-    });
-    assert.equal(paired.status, 200);
-    const otherAndroid = (await request("/mobile")).devices.find(
-      (d) => d.name === "Android" && d.id !== deviceID,
-    );
-    assert.notEqual(pairingLabel(otherAndroid), pairingLabel(androidDevice));
-    async function share(device, suffix) {
+    // Only the original phone starts with a grant. The new phone must receive
+    // the other folder through the installed app's native directory picker.
+    function prepareFolder(suffix) {
       const root = join(work, "Shared projects with a long common folder name for Android " + suffix);
       mkdirSync(join(root, "Project " + suffix), { recursive: true });
-      await request("/mobile/access", { id: device.id, root });
-      return (await request("/mobile")).devices.find((d) => d.id === device.id);
+      return realpathSync.native(root);
     }
-    const first = await share(androidDevice, "A");
-    const second = await share(otherAndroid, "B");
+    await request("/mobile/access", { id: deviceID, root: prepareFolder("A") });
+    const first = (await request("/mobile")).devices.find((d) => d.id === deviceID);
     await stopServer();
-    openPhoneSettings(first, second, port);
+    openPhoneSettings(first, prepareFolder("B"), port);
     await boot();
-    assert.equal((await phone("/state", JSON.parse(paired.data).token)).status, 401);
+    assert.equal((await request("/mobile")).devices.length, 2);
     const kept = await androidRequest("/state");
     assert.equal(kept.status, 200);
     const access = JSON.parse(kept.data).mobile;

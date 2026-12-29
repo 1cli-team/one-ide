@@ -64,9 +64,11 @@ Windows 桌面构建自动下载 [One CLI 0.1.28](https://github.com/1cli-team/o
 
 检查并信任根目录的 `mise.toml` 后，在仓库根目录运行 `one run toolchain` 安装指定版本的工具，再运行 `one run setup` 和 `one run dev`。运行 `one run package` 会在 `apps/desktop/src-tauri/target/release/bundle/nsis/` 生成 NSIS 安装包。使用 `one run check` 和 `one run smoke` 做本机验收。macOS 上的 `one run windows-server` 使用 Zig 交叉编译 x64 服务，只生成 `services/server/bin/one-ide-server.exe`。
 
-[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建安卓调试 APK 和 NSIS 安装包，静默安装后从安装目录运行相同的十条冒烟。首条配对流程会在 GitHub 托管运行器上打开已安装的 One IDE，在 WebView2 的「设置 → 手机连接」核对两台同名安卓的配对编号与仅末尾不同的长路径，按编号移除第二台的目录授权。给第一台开启命令权限，取消一次撤销操作，再确认撤销第二台。
+[Windows 和安卓工作流](../../.github/workflows/windows.yml) 在 Windows x64 上构建配套试用包，静默安装桌面正式版和试用版，从安装目录运行同一组十条冒烟。首条配对流程在试用版「设置 → 手机连接」中检查配对图和倒计时，复制配对信息，再生成新码。
 
-随后检查配对图和倒计时、复制配对信息并生成新码。仅在托管 Windows 运行器上，JVM 按 WebView2 中二维码的屏幕位置读取该区域，使用安卓同版本的 ZXing 解码，再由安卓网络层通过回环地址配对。确认新设备没有继承目录和命令权限，按手机返回的配对编号在桌面撤销访问，检查后续请求返回 401。配对图、邀请和设备令牌不写入文件或日志。
+仅在 GitHub 托管 Windows 运行器上，JVM 读取 WebView2 窗口中的二维码区域，用安卓同版本的 ZXing 解码，通过安卓网络层和回环地址配对第二台同名手机。配对图、邀请和设备令牌不写入文件或日志。
+
+新设备应没有目录和命令权限。给第一台开启命令权限，取消一次撤销操作。核对 Windows 系统目录选择框标题中的第二台配对编号，选择与第一台路径仅末尾不同的目录，确认第二台能列出对应子目录。移除目录后，第二台仍可读取工作区，继续浏览原目录应返回 400。再按编号撤销第二台的访问，工作区请求应返回 401。
 
 最后重新发码并取消配对，关闭连接，修改端口，选择「保留原设置」并重新开启。关闭窗口后，第一台安卓应能列出原目录的内容并保留命令权限，第二台应无法连接，iPhone 的权限应保持不变。Windows 实机与安卓真机同网扫码仍需另行验收。
 

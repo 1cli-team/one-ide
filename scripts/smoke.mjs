@@ -114,7 +114,10 @@ function prepareAndroid() {
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
-          g.drawImage(image, (540 - image.getWidth()) / 2, (frame.getHeight() - image.getHeight()) / 2, null);
+          // Leave space around the code inside the scanner crop. The desktop
+          // PNG uses eight pixels per module, so six remain in the camera input.
+          int size = image.getWidth() * 3 / 4;
+          g.drawImage(image, (540 - size) / 2, (frame.getHeight() - size) / 2, size, size, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
@@ -326,11 +329,11 @@ async function pairFromCamera(exchange) {
     }
   }
 
-  // Generate the short-lived invitation after the SDK installation. Only the
-  // camera frame in our private scratch directory contains the pairing code.
   adb("start-server");
   assert.ok(!adb("devices").includes(serial), "Emulator port already in use");
-  assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
+  // Give the emulator a valid image path at startup. The virtual camera
+  // loads the frame when the app opens it after permission is granted.
+  copyFileSync("apps/desktop/src-tauri/icons/icon.png", camera);
   const emulator = spawn(
     join(sdk, "emulator/emulator"),
     [
@@ -369,6 +372,8 @@ async function pairFromCamera(exchange) {
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
     adb("install", apk);
     console.log("Android emulator booted and debug APK installed");
+    // Keep cold boot and installation outside the two-minute invitation.
+    assert.equal(await exchange((await request("/mobile/invite", {})).png), "ready");
     const start = () => shell("am", "start", "-W", "-n", pkg + "/.MainActivity");
     start();
     tap(await control("扫码连接电脑"));

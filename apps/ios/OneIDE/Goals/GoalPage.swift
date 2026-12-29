@@ -740,8 +740,10 @@ private struct CommentComposer: View {
   let focusTick: Int
   @State private var dismissedMentionAt: Int?
   @State private var readingCitation = false
+  @State private var contextHeight: CGFloat = 0
   @FocusState private var composing: Bool
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.verticalSizeClass) private var verticalSize
 
   private var hasDraftContent: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.items.isEmpty
@@ -785,28 +787,14 @@ private struct CommentComposer: View {
     .frame(height: Deernova.hitMin).frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  var body: some View {
-    let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
-    let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
-    let compareInSheet = typeSize.isAccessibilitySize && changed
-    let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 36
-    VStack(spacing: Deernova.space2) {
-      if let match = activeMention {
-        MentionSuggestBar(
-          api: board.api,
-          projectId: goal.project,
-          cwd: goal.execution?.cwd ?? "",
-          query: match.query,
-          attachments: mentionAttachments,
-          onSelect: { path in
-            applyMention(path, to: &text)
-            dismissedMentionAt = nil
-          },
-          onDismiss: {
-            dismissedMentionAt = match.startOffset
-          }
-        )
-      }
+  private func context(current: OKRTarget?, changed: Bool) -> some View {
+    let compact = verticalSize == .compact
+    let compareInSheet = changed && (typeSize.isAccessibilitySize || compact)
+    let details =
+      compact
+      ? AnyLayout(HStackLayout(spacing: Deernova.space2))
+      : AnyLayout(VStackLayout(spacing: Deernova.space2))
+    return VStack(spacing: compact ? Deernova.space1 : Deernova.space2) {
       if let source = replySource {
         let cancelSize = okrTarget == nil ? 32 : Deernova.hitMin
         HStack(spacing: Deernova.space2) {
@@ -892,22 +880,63 @@ private struct CommentComposer: View {
         .font(.caption).foregroundStyle(.inkSecondary)
         .padding(.horizontal, Deernova.space3)
       }
-      DraftAttachmentStrip(
-        api: nil,
-        existing: [],
-        drafts: drafts.items,
-        onRemoveExisting: nil,
-        onRemoveDraft: drafts.remove
-      )
+      details {
+        DraftAttachmentStrip(
+          api: nil,
+          existing: [],
+          drafts: drafts.items,
+          onRemoveExisting: nil,
+          onRemoveDraft: drafts.remove,
+          thumbnailSize: compact ? 40 : 52
+        )
+        if composing || hasDraftContent {
+          Text(recipient).font(.caption).foregroundStyle(.inkTertiary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Deernova.space2)
+        }
+      }
       if let fileError = drafts.error {
         Text(fileError)
           .font(.caption).foregroundStyle(.danger)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.horizontal, Deernova.space2)
       }
-      if composing || hasDraftContent {
-        Text(recipient).font(.caption).foregroundStyle(.inkTertiary)
-          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Deernova.space2)
+    }
+  }
+
+  var body: some View {
+    let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
+    let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
+    let compact = verticalSize == .compact
+    let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 36
+    VStack(spacing: compact ? Deernova.space1 : Deernova.space2) {
+      if composing, let match = activeMention {
+        MentionSuggestBar(
+          api: board.api,
+          projectId: goal.project,
+          cwd: goal.execution?.cwd ?? "",
+          query: match.query,
+          attachments: mentionAttachments,
+          onSelect: { path in
+            applyMention(path, to: &text)
+            dismissedMentionAt = nil
+          },
+          onDismiss: {
+            dismissedMentionAt = match.startOffset
+          }
+        )
+      } else if replySource != nil || composing || hasDraftContent || drafts.error != nil {
+        // Keep the input above the keyboard even when the quote and attachments can't fit.
+        ScrollView {
+          context(current: current, changed: changed)
+            .onGeometryChange(for: CGFloat.self) {
+              $0.size.height
+            } action: {
+              contextHeight = $0
+            }
+        }
+        .frame(maxHeight: contextHeight)
+        .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+        .scrollDismissesKeyboard(.interactively)
       }
       HStack(alignment: .bottom, spacing: Deernova.space1) {
         let remaining = max(0, maxUploadAttachments - drafts.items.count)
@@ -936,8 +965,22 @@ private struct CommentComposer: View {
 
         TextField(commentHint, text: $text, axis: .vertical)
           .font(.callout)
-          .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
-          .padding(.vertical, 8).padding(.leading, Deernova.space1).frame(minHeight: 36)
+          .lineLimit(1...(compact ? 1 : typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
+          .padding(.vertical, compact ? 0 : Deernova.space2)
+          .padding(.leading, Deernova.space1).frame(minHeight: 36)
+
+        if composing && (compact || typeSize.isAccessibilitySize) {
+          Button {
+            composing = false
+          } label: {
+            Image(systemName: "keyboard.chevron.compact.down")
+              .font(.subheadline).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+              .foregroundStyle(.inkSecondary)
+              .frame(width: Deernova.hitMin, height: controlSize).contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(tr("收起键盘"))
+        }
 
         Button {
           dismissedMentionAt = nil
@@ -969,14 +1012,17 @@ private struct CommentComposer: View {
         }.accessibilityLabel(recipient).buttonStyle(.plain).disabled(!allowed)
       }
       .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.composerRadius))
+      .fixedSize(horizontal: false, vertical: true)
       .overlay {
         RoundedRectangle(cornerRadius: Deernova.composerRadius).strokeBorder(
           .line, lineWidth: Deernova.strokeLine
         ).allowsHitTesting(false)
       }
     }
-    .padding(.horizontal, Deernova.space3).padding(.vertical, Deernova.space2)
+    .padding(.horizontal, Deernova.space3)
+    .padding(.vertical, compact ? Deernova.space1 : Deernova.space2)
     .background(.surface)
+    .toolbar(compact && composing ? .hidden : .automatic, for: .navigationBar)
     .overlay(alignment: .top) { Divider() }
     .onAppear { if okrTarget != nil { composing = true } }
     .onChange(of: focusTick) { _, _ in

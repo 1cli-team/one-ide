@@ -303,6 +303,7 @@ struct MentionSuggestBar: View {
   let onDismiss: () -> Void
 
   @State private var workspaceItems: [WorkspaceFile] = []
+  @Environment(\.verticalSizeClass) private var verticalSize
   @State private var loading = false
   @State private var failed = false
 
@@ -393,11 +394,13 @@ struct MentionSuggestBar: View {
   ) -> some View {
     LazyVStack(alignment: .leading, spacing: 0) {
       if !attItems.isEmpty {
-        Text(tr("已上传附件"))
-          .font(.caption).foregroundStyle(.inkTertiary)
-          .padding(.horizontal, Deernova.space3)
-          .padding(.top, Deernova.space2)
-          .padding(.bottom, Deernova.space1)
+        if inForm || verticalSize != .compact {
+          Text(tr("已上传附件"))
+            .font(.caption).foregroundStyle(.inkTertiary)
+            .padding(.horizontal, Deernova.space3)
+            .padding(.top, Deernova.space2)
+            .padding(.bottom, Deernova.space1)
+        }
         ForEach(attItems) { item in
           Button {
             onSelect(item.name)
@@ -405,7 +408,7 @@ struct MentionSuggestBar: View {
             HStack(spacing: Deernova.space2) {
               if item.isImage {
                 Image(systemName: "photo").font(.footnote).foregroundStyle(.inkSecondary)
-                  .frame(width: Deernova.iconSizeMd)
+                  .frame(minWidth: Deernova.iconSizeMd)
               } else {
                 Mark(fileMarkForName(item.name), size: Deernova.iconSizeMd)
                   .foregroundStyle(.inkSecondary)
@@ -436,7 +439,7 @@ struct MentionSuggestBar: View {
             HStack(spacing: Deernova.space2) {
               if item.folder {
                 Image(systemName: "folder").font(.footnote).foregroundStyle(.inkSecondary)
-                  .frame(width: Deernova.iconSizeMd)
+                  .frame(minWidth: Deernova.iconSizeMd)
               } else {
                 Mark(item.fileMark, size: Deernova.iconSizeMd)
                   .foregroundStyle(.inkSecondary)
@@ -707,6 +710,7 @@ struct DraftAttachmentStrip: View {
   let drafts: [DraftAttachment]
   let onRemoveExisting: ((String) -> Void)?
   let onRemoveDraft: (UUID) -> Void
+  var thumbnailSize: CGFloat = 52
 
   var body: some View {
     if !existing.isEmpty || !drafts.isEmpty {
@@ -735,7 +739,7 @@ struct DraftAttachmentStrip: View {
               ZStack(alignment: .topTrailing) {
                 Image(uiImage: preview)
                   .resizable().scaledToFill()
-                  .frame(width: 52, height: 52)
+                  .frame(width: thumbnailSize, height: thumbnailSize)
                   .clipShape(RoundedRectangle(cornerRadius: Deernova.radiusSm))
                   .overlay {
                     RoundedRectangle(cornerRadius: Deernova.radiusSm)
@@ -763,6 +767,7 @@ struct DraftAttachmentStrip: View {
     Button(action: action) {
       Image(systemName: "xmark")
         .font(.caption2.weight(.bold))
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .foregroundStyle(.onAccent)
         .frame(width: 18, height: 18)
         .background(.ink, in: Circle())

@@ -51,6 +51,7 @@ struct GoalPage: View {
   var onDeleted: () -> Void = {}
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var typeSize
   @State private var section: GoalSection = .turns
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
@@ -383,18 +384,28 @@ struct GoalPage: View {
     -> some View
   {
     let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
+    if section == .turns, typeSize.isAccessibilitySize,
+      let results = goal.okr?.keyResults, !results.isEmpty
+    {
+      OKRResultCounts(results: results).padding(.vertical, Deernova.space2)
+    }
     if !goal.error.isEmpty {
-      HStack(alignment: .top, spacing: Deernova.space2) {
-        Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
-        Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Deernova.space2))
+        : AnyLayout(HStackLayout(alignment: .top, spacing: Deernova.space2))
+      layout {
+        HStack(alignment: .top, spacing: Deernova.space2) {
+          Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
+          Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
         if !goal.isArchived && goal.busy != true && ready {
           Button {
             board.action("/goals/start", ["id": goal.id])
           } label: {
             Label(tr("重试"), systemImage: "arrow.clockwise")
-              .font(.footnote.weight(.medium))
+              .font(.footnote.weight(.medium)).fixedSize()
           }
           .buttonStyle(.plain)
           .disabled(board.working)
@@ -476,23 +487,30 @@ struct GoalPage: View {
   }
 
   private var summaryAgentMeta: some View {
-    HStack(spacing: Deernova.space2) {
-      HStack(spacing: 5) {
-        if goal.stateKind == .running {
-          ProgressView().controlSize(.mini).tint(.brand)
-        } else {
-          Circle().fill(goal.stateTone).frame(width: 6, height: 6)
-        }
-        Text(goal.stateLabel)
+    let state = HStack(spacing: 5) {
+      if goal.stateKind == .running {
+        ProgressView().controlSize(.mini).tint(.brand)
+      } else {
+        Circle().fill(goal.stateTone).frame(width: 6, height: 6)
       }
-      .font(.caption.weight(.medium))
-      .foregroundStyle(goal.stateTone)
-      .fixedSize()
-      HStack(spacing: 4) {
-        Mark(agentLogoName(goal.agent), size: 12)
-        Text(goal.modelName.map { "\(goal.label) / \($0)" } ?? goal.label).lineLimit(1)
+      Text(goal.stateLabel)
+    }
+    .font(.caption.weight(.medium))
+    .foregroundStyle(goal.stateTone)
+    let agent = HStack(spacing: 4) {
+      Mark(agentLogoName(goal.agent), size: 12)
+      Text(goal.modelName.map { "\(goal.label) / \($0)" } ?? goal.label).lineLimit(1)
+    }
+    .font(.caption).foregroundStyle(.inkTertiary)
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: Deernova.space2) {
+        state.fixedSize()
+        agent
       }
-      .font(.caption).foregroundStyle(.inkTertiary)
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        state
+        agent
+      }
     }
   }
 

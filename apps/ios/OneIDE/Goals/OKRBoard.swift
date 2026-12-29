@@ -1,18 +1,12 @@
 import SwiftUI
 
-struct OKRBoard: View {
-  let goal: Goal
-  let turns: [ExecutionTurn]
-  let hasDraft: (OKRTarget) -> Bool
-  let comment: (OKRTarget) -> Void
+struct OKRResultCounts: View {
+  let results: [GoalOKR.Result]
 
-  @Environment(\.dynamicTypeSize) private var typeSize
-  private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
-
-  private var resultCounts: some View {
+  var body: some View {
     let risk = Text(tr("%@ 项有风险", results.filter { $0.status == "at_risk" }.count))
     let met = Text(tr("%@ 项已达标", results.filter { $0.status == "achieved" }.count))
-    return ViewThatFits(in: .horizontal) {
+    ViewThatFits(in: .horizontal) {
       HStack(spacing: Deernova.space2) {
         risk
         met
@@ -23,6 +17,16 @@ struct OKRBoard: View {
       }
     }.font(.caption).monospacedDigit().foregroundStyle(.inkSecondary)
   }
+}
+
+struct OKRBoard: View {
+  let goal: Goal
+  let turns: [ExecutionTurn]
+  let hasDraft: (OKRTarget) -> Bool
+  let comment: (OKRTarget) -> Void
+
+  @Environment(\.dynamicTypeSize) private var typeSize
+  private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
 
   private var previous: (Int, String)? {
     for turn in turns where turn.source != "comment" {
@@ -50,10 +54,7 @@ struct OKRBoard: View {
         if needsReview && !typeSize.isAccessibilitySize { review }
         source(summary.turn)
       }
-      if typeSize.isAccessibilitySize {
-        if needsReview { review }
-        if !results.isEmpty { resultCounts.padding(.bottom, Deernova.space2) }
-      }
+      if needsReview && typeSize.isAccessibilitySize { review }
       Grid(
         alignment: .leadingFirstTextBaseline, horizontalSpacing: Deernova.space2, verticalSpacing: 0
       ) {
@@ -70,13 +71,10 @@ struct OKRBoard: View {
       Text(text).padding(.bottom, Deernova.space2)
     }
     if !results.isEmpty {
-      VStack(alignment: .leading, spacing: Deernova.space1) {
-        HStack(spacing: Deernova.space2) {
-          Text(tr("关键结果")).font(.headline).foregroundStyle(.ink)
-          Spacer(minLength: 0)
-          if !typeSize.isAccessibilitySize { resultCounts }
-        }
-        if typeSize.isAccessibilitySize && goal.okr?.summary == nil { resultCounts }
+      HStack(spacing: Deernova.space2) {
+        Text(tr("关键结果")).font(.headline).foregroundStyle(.ink)
+        Spacer(minLength: 0)
+        if !typeSize.isAccessibilitySize { OKRResultCounts(results: results) }
       }.padding(.vertical, Deernova.space3)
       ForEach(results) { result in
         let target = result.commentTarget

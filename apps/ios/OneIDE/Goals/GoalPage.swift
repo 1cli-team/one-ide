@@ -741,6 +741,7 @@ private struct CommentComposer: View {
   @State private var dismissedMentionAt: Int?
   @State private var readingCitation = false
   @FocusState private var composing: Bool
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   private var hasDraftContent: Bool {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.items.isEmpty
@@ -771,7 +772,8 @@ private struct CommentComposer: View {
       } label: {
         HStack(spacing: Deernova.space1) {
           Text(text).lineLimit(2).truncationMode(.middle)
-          Image(systemName: "arrow.up.left.and.arrow.down.right").accessibilityHidden(true)
+          Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
         .contentShape(.rect)
@@ -786,6 +788,8 @@ private struct CommentComposer: View {
   var body: some View {
     let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
     let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
+    let compareInSheet = typeSize.isAccessibilitySize && changed
+    let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 36
     VStack(spacing: Deernova.space2) {
       if let match = activeMention {
         MentionSuggestBar(
@@ -806,7 +810,22 @@ private struct CommentComposer: View {
       if let source = replySource {
         let cancelSize = okrTarget == nil ? 32 : Deernova.hitMin
         HStack(spacing: Deernova.space2) {
-          if okrTarget != nil {
+          if compareInSheet {
+            Button {
+              readingCitation = true
+            } label: {
+              HStack(spacing: Deernova.space2) {
+                Text(current == nil ? tr("此项已清空，请取消引用") : tr("查看当前值"))
+                  .lineLimit(2).multilineTextAlignment(.leading)
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                  .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
+              }
+              .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
+              .contentShape(.rect)
+            }
+            .font(.caption).foregroundStyle(.ink).buttonStyle(.plain)
+            .accessibilityHint(tr("展开全文"))
+          } else if okrTarget != nil {
             citationPreview(source)
           } else {
             Text(source).font(.caption).foregroundStyle(.inkSecondary).lineLimit(1)
@@ -818,6 +837,7 @@ private struct CommentComposer: View {
             okrTarget = nil
           } label: {
             Image(systemName: "xmark").font(.caption).foregroundStyle(.inkTertiary)
+              .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
               .frame(width: cancelSize, height: cancelSize)
               .contentShape(.rect)
           }.disabled(board.working)
@@ -833,6 +853,15 @@ private struct CommentComposer: View {
                 if changed {
                   Divider()
                   Text(current.map { tr("现值 %@", $0.citation) } ?? tr("此项已清空，请取消引用"))
+                  if compareInSheet, let current {
+                    Button(tr("引用新值")) {
+                      okrTarget = current
+                      readingCitation = false
+                    }
+                    .buttonStyle(.bordered).tint(.ink).font(.callout.weight(.medium))
+                    .frame(minHeight: Deernova.hitMin)
+                    .disabled(board.working)
+                  }
                 }
               }
               .frame(maxWidth: .infinity, alignment: .leading)
@@ -844,10 +873,10 @@ private struct CommentComposer: View {
                 Button(tr("关闭")) { readingCitation = false }
               }
             }
-          }.presentationDetents([.medium, .large])
+          }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
       }
-      if changed {
+      if changed && !compareInSheet {
         HStack(spacing: Deernova.space2) {
           if let current {
             citationPreview(tr("现值 %@", current.citation))
@@ -896,8 +925,9 @@ private struct CommentComposer: View {
         } label: {
           Image(systemName: "plus")
             .font(.body)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(remaining > 0 ? .inkSecondary : .inkTertiary)
-            .frame(width: 34, height: 36)
+            .frame(width: typeSize.isAccessibilitySize ? controlSize : 34, height: controlSize)
             .contentShape(.rect)
         }
         .disabled(board.working || remaining == 0)
@@ -906,7 +936,7 @@ private struct CommentComposer: View {
 
         TextField(commentHint, text: $text, axis: .vertical)
           .font(.callout)
-          .lineLimit(1...5).focused($composing)
+          .lineLimit(1...(typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
           .padding(.vertical, 8).padding(.leading, Deernova.space1).frame(minHeight: 36)
 
         Button {
@@ -916,8 +946,9 @@ private struct CommentComposer: View {
         } label: {
           Image(systemName: "at")
             .font(.subheadline)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(.inkSecondary)
-            .frame(width: 32, height: 36)
+            .frame(width: typeSize.isAccessibilitySize ? controlSize : 32, height: controlSize)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -930,10 +961,11 @@ private struct CommentComposer: View {
         } label: {
           Image(systemName: "arrow.up")
             .font(.subheadline.weight(.semibold))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .foregroundStyle(allowed ? Color.onAccent : Color.inkTertiary)
             .frame(width: 30, height: 30)
             .background(allowed ? Color.ink : Color.canvas, in: Circle())
-            .frame(width: 36, height: 36).contentShape(.rect)
+            .frame(width: controlSize, height: controlSize).contentShape(.rect)
         }.accessibilityLabel(recipient).buttonStyle(.plain).disabled(!allowed)
       }
       .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.composerRadius))

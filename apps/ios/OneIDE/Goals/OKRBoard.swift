@@ -114,11 +114,16 @@ struct OKRBoard: View {
   private func conclusion(_ summary: GoalOKR.Summary, _ key: String, _ text: String) -> some View {
     let target = OKRTarget(kind: "summary", key: key, version: summary.version, text: text)
     let label = Text(target.label).font(.footnote).foregroundStyle(.inkSecondary)
+    let inline = typeSize.isAccessibilitySize
     return GridRow {
-      if !typeSize.isAccessibilitySize || text.isEmpty { label.fixedSize() }
+      if !inline { label.fixedSize() }
       if text.isEmpty {
-        HStack(spacing: Deernova.space2) {
-          Text("—")
+        let layout =
+          inline
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: Deernova.space1))
+          : AnyLayout(HStackLayout(spacing: Deernova.space2))
+        layout {
+          inline ? Text("\(label)  —") : Text("—")
           if !goal.isArchived && hasDraft(target) {
             Button {
               comment(target)
@@ -127,11 +132,14 @@ struct OKRBoard: View {
                 .frame(minHeight: Deernova.hitMin).contentShape(.rect)
             }.buttonStyle(.plain)
           }
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        Color.clear.frame(width: Deernova.hitMin, height: Deernova.hitMin)
-          .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .gridCellColumns(inline ? 3 : 1)
+        if !inline {
+          Color.clear.frame(width: Deernova.hitMin, height: Deernova.hitMin)
+            .accessibilityHidden(true)
+        }
       } else {
-        let inline = typeSize.isAccessibilitySize
         (inline ? Text("\(label)  \(text)") : Text(text))
           .gridCellColumns(inline ? 2 : 1)
           .fixedSize(horizontal: false, vertical: true)
@@ -147,6 +155,7 @@ struct OKRBoard: View {
         comment(target)
       } label: {
         Image(systemName: "text.bubble").font(.subheadline).foregroundStyle(.inkSecondary)
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
           .frame(width: Deernova.hitMin, height: Deernova.hitMin).contentShape(.rect)
       }.buttonStyle(.plain).accessibilityLabel(tr("评论 %@", target.text))
     }

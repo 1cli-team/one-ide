@@ -140,7 +140,8 @@ struct OKRBoard: View {
             .accessibilityHidden(true)
         }
       } else {
-        (inline ? Text("\(label)  \(text)") : Text(text))
+        let underHeading = key == "progress" && typeSize >= .accessibility3
+        (inline && !underHeading ? Text("\(label)  \(text)") : Text(text))
           .gridCellColumns(inline ? 2 : 1)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)

@@ -161,13 +161,18 @@ struct GoalPage: View {
   private var showArchivedBanner: Bool {
     goal.isArchived && (thread == nil ? section == .comments : turnSection == .comments)
   }
+  private var nextReminderTime: String? {
+    guard goal.isActive, goal.busy != true, goal.minutes > 0, let next = goal.next, next > 0
+    else { return nil }
+    return formatTimestamp(Date(timeIntervalSince1970: next), future: true)
+  }
+
   private var reminderText: String? {
     guard !goal.isArchived, goal.minutes > 0 else { return nil }
     let detail: String
     if goal.isActive && goal.busy == true {
       detail = tr("本轮结束后计时")
-    } else if goal.isActive, let next = goal.next, next > 0 {
-      let time = formatTimestamp(Date(timeIntervalSince1970: next), future: true)
+    } else if let time = nextReminderTime {
       detail = tr("下次 %@", time)
     } else if goal.isActive && !goal.hasSession {
       detail = tr("执行后开始提醒")
@@ -457,19 +462,31 @@ struct GoalPage: View {
       set: { infoOverride = $0 }
     )
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let compactTime =
+      section == .turns && typeSize >= .accessibility3 && goal.okr?.summary != nil
+        && goal.stateKind == .active ? nextReminderTime : nil
     return VStack(alignment: .leading, spacing: Deernova.space2) {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Deernova.space2) {
-          summaryAgentMeta
-          Spacer(minLength: Deernova.space2)
-          summaryReminder
-        }
-        VStack(alignment: .leading, spacing: Deernova.space1) {
-          summaryAgentMeta
-          summaryReminder
+      if compactTime == nil {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            summaryStatus(with: summaryAgent.lineLimit(1))
+            Spacer(minLength: Deernova.space2)
+            summaryReminder
+          }
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            summaryStatus(with: summaryAgent.lineLimit(1))
+            summaryReminder
+          }
         }
       }
       DisclosureGroup(isExpanded: showInfo) {
+        if compactTime != nil {
+          VStack(alignment: .leading, spacing: Deernova.space2) {
+            summaryAgent
+            summaryReminder
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
         if !promptText.isEmpty {
           Text(promptText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -477,7 +494,19 @@ struct GoalPage: View {
           SavedAttachmentStrip(api: board.api, items: atts)
         }
       } label: {
-        Text(tr("目标信息")).font(.subheadline).foregroundStyle(.inkSecondary)
+        if let compactTime {
+          let time = HStack(spacing: Deernova.space1) {
+            Image(systemName: "bell").font(.caption2)
+            Text(compactTime).font(.caption).monospacedDigit()
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          summaryStatus(with: time.foregroundStyle(.inkSecondary))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tr("目标信息"))
+            .accessibilityValue("\(goal.stateLabel) \(tr("下次 %@", compactTime))")
+        } else {
+          Text(tr("目标信息")).font(.subheadline).foregroundStyle(.inkSecondary)
+        }
       }
       .tint(.inkSecondary)
       Divider()
@@ -486,7 +515,7 @@ struct GoalPage: View {
     .padding(.bottom, Deernova.space2)
   }
 
-  private var summaryAgentMeta: some View {
+  private func summaryStatus(with detail: some View) -> some View {
     let state = HStack(spacing: 5) {
       if goal.stateKind == .running {
         ProgressView().controlSize(.mini).tint(.brand)
@@ -497,21 +526,24 @@ struct GoalPage: View {
     }
     .font(.caption.weight(.medium))
     .foregroundStyle(goal.stateTone)
-    let agent = HStack(spacing: 4) {
-      Mark(agentLogoName(goal.agent), size: 12)
-      Text(goal.modelName.map { "\(goal.label) / \($0)" } ?? goal.label).lineLimit(1)
-    }
-    .font(.caption).foregroundStyle(.inkTertiary)
     return ViewThatFits(in: .horizontal) {
       HStack(spacing: Deernova.space2) {
         state.fixedSize()
-        agent
+        detail
       }
       VStack(alignment: .leading, spacing: Deernova.space1) {
         state
-        agent
+        detail
       }
     }
+  }
+
+  private var summaryAgent: some View {
+    HStack(spacing: 4) {
+      Mark(agentLogoName(goal.agent), size: 12)
+      Text(goal.modelName.map { "\(goal.label) / \($0)" } ?? goal.label)
+    }
+    .font(.caption).foregroundStyle(.inkTertiary)
   }
 
   @ViewBuilder private var summaryReminder: some View {

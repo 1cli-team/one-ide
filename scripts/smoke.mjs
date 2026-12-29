@@ -583,6 +583,21 @@ function openPhoneSettings(device, otherAndroid) {
       } while ([DateTime]::UtcNow -lt $deadline)
       throw "Missing enabled control in One IDE: $name"
     }
+    function Wait-PairingTime([int]$below) {
+      $text = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Text)
+      $deadline = [DateTime]::UtcNow.AddSeconds(10)
+      do {
+        $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+        foreach ($item in $window.FindAll([TreeScope]::Descendants, $text)) {
+          if ($item.Current.Name -match '^([0-2]):([0-5][0-9]) left[.]') {
+            $seconds = 60 * [int]$Matches[1] + [int]$Matches[2]
+            if ($seconds -gt 0 -and $seconds -lt $below) { return $seconds }
+          }
+        }
+        Start-Sleep -Milliseconds 250
+      } while ([DateTime]::UtcNow -lt $deadline)
+      throw 'Pairing countdown missing or stalled'
+    }
     try {
       # Keep the regular app running while opening the paired preview.
       $app = $regular
@@ -629,9 +644,14 @@ function openPhoneSettings(device, otherAndroid) {
       if ($qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
         throw 'Pairing QR code was missing or distorted in WebView2'
       }
+      $initial = Wait-PairingTime 121
+      $null = Wait-PairingTime $initial
       (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pairing details copied'
       Set-Clipboard -Value ' '
+      (Wait-Control 'Generate new pairing code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control 'Scan with One IDE on your phone'
+      $null = Wait-Control 'One-time pairing code for One IDE'
       (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -671,7 +691,7 @@ function openPhoneSettings(device, otherAndroid) {
     timeout: 120_000,
   });
   console.log(
-    "Windows WebView2 showed the pairing IDs and adapter, then displayed, copied and cancelled an invitation",
+    "Windows WebView2 showed the pairing countdown, copied, replaced and cancelled an invitation",
   );
   console.log("Windows WebView2 cancelled a port change and restarted the original connection");
 }
@@ -818,6 +838,7 @@ try {
     assert.equal(changed.devices.length, 0);
     console.log("Confirmed port change retired the emulator pairing before pairing again");
   }
+  const previousInvitation = await request("/mobile/invite", {});
   const invitation = await request("/mobile/invite", {});
   const [, , , , pin, code] = invitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
@@ -853,6 +874,11 @@ try {
       req.end(body ? JSON.stringify(body) : undefined);
     });
   }
+  const superseded = await phone("/pair", null, {
+    code: previousInvitation.code.split(":").at(-1),
+    name: "Android",
+  });
+  assert.equal(superseded.status, 401);
   assert.equal(await exchange(invitation.png), "paired");
   const androidRequest = async (path, body) => {
     if (body instanceof FormData) {

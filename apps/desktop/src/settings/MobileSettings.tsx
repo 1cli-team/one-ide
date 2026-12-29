@@ -28,6 +28,20 @@ type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
 
 function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
+	const [now, setNow] = useState(Date.now);
+	const seconds = invite.expires - Math.floor(now / 1000);
+	useEffect(() => {
+		// Use the local service's deadline even after the computer wakes from sleep.
+		function tick() {
+			setNow(Date.now());
+		}
+		const timer = window.setInterval(tick, 1000);
+		document.addEventListener("visibilitychange", tick);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", tick);
+		};
+	}, []);
 	useEffect(() => {
 		if (copy !== "copied") return;
 		const timer = window.setTimeout(() => setCopy(undefined), 2500);
@@ -35,6 +49,10 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 	}, [copy]);
 
 	async function copyDetails() {
+		if (Date.now() >= invite.expires * 1000) {
+			setNow(Date.now());
+			return;
+		}
 		try {
 			await navigator.clipboard.writeText(invite.code);
 			setCopy("copied");
@@ -43,6 +61,8 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 		}
 	}
 
+	if (seconds <= 0) return <small>{tr("配对码已过期")}</small>;
+	const remaining = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 	return (
 		<div className="pairing line">
 			<img
@@ -53,7 +73,8 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 				<h3 aria-live="polite">
 					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
 				</h3>
-				<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
+				<small role="timer">{tr("剩余 %@，仅限一次，请勿分享。", remaining)}</small>
+				<small>{tr("生成新码后，原二维码和已复制的配对信息将失效。")}</small>
 				<div className="actions">
 					<button className="secondary" onClick={copyDetails}>
 						{tr("复制配对信息")}
@@ -387,10 +408,10 @@ export function MobileSettings({ active }: { active: boolean }) {
 						{data.running && (
 							<button
 								className="primary"
-								disabled={manage.isPending || !!invite}
+								disabled={manage.isPending}
 								onClick={() => manage.mutate("invite")}
 							>
-								{tr("配对手机")}
+								{invite && data.inviting ? tr("生成新配对码") : tr("配对手机")}
 							</button>
 						)}
 						<button disabled={manage.isPending} onClick={() => manage.mutate("stop")}>
@@ -425,8 +446,12 @@ export function MobileSettings({ active }: { active: boolean }) {
 				{data?.problem && !data.retrying && (
 					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
-				{invite && data?.inviting && (
-					<PairingInvite invite={invite} cancel={() => manage.mutate("cancel")} />
+				{invite && data?.inviting && !manage.isPending && (
+					<PairingInvite
+						key={manage.submittedAt}
+						invite={invite}
+						cancel={() => manage.mutate("cancel")}
+					/>
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((device) => (

@@ -2838,6 +2838,10 @@ footer {
 	max-width: 100%;
 	height: auto;
 }
+.pairing small {
+	margin-top: var(--gap-tight);
+	font-variant-numeric: tabular-nums;
+}
 .pairing .actions {
 	margin-top: var(--space-3);
 	flex-wrap: wrap;

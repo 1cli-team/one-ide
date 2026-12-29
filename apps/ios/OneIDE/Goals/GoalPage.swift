@@ -503,13 +503,13 @@ struct GoalPage: View {
       } label: {
         HStack(spacing: 4) {
           Image(systemName: "bell").font(.caption2)
-          Text(reminderText).lineLimit(1)
+          Text(reminderText)
         }
         .font(.caption).monospacedDigit()
         .foregroundStyle(goal.scheduled ? .inkSecondary : .inkTertiary)
       }
       .buttonStyle(.plain)
-      .fixedSize()
+      .fixedSize(horizontal: false, vertical: true)
     }
   }
 

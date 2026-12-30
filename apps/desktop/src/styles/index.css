@@ -1085,7 +1085,8 @@ header small {
 	color: var(--ink);
 	margin-right: auto;
 }
-.okrFact + .okrHeading {
+.okrFact + .okrHeading,
+.okrResult + .okrHeading {
 	margin-top: var(--space-4);
 }
 .okrFact,

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { Entry, ExecutionTurn, Goal, KeyResult, OkrTarget } from "../api";
 import { language, tr } from "../i18n";
 import { Action } from "../ui";
@@ -107,6 +108,29 @@ export function OkrBoard({
 			/>
 		);
 	};
+	const resultList = results.length > 0 && (
+		<Fragment key="results">
+			<div className="okrHeading">
+				<h2>{tr("关键结果")}</h2>
+				<span>{tr("%@ 项有风险", risk)}</span>
+				<span>{tr("%@ 项已达标", met)}</span>
+			</div>
+			{results.map((r) => {
+				const target = resultTarget(r);
+				return (
+					<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
+						<span className="okrStatus" data-result={r.status}>
+							{tr(statuses[r.status])}
+						</span>
+						<span className="okrDescription">{r.description}</span>
+						<span className="okrMeasure">{measurement(r)}</span>
+						{source(r.turn, "result-" + r.key)}
+						{discuss(target)}
+					</div>
+				);
+			})}
+		</Fragment>
+	);
 	const previous = !summary && !results.length ? latestSummary(turns) : undefined;
 	if (!summary && !results.length && !previous && !failures) return null;
 	return (
@@ -130,6 +154,7 @@ export function OkrBoard({
 					<p>{previous.text}</p>
 				</>
 			)}
+			{board?.summaryNeedsReview && resultList}
 			{summary && (
 				<>
 					<div className="okrHeading">
@@ -154,29 +179,7 @@ export function OkrBoard({
 					})}
 				</>
 			)}
-			{!!results.length && (
-				<>
-					<div className="okrHeading">
-						<h2>{tr("关键结果")}</h2>
-						<span>{tr("%@ 项有风险", risk)}</span>
-						<span>{tr("%@ 项已达标", met)}</span>
-					</div>
-					{results.map((r) => {
-						const target = resultTarget(r);
-						return (
-							<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
-								<span className="okrStatus" data-result={r.status}>
-									{tr(statuses[r.status])}
-								</span>
-								<span className="okrDescription">{r.description}</span>
-								<span className="okrMeasure">{measurement(r)}</span>
-								{source(r.turn, "result-" + r.key)}
-								{discuss(target)}
-							</div>
-						);
-					})}
-				</>
-			)}
+			{!board?.summaryNeedsReview && resultList}
 		</section>
 	);
 }

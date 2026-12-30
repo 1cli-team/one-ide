@@ -27,6 +27,9 @@ struct OKRBoard: View {
 
   @Environment(\.dynamicTypeSize) private var typeSize
   private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
+  private var needsReview: Bool {
+    goal.okr?.summary != nil && goal.okr?.summaryNeedsReview == true
+  }
 
   private var previous: (Int, String)? {
     for turn in turns where turn.source != "comment" {
@@ -46,10 +49,10 @@ struct OKRBoard: View {
       }
     }
     if let summary = goal.okr?.summary {
-      let needsReview = goal.okr?.summaryNeedsReview == true
+      if needsReview { resultList }
       let fullWidth = typeSize >= .accessibility3 && !summary.progress.isEmpty
       if fullWidth {
-        fullWidthProgress(summary, needsReview: needsReview)
+        fullWidthProgress(summary)
       } else {
         let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
         HStack {
@@ -78,41 +81,48 @@ struct OKRBoard: View {
         source(number).frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
+    if !needsReview { resultList }
+  }
+
+  @ViewBuilder private var resultList: some View {
     if !results.isEmpty {
-      HStack(spacing: Deernova.space2) {
-        Text(tr("关键结果")).font(.headline).foregroundStyle(.ink)
-        Spacer(minLength: 0)
-        if !typeSize.isAccessibilitySize { OKRResultCounts(results: results) }
-      }.padding(.vertical, Deernova.space3)
-      ForEach(results) { result in
-        let target = result.commentTarget
-        Divider()
-        let description = Text(result.description).fixedSize(horizontal: false, vertical: true)
-        let controls = HStack(spacing: Deernova.space1) {
-          source(result.turn)
-          discuss(target)
-        }.fixedSize()
-        let status = Text(target.label)
-          .fontWeight(result.status == "at_risk" ? .semibold : .regular)
-          .foregroundStyle(result.status == "at_risk" ? Color.ink : Color.inkSecondary)
-        let measurement = Text("\(status)  \(result.measurement)")
-          .font(.subheadline).monospacedDigit().foregroundStyle(.inkSecondary)
-          .fixedSize(horizontal: false, vertical: true)
-        // Allow wrapping beside the controls only at standard text sizes.
-        let heading = description.frame(idealWidth: typeSize.isAccessibilitySize ? nil : 0)
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: Deernova.space1) {
-              description
+      // Move the results as a single section so the lazy history can't reuse stale rows.
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: Deernova.space2) {
+          Text(tr("关键结果")).font(.headline).foregroundStyle(.ink)
+          Spacer(minLength: 0)
+          if !typeSize.isAccessibilitySize { OKRResultCounts(results: results) }
+        }.padding(.vertical, Deernova.space3)
+        ForEach(results) { result in
+          let target = result.commentTarget
+          Divider()
+          let description = Text(result.description).fixedSize(horizontal: false, vertical: true)
+          let controls = HStack(spacing: Deernova.space1) {
+            source(result.turn)
+            discuss(target)
+          }.fixedSize()
+          let status = Text(target.label)
+            .fontWeight(result.status == "at_risk" ? .semibold : .regular)
+            .foregroundStyle(result.status == "at_risk" ? Color.ink : Color.inkSecondary)
+          let measurement = Text("\(status)  \(result.measurement)")
+            .font(.subheadline).monospacedDigit().foregroundStyle(.inkSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+          // Allow wrapping beside the controls only at standard text sizes.
+          let heading = description.frame(idealWidth: typeSize.isAccessibilitySize ? nil : 0)
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+              VStack(alignment: .leading, spacing: Deernova.space1) {
+                description
+                measurement
+              }
+              Spacer(minLength: Deernova.space1)
+              controls
+            }
+            withSource(heading, actions: controls, spacing: Deernova.space1) {
               measurement
             }
-            Spacer(minLength: Deernova.space1)
-            controls
-          }
-          withSource(heading, actions: controls, spacing: Deernova.space1) {
-            measurement
-          }
-        }.padding(.vertical, Deernova.space2).id(target.id)
+          }.padding(.vertical, Deernova.space2).id(target.id)
+        }
       }
     }
   }
@@ -155,7 +165,7 @@ struct OKRBoard: View {
     }.frame(minHeight: Deernova.hitMin).id(target.id)
   }
 
-  private func fullWidthProgress(_ summary: GoalOKR.Summary, needsReview: Bool) -> some View {
+  private func fullWidthProgress(_ summary: GoalOKR.Summary) -> some View {
     let target = OKRTarget(
       kind: "summary", key: "progress", version: summary.version, text: summary.progress)
     let title = Text(needsReview ? tr("上次摘要") : target.label)

@@ -39,6 +39,7 @@ export default function App() {
 	const [project, setProject] = useState(localStorage.getItem("project") || "");
 	const [pane, setPanel] = useState<"files" | "comments" | "closed" | "auto">("closed");
 	const [selected, setSelected] = useState("");
+	const [pendingGoal, setPendingGoal] = useState("");
 	const [target, setTarget] = useState<CommentTarget>();
 	const [{ turnId, sourceId }, setTurn] = useState({ turnId: "", sourceId: "" });
 	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
@@ -103,6 +104,7 @@ export default function App() {
 		setProject(id);
 		setTarget(undefined);
 		setSelected("");
+		setPendingGoal("");
 		setTurn({ turnId: "", sourceId: "" });
 		setSide(false);
 		setPanel("closed");
@@ -128,12 +130,22 @@ export default function App() {
 	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
 	const root = phone ? (d?.mobile?.root ?? "") : undefined;
 	const mayAdd = !phone || !!root;
-	const goal = d
-		? (d.goals.find((g) => g.id === selected) ??
-			d.goals.find((g) => g.status === "active") ??
-			d.goals.find((g) => g.status === "resting") ??
-			d.goals[0])
-		: undefined;
+	const arriving = pendingGoal ? d?.goals.find((g) => g.id === pendingGoal) : undefined;
+	const goal =
+		arriving ??
+		d?.goals.find((g) => g.id === selected) ??
+		d?.goals.find((g) => g.status === "active") ??
+		d?.goals.find((g) => g.status === "resting") ??
+		d?.goals[0];
+	// Pin the initial choice across refreshes. A replacement must never render with
+	// the previous goal's quote or focus ID, even if both use the same KR key.
+	if (d && selected !== (goal?.id ?? "")) {
+		setSelected(goal?.id ?? "");
+		if (arriving) setPendingGoal("");
+		setTarget(undefined);
+		setTurn({ turnId: "", sourceId: "" });
+		if (pane === "comments" || pane === "auto") setPanel("closed");
+	}
 	const editingGoal =
 		modal === "edit" && d ? d.goals.find((g) => g.id === editingGoalId) : undefined;
 	useEffect(() => {
@@ -218,7 +230,10 @@ export default function App() {
 		select(goal.id, "", "body", sourceId || "row-" + entry.id);
 	}
 	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
-		setSelected(id);
+		// A locally created goal can be selected before it reaches the snapshot.
+		const available = d?.goals.some((g) => g.id === id);
+		setPendingGoal(available ? "" : id);
+		if (available) setSelected(id);
 		setTarget(undefined);
 		setTurn({ turnId: round, sourceId: origin });
 		setTurnTab(tab);

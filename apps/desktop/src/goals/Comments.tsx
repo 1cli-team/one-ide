@@ -8,7 +8,7 @@ import {
 	type DragEvent,
 	type RefObject,
 } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useMutationState } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
@@ -135,7 +135,9 @@ function CommentComposer({
 		e.preventDefault();
 		onAttachFiles(draftKey, dropped);
 	}
+	const mutationKey = ["submitComment", goal.id, draftKey];
 	const save = useMutation({
+		mutationKey,
 		mutationFn: ({ key: _key, draft, ...comment }: SubmitPayload) =>
 			submitWithAttachments(
 				"/comments",
@@ -156,10 +158,15 @@ function CommentComposer({
 		},
 		[open, draftKey, draft],
 	);
-	const resetSave = save.reset;
-	useEffect(() => {
-		resetSave();
-	}, [draftKey, resetSave]);
+	// Returning to a quote restores the same immutable draft, but not the
+	// editor's mutation observer. Keep its send state until the draft changes.
+	const submission = useMutationState({
+		filters: {
+			mutationKey,
+			predicate: ({ state }) => (state.variables as SubmitPayload | undefined)?.draft === draft,
+		},
+		select: ({ state }) => ({ pending: state.status === "pending", error: state.error }),
+	}).at(-1);
 
 	useEffect(() => {
 		if (!open || !target || target.focus === false || (target.thread && !active)) return;
@@ -181,7 +188,7 @@ function CommentComposer({
 	}, [open, target, active?.id, editor]);
 
 	const agent = agentName(goal.agent);
-	const disabled = save.isPending || changed || (!body.trim() && !files.length);
+	const disabled = submission?.pending || changed || (!body.trim() && !files.length);
 	const label = goal.busy
 		? tr("本轮结束后发给 %@", agent)
 		: !goal.session
@@ -229,7 +236,6 @@ function CommentComposer({
 							disabled={save.isPending}
 							run={() => {
 								if (quoted && (body || files.length)) {
-									resetSave();
 									choose({ turnId: "", detachedDraft: draftKey });
 									return;
 								}
@@ -248,7 +254,6 @@ function CommentComposer({
 									type="button"
 									disabled={save.isPending}
 									onClick={() => {
-										resetSave();
 										choose({ turnId: "", okrTarget: current });
 									}}
 								>
@@ -312,7 +317,7 @@ function CommentComposer({
 						run={() => picker.current?.click()}
 					/>
 					<Button
-						busy={save.isPending}
+						busy={submission?.pending}
 						className="submitComment"
 						aria-label={label}
 						type="submit"
@@ -323,7 +328,7 @@ function CommentComposer({
 					</Button>
 				</div>
 			</div>
-			<Problem error={fileError || save.error} />
+			<Problem error={fileError || submission?.error} />
 		</form>
 	);
 }

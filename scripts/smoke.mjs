@@ -118,8 +118,8 @@ function prepareAndroid() {
         return new JSONObject(desktop.request("/state", null).getString("data")).getJSONObject("mobile");
       }
 
-      // Keep this client alive across the desktop restart. Return the public
-      // pairing ID and progress, never the pixels, invitation or token.
+      // Keep this client alive across the desktop restart. Report the pairing
+      // ID and temporary directory, never the pixels, invitation or token.
       static void scanWindow(String[] args, BufferedReader in, PrintWriter out) throws Exception {
         var bounds = new Rectangle(Integer.parseInt(args[2]), Integer.parseInt(args[3]),
                                    Integer.parseInt(args[4]), Integer.parseInt(args[5]));
@@ -131,18 +131,17 @@ function prepareAndroid() {
           if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
             throw new AssertionError("New phone inherited an existing grant");
           out.println(initial.getString("pairingRef"));
-          String root = in.readLine();
-          if (root == null) throw new EOFException("Windows did not confirm the shared folder");
-          root = root.replace(File.separatorChar, '/');
+          if (in.readLine() == null) throw new EOFException("Windows did not confirm the shared folder");
           var shared = access(desktop);
-          if (!root.equals(shared.getString("root")) || shared.getBoolean("commands"))
-            throw new AssertionError("Phone did not receive just the chosen folder");
+          if (shared.getBoolean("commands")) throw new AssertionError("Phone inherited command access");
+          String root = shared.getString("root");
+          if (root.isEmpty()) throw new AssertionError("Phone did not receive the shared folder");
           String path = "/projects/folders?expectedRoot=" + URLEncoder.encode(root, UTF_8);
           var folders = new JSONArray(desktop.request(path, null).getString("data"));
           if (folders.length() != 1 || !"Project B".equals(folders.getString(0)))
             throw new AssertionError("Phone could not browse the chosen Windows folder");
-          out.println("shared");
-          if (!"removed".equals(in.readLine()) || !access(desktop).getString("root").isEmpty()
+          out.println(root);
+          if (in.readLine() == null || !access(desktop).getString("root").isEmpty()
               || desktop.request(path, null).getInt("status") != 400)
             throw new AssertionError("Folder removal did not take effect on the paired phone");
           out.println("removed");
@@ -807,12 +806,15 @@ async function openPhoneSettings(device, secondRoot, port) {
         if ($folder.Current.BoundingRectangle.Height -le $remove.Current.BoundingRectangle.Height) {
           throw 'Shared folder path did not wrap in WebView2'
         }
-        $phone.StandardInput.WriteLine($secondRoot)
-        if ((Read-PhoneReply $phone) -ne 'shared') { throw 'Android did not see its folder' }
+        # Signal completion only. Compare the phone's own path with WebView2.
+        $phone.StandardInput.WriteLine()
+        if ((Read-PhoneReply $phone) -cne $secondRoot.Replace('\\', '/')) {
+          throw 'Android and Windows displayed different shared folders'
+        }
         Write-Output 'Android browsed its own shared folder after the Windows preview restarted'
         $remove.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Choose folder for $label"
-        $phone.StandardInput.WriteLine('removed')
+        $phone.StandardInput.WriteLine()
         if ((Read-PhoneReply $phone) -ne 'removed') { throw 'Android still had folder access' }
         $null = Wait-Control "Change folder for Android (Pairing ID $first)"
         $null = Wait-Control $firstRoot

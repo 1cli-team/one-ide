@@ -1015,14 +1015,23 @@ async function pairFromCamera(exchange, lanAddress) {
       resumeApp();
       await draftWorkspace(selected, { ...revised, notice: checkingAccess });
     });
-    await draftWorkspace(selected, revised);
+    const [x, y] = await draftWorkspace(selected, revised);
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
-    tap(await control("保存目标", true));
-    tap(await control("返回列表", true));
+    // WebView can expose the submit label before the footer is in view.
+    // Scroll inside the sheet and tap the enabled control at its settled bounds.
+    shell("input", "swipe", x, y, x, String(Math.round(Number(y) / 3)), "400");
+    tap(await waitForControl(
+      "enabled Save goal button",
+      (node) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + english.messages["保存目标"] + '"') &&
+        node.includes('enabled="true"'),
+      { stable: true },
+    ));
     // The desktop last opened the other same-name project. Read the one
     // selected on the phone, and count submissions across both projects.
-    const overview = await request("/state?overview=1");
+    const overview = await waitFor((s) => s.goals.length > 0, "/state?overview=1");
     const project = overview.projects.find((p) => p.path === created);
     assert.ok(project, "Missing phone-created project");
     assert.deepEqual(overview.goals.map((g) => g.project), [project.id]);
@@ -1035,6 +1044,7 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(goal.next, 0);
     assert.deepEqual(saved.turns, []);
     console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
+    tap(await control("返回列表", true));
     tap(await control("目录与命令", true));
     await appText(notes, true);
     back();

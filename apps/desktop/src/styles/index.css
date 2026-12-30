@@ -1124,9 +1124,14 @@ header small {
 .okrCardHeader {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
 	gap: var(--space-2);
 	min-height: var(--hit-min);
+}
+.okrCardHeading {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-2);
 }
 .okrCardHeader h2,
 .okrSectionHeader h2 {
@@ -1134,6 +1139,7 @@ header small {
 	color: var(--ink);
 }
 .okrCardMeta {
+	align-self: flex-start;
 	margin-left: auto;
 	display: inline-flex;
 	align-items: center;

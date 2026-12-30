@@ -76,8 +76,22 @@ export function OkrBoard({
 	const summary = board?.summary;
 	const failures = board?.recentFailures;
 	const results = board?.keyResults ?? [];
+	const resultsFirst = !summary || board?.summaryNeedsReview;
 	const risk = results.filter((r) => r.status === "at_risk").length;
 	const met = results.filter((r) => r.status === "achieved").length;
+	const counts = results.length > 0 && (
+		<div className="okrCounts">
+			{risk > 0 && (
+				<span className="okrCountRisk">
+					<i className="okrDot" aria-hidden="true" />
+					{tr("%@ 项有风险", risk)}
+				</span>
+			)}
+			<span className={met === results.length ? "okrCountDone" : undefined}>
+				{tr("%@/%@ 已达标", met, results.length)}
+			</span>
+		</div>
+	);
 	const commentCounts = new Map<string, number>();
 	for (const c of comments) {
 		if (!c.okrTarget) continue;
@@ -201,7 +215,7 @@ export function OkrBoard({
 					<p className="okrLeadText">{previous.text}</p>
 				</section>
 			)}
-			{board?.summaryNeedsReview ? [resultList(), current()] : [current(), resultList()]}
+			{resultsFirst ? [resultList(), current()] : [current(), resultList()]}
 		</section>
 	);
 
@@ -210,8 +224,10 @@ export function OkrBoard({
 			summary && (
 				<section key="summary" className="okrCard">
 					<div className="okrCardHeader">
-						<h2 tabIndex={-1}>{summaryTitle}</h2>
-						{board.summaryNeedsReview && <span className="okrTag">{tr("关键结果有更新")}</span>}
+						<div className="okrCardHeading">
+							<h2 tabIndex={-1}>{summaryTitle}</h2>
+							{resultsFirst ? <span className="okrTag">{tr("关键结果有更新")}</span> : counts}
+						</div>
 						<div className="okrCardMeta">{source(summary.turn, "summary", summaryTitle)}</div>
 					</div>
 					{showProgress && progressTarget && (
@@ -275,17 +291,7 @@ export function OkrBoard({
 				<section key="results" className="okrResults">
 					<div className="okrSectionHeader">
 						<h2 tabIndex={-1}>{tr("关键结果")}</h2>
-						<div className="okrCounts">
-							{risk > 0 && (
-								<span className="okrCountRisk">
-									<i className="okrDot" aria-hidden="true" />
-									{tr("%@ 项有风险", risk)}
-								</span>
-							)}
-							<span className={met === results.length ? "okrCountDone" : undefined}>
-								{tr("%@/%@ 已达标", met, results.length)}
-							</span>
-						</div>
+						{resultsFirst && counts}
 					</div>
 					<div className="okrList">
 						{results.map((r, index) => {

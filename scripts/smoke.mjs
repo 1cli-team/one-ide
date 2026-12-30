@@ -606,9 +606,12 @@ async function pairFromCamera(exchange, lanAddress) {
       await control("重试连接");
       tap(await control("移除此电脑", true));
       await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+      // Leave the confirmation open across the four-second automatic retry.
+      await sleep(4500);
+      await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
       back();
       await control("重试连接");
-      console.log("Android matched the saved build, address and pairing ID after restarting offline");
+      console.log("Android matched the build, address and pairing ID offline and kept the dialog across retries");
     } finally {
       updatePhoneAddress("add");
       shell("cmd", "connectivity", "airplane-mode", "disable");

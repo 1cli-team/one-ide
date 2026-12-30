@@ -6,7 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, workspaceState } from "./api";
 import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
-import { ForgetComputer, PairedComputer, PhoneAccess } from "./phone/Session";
+import { ForgetComputer, PhoneAccess, PhoneReconnect } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
@@ -164,15 +164,10 @@ export default function App() {
 	if (!d)
 		return (
 			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
-				{state.error ? (
+				{/* A retry clears the query error. Keep the removal dialog mounted until connected. */}
+				{state.isFetched ? (
 					<>
-						{phone && (
-							<>
-								<AppBuild />
-								<PairedComputer />
-							</>
-						)}
-						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
+						{phone ? <PhoneReconnect error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
 						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
 							{tr("重试连接")}
 						</Button>

@@ -29,6 +29,21 @@ export function PairedComputer({ pairingRef }: { pairingRef?: string }) {
 	);
 }
 
+export function PhoneReconnect({ error }: { error: Error | null }) {
+	// Retain the last failure so the controls don't move while a retry is in flight.
+	const [message, setMessage] = useState(error?.message);
+	useEffect(() => {
+		if (error) setMessage(error.message);
+	}, [error]);
+	return (
+		<>
+			<AppBuild />
+			<PairedComputer />
+			<Problem error={message} />
+		</>
+	);
+}
+
 export function PhoneAccess({
 	mobile,
 	welcome = false,

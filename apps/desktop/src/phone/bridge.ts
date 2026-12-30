@@ -13,7 +13,7 @@ type Message =
 	| { action: "pair"; name: string; code: string }
 	| { action: "request"; path: string; body?: string }
 	| { action: "upload"; path: string; form: FormData }
-	| { action: "download"; attachment: string; name: string };
+	| { action: "download"; attachment?: string; fileQuery?: string; name: string };
 
 const errors = {
 	expired: "配对信息已失效，请在电脑上重新生成。",
@@ -98,8 +98,10 @@ export function send<T>(message: Message, signal?: AbortSignal) {
 	});
 }
 
-// The Android WebView serves these images directly from the pinned connection.
+// The Android WebView serves these directly from the pinned connection.
 export const phonePreview = (id: string) => "/preview/" + encodeURIComponent(id);
+export const phoneProjectFile = (project: string, path: string) =>
+	"/project-file?project=" + encodeURIComponent(project) + "&path=" + encodeURIComponent(path);
 
 export async function phoneRequest(path: string, body?: unknown, signal?: AbortSignal) {
 	const result = await send<{ status: number; data: string }>(

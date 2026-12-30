@@ -34,8 +34,10 @@ public final class MainActivity extends ComponentActivity {
     private static final String ORIGIN = "https://" + WebViewAssetLoader.DEFAULT_DOMAIN;
     private static final String PAGE = ORIGIN + "/index.html";
     private static final String PREVIEW = ORIGIN + "/preview/";
+    private static final String PROJECT_FILE = ORIGIN + "/project-file";
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            + "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
+            + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private WebView web;
     private PairingStore store;
@@ -43,7 +45,7 @@ public final class MainActivity extends ComponentActivity {
     private Reply scanReply;
     private ValueCallback<Uri[]> upload;
     private final ConcurrentHashMap<Long, UploadBody> uploads = new ConcurrentHashMap<>();
-    private record Download(Desktop source, String attachment, Reply reply) {}
+    private record Download(Desktop source, String attachment, String fileQuery, Reply reply) {}
     private Download download;
 
     private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(
@@ -75,12 +77,17 @@ public final class MainActivity extends ComponentActivity {
                     return;
                 }
                 pool.execute(() -> {
-                    try (var body = pending.source().openAttachment(pending.attachment(), true);
-                         OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new IOException();
-                        var input = body.byteStream();
-                        byte[] buffer = new byte[32768];
-                        for (int count; (count = input.read(buffer)) != -1;) out.write(buffer, 0, count);
+                        if (pending.fileQuery() != null) {
+                            try (var response = pending.source().openProjectFile(pending.fileQuery(), null)) {
+                                copyStream(response.body().byteStream(), out);
+                            }
+                        } else {
+                            try (var body = pending.source().openAttachment(pending.attachment(), true)) {
+                                copyStream(body.byteStream(), out);
+                            }
+                        }
                     } catch (Exception e) {
                         reply.send(null, "download");
                         return;
@@ -116,8 +123,15 @@ public final class MainActivity extends ComponentActivity {
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
-                if (!request.isForMainFrame() && "GET".equals(request.getMethod()) && url.startsWith(PREVIEW)) {
-                    return preview(url.substring(PREVIEW.length()));
+                if (!request.isForMainFrame() && "GET".equals(request.getMethod())) {
+                    if (url.startsWith(PREVIEW)) {
+                        return preview(url.substring(PREVIEW.length()));
+                    }
+                    if (url.startsWith(PROJECT_FILE + "?")) {
+                        String range = request.getRequestHeaders() != null
+                                ? request.getRequestHeaders().get("Range") : null;
+                        return projectFile(request.getUrl().getEncodedQuery(), range);
+                    }
                 }
                 WebResourceResponse response = assets.shouldInterceptRequest(request.getUrl());
                 if (response == null) return new WebResourceResponse("text/plain", "UTF-8", null);
@@ -158,6 +172,41 @@ public final class MainActivity extends ComponentActivity {
             }
         });
         web.loadUrl(PAGE);
+    }
+
+    private static void copyStream(java.io.InputStream input, OutputStream out) throws IOException {
+        byte[] buffer = new byte[32768];
+        for (int count; (count = input.read(buffer)) != -1;) out.write(buffer, 0, count);
+    }
+
+    // Runs off the UI thread. WebView closes the OkHttp stream when it finishes reading.
+    private WebResourceResponse projectFile(String query, String range) {
+        Desktop source = desktop;
+        var headers = new HashMap<String, String>();
+        headers.put("Cache-Control", "no-store");
+        headers.put("X-Content-Type-Options", "nosniff");
+        headers.put("Content-Security-Policy", "default-src 'none'; sandbox");
+        if (source != null) {
+            try {
+                var response = source.openProjectFile(query, range);
+                var body = response.body();
+                String rawType = response.header("Content-Type", "application/octet-stream");
+                String mime = rawType.split(";", 2)[0].trim();
+                String encoding = rawType.toLowerCase(java.util.Locale.ROOT).contains("charset=utf-8") ? "UTF-8" : null;
+                String acceptRanges = response.header("Accept-Ranges");
+                if (acceptRanges != null) headers.put("Accept-Ranges", acceptRanges);
+                String contentRange = response.header("Content-Range");
+                if (contentRange != null) headers.put("Content-Range", contentRange);
+                String contentLength = response.header("Content-Length");
+                if (contentLength != null) headers.put("Content-Length", contentLength);
+                int code = response.code();
+                String reason = code == 206 ? "Partial Content" : "OK";
+                return new WebResourceResponse(mime, encoding, code, reason, headers, body.byteStream());
+            } catch (IOException | IllegalArgumentException ignored) {
+                // Never forward an error document from the desktop into the local origin.
+            }
+        }
+        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, null);
     }
 
     // Runs off the UI thread. WebView closes the OkHttp stream when it finishes reading.
@@ -203,7 +252,12 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "download");
                 return;
             }
-            download = new Download(source, input.getString("attachment"), reply);
+            String fileQuery = input.optString("fileQuery", "");
+            download = new Download(
+                    source,
+                    fileQuery.isEmpty() ? input.getString("attachment") : null,
+                    fileQuery.isEmpty() ? null : fileQuery,
+                    reply);
             saver.launch(input.getString("name"));
             return;
         }

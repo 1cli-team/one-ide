@@ -1268,7 +1268,7 @@ createInterface({input:process.stdin}).on('line',line=>{
       })
       const tools=JSON.parse(listed.stdout).result.tools
       const names=tools.map(t=>t.name)
-      if(names.sort().join()!==['add_comment','get_goal','get_project','list_comments','list_goals','record_event','set_goal_summary','upsert_key_result'].sort().join())process.exit(1)
+      if(names.sort().join()!==['add_comment','get_goal','get_project','list_comments','list_goals','record_artifact','record_event','set_goal_summary','upsert_key_result'].sort().join())process.exit(1)
       call('upsert_key_result',{...kr,minutes:0},true)
       call('upsert_key_result',{...kr,status:'completed'},true)
       call('upsert_key_result',{...kr,progress:'字'.repeat(61)},true)
@@ -1276,8 +1276,14 @@ createInterface({input:process.stdin}).on('line',line=>{
       if(call('upsert_key_result',kr).version!==1)process.exit(1)
       call('upsert_key_result',{...kr,progress:'41'},true)
       call('set_goal_summary',{progress:'40 downloaded',decision:'',nextFocus:'Recheck offline',expectedVersion:0})
+      call('record_artifact',{path:'../escape.txt',title:'Bad'},true)
+      call('record_artifact',{path:'missing.txt',title:'Missing'},true)
+      call('record_artifact',{path:'one.manifest.toml',title:'Manifest v1',summary:'Initial manifest'})
+      const recordedArtifact=call('record_artifact',{path:'one.manifest.toml',title:'Workspace Manifest',summary:'Updated manifest'})
+      if(recordedArtifact.path!=='one.manifest.toml'||recordedArtifact.kind!=='json'||recordedArtifact.turn!==1)process.exit(1)
       if(tools.find(t=>t.name==='get_goal')?.annotations?.readOnlyHint!==true)process.exit(1)
       if(tools.find(t=>t.name==='record_event')?.annotations?.readOnlyHint!==false)process.exit(1)
+      if(tools.find(t=>t.name==='record_artifact')?.annotations?.readOnlyHint!==false)process.exit(1)
       const closedAttempt=spawnSync(tool.command,tool.args,{
         env:{...process.env,...Object.fromEntries(tool.env.map(e=>[e.name,e.value]))},
         input:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:11,params:{name:'update_goal',arguments:{status:'done'}}})+'\\n'
@@ -1400,6 +1406,51 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(active.goals[0].status, "active");
   assert.equal(active.goals[0].session, "original");
   assert.equal(active.goals[0].okr.keyResults[0].status, "at_risk");
+  assert.equal(active.goals[0].artifacts?.length, 1);
+  assert.equal(active.goals[0].artifacts[0].path, "one.manifest.toml");
+  assert.equal(active.goals[0].artifacts[0].title, "Workspace Manifest");
+  assert.equal(active.goals[0].artifacts[0].summary, "Updated manifest");
+  assert.equal(active.goals[0].artifacts[0].kind, "json");
+  assert.equal(active.goals[0].artifacts[0].turn, 1);
+  const fileMeta = await request(
+    "/projects/file?meta=1&project=" + encodeURIComponent(project) + "&path=one.manifest.toml",
+  );
+  assert.equal(fileMeta.name, "one.manifest.toml");
+  assert.equal(fileMeta.kind, "json");
+  assert.equal(fileMeta.text, true);
+  assert.ok(fileMeta.size > 0);
+  const mobileMeta = await phoneAPI(
+    "/projects/file?meta=1&project=" + encodeURIComponent(project) + "&path=one.manifest.toml",
+  );
+  assert.equal(mobileMeta.size, fileMeta.size);
+  const rangeRes = await fetch(
+    url + "/projects/file?project=" + encodeURIComponent(project) + "&path=one.manifest.toml",
+    { headers: { Authorization: "Bearer " + token, Range: "bytes=0-9" } },
+  );
+  assert.equal(rangeRes.status, 206);
+  assert.equal((await rangeRes.text()).length, 10);
+  assert.match(rangeRes.headers.get("content-range") ?? "", /^bytes 0-9\//);
+  const badPathRes = await fetch(
+    url + "/projects/file?project=" + encodeURIComponent(project) + "&path=../escape.txt",
+    { headers: { Authorization: "Bearer " + token } },
+  );
+  assert.equal(badPathRes.status, 400);
+  const { ticket } = await request("/projects/file/ticket", {
+    project,
+    path: "one.manifest.toml",
+  });
+  assert.ok(ticket);
+  const ticketRes = await fetch(url + "/projects/file?ticket=" + encodeURIComponent(ticket), {
+    headers: { Range: "bytes=0-4" },
+  });
+  assert.equal(ticketRes.status, 206);
+  assert.equal((await ticketRes.text()).length, 5);
+  const badTicketRes = await fetch(url + "/projects/file?ticket=invalid-ticket");
+  assert.equal(badTicketRes.status, 401);
+  await request("/artifacts/delete", { id, path: "one.manifest.toml" });
+  const afterRemoveArtifact = await request("/state?project=" + project);
+  assert.equal(afterRemoveArtifact.goals[0].artifacts.length, 0);
+  assert.ok(existsSync(join(path, "one.manifest.toml")));
   assert.deepEqual(active.goals[0].execution, execution);
   assert.equal(active.turns[0].source, "goal");
   assert.equal(active.turns[0].status, "in_progress");

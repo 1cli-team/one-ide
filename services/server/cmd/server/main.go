@@ -48,10 +48,11 @@ type app struct {
 	optionCache      map[string]cachedOptions
 	optionProbes     map[string]chan struct{}
 	runs             map[runKey]*taskRun
+	fileTickets      map[string]fileTicket
 	closing          bool
 }
 
-const schemaVersion = 11
+const schemaVersion = 12
 
 const schema = `
 CREATE TABLE IF NOT EXISTS memory_settings(id INTEGER PRIMARY KEY CHECK(id=1),config BLOB NOT NULL);
@@ -117,7 +118,7 @@ func initDB(db *sql.DB, home string) error {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != 10 && version != schemaVersion {
+	if version != 0 && version != 10 && version != 11 && version != schemaVersion {
 		return fmt.Errorf("database schema version %d is incompatible with %d", version, schemaVersion)
 	}
 	if version == 10 {
@@ -144,8 +145,13 @@ func initDB(db *sql.DB, home string) error {
 			return err
 		}
 	}
+	if version < 11 {
+		if _, err = tx.Exec(okrSchema); err != nil {
+			return err
+		}
+	}
 	if version < schemaVersion {
-		if _, err = tx.Exec(okrSchema + fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
+		if _, err = tx.Exec(artifactSchema + fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 			return err
 		}
 	}
@@ -230,6 +236,7 @@ func main() {
 		optionCache:  map[string]cachedOptions{},
 		optionProbes: map[string]chan struct{}{},
 		runs:         map[runKey]*taskRun{},
+		fileTickets:  map[string]fileTicket{},
 	}
 	a.refreshVersions()
 	must(a.memory.init(a, bin))
@@ -397,6 +404,9 @@ func (a *app) state(ctx context.Context, pid string, overview bool) (*workspaceS
 			err = attachOKR(tx, goals, "goal IN (SELECT id FROM goals WHERE project=?)", pid)
 		}
 		if err == nil {
+			err = attachArtifacts(tx, goals, "goal IN (SELECT id FROM goals WHERE project=?)", pid)
+		}
+		if err == nil {
 			turns, err = queryRows(tx, `SELECT t.*, t.started/1000 AS created,
  (SELECT count(*) FROM turn_steps c WHERE c.goal=t.goal AND c.turn=t.turn AND c.kind='tool') AS callCount
  FROM turns t JOIN goals g ON g.id=t.goal WHERE g.project=? ORDER BY t.turn DESC`, pid)
@@ -485,7 +495,7 @@ func (a *app) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Access-Control-Allow-Origin", origin)
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Range")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	}
 	if r.Method == "OPTIONS" {
@@ -501,6 +511,12 @@ func (a *app) serve(w http.ResponseWriter, r *http.Request) {
 		a.tool(w, r)
 		return
 	}
+	if (r.Method == "GET" || r.Method == "HEAD") && r.URL.Path == "/projects/file" {
+		if ticket := r.URL.Query().Get("ticket"); ticket != "" {
+			a.serveTicketedProjectFile(w, r, ticket)
+			return
+		}
+	}
 	if r.Header.Get("Authorization") != "Bearer "+a.token {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -515,6 +531,10 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 	}
 	if r.Method == "GET" && r.URL.Path == "/attachments" {
 		a.serveAttachment(w, r)
+		return
+	}
+	if (r.Method == "GET" || r.Method == "HEAD") && r.URL.Path == "/projects/file" {
+		a.serveProjectFile(w, r)
 		return
 	}
 	var data any
@@ -591,7 +611,7 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 				if err == nil {
 					data, err = a.change(r.Context(), r.URL.Path, req.input)
 				}
-				if err == nil && r.URL.Path != "/agents/options" {
+				if err == nil && r.URL.Path != "/agents/options" && r.URL.Path != "/projects/file/ticket" {
 					a.notify()
 				}
 			}
@@ -719,6 +739,10 @@ func (a *app) change(ctx context.Context, path string, p input) (any, error) {
 		return a.manageMobile(path, p)
 	case "/projects/open", "/projects/create":
 		return a.project(ctx, p, path == "/projects/create")
+	case "/projects/file/ticket":
+		return a.createFileTicket(p.Project, p.Path)
+	case "/artifacts/delete":
+		return nil, a.deleteArtifact(p.ID, p.Path)
 	case "/projects/run":
 		return nil, a.startTask(ctx, runKey{p.Project, p.ID})
 	case "/projects/stop":

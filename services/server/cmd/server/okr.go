@@ -114,6 +114,9 @@ func (a *app) goalWithOKR(id string) ([]object, error) {
 	if err = attachOKR(tx, goals, "goal=?", id); err != nil {
 		return nil, err
 	}
+	if err = attachArtifacts(tx, goals, "goal=?", id); err != nil {
+		return nil, err
+	}
 	// Match the clients' fallback even when the last summary predates the 20-turn window.
 	// Keep this historical evidence separate from the versioned, writable board.
 	board := goals[0]["okr"].(*okrBoard)

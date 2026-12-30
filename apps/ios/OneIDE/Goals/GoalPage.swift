@@ -274,6 +274,10 @@ struct GoalPage: View {
             )
             .disabled(board.working)
           }
+          NavigationLink(value: Screen.structure(goal.project, goalId: goal.id)) {
+            Image(systemName: "sidebar.right")
+          }
+          .accessibilityLabel(tr("产物与目录"))
           Menu {
             if !goal.isArchived {
               Button {

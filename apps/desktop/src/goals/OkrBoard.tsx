@@ -78,7 +78,9 @@ export function OkrBoard({
 	const results = board?.keyResults ?? [];
 	const risk = results.filter((r) => r.status === "at_risk").length;
 	const met = results.filter((r) => r.status === "achieved").length;
-	const source = (number: number, key = "summary") => {
+	const summaryTitle = board?.summaryNeedsReview ? tr("上次摘要") : tr("当前现状");
+	const source = (number: number, key: string, subject?: string) => {
+		const label = subject ? tr("%@，来源第 %@ 轮", subject, number) : tr("第 %@ 轮", number);
 		const t = turns.find((t) => t.turn === number);
 		const id = "okr-source-" + key;
 		return (
@@ -87,8 +89,8 @@ export function OkrBoard({
 					id={id}
 					type="button"
 					className="okrSource"
-					title={tr("第 %@ 轮", number)}
-					aria-label={tr("第 %@ 轮", number)}
+					title={label}
+					aria-label={label}
 					onClick={() => view(t.id, id)}
 				>
 					#{number}
@@ -115,7 +117,12 @@ export function OkrBoard({
 				<span>{tr("%@ 项有风险", risk)}</span>
 				<span>{tr("%@ 项已达标", met)}</span>
 			</div>
-			{results.map((r) => {
+			{results.map((r, index) => {
+				const repeated = results.some(
+					(other) =>
+						other.turn === r.turn && other.description === r.description && other.key !== r.key,
+				);
+				const subject = repeated ? tr("关键结果 %@，%@", index + 1, r.description) : r.description;
 				const target = resultTarget(r);
 				return (
 					<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
@@ -124,7 +131,7 @@ export function OkrBoard({
 						</span>
 						<span className="okrDescription">{r.description}</span>
 						<span className="okrMeasure">{measurement(r)}</span>
-						{source(r.turn, "result-" + r.key)}
+						{source(r.turn, "result-" + r.key, subject)}
 						{discuss(target)}
 					</div>
 				);
@@ -149,7 +156,7 @@ export function OkrBoard({
 				<>
 					<div className="okrHeading">
 						<h2>{tr("最近一次总结")}</h2>
-						{source(previous.turn)}
+						{source(previous.turn, "summary", tr("最近一次总结"))}
 					</div>
 					<p>{previous.text}</p>
 				</>
@@ -158,9 +165,9 @@ export function OkrBoard({
 			{summary && (
 				<>
 					<div className="okrHeading">
-						<h2>{board.summaryNeedsReview ? tr("上次摘要") : tr("当前现状")}</h2>
+						<h2>{summaryTitle}</h2>
 						{board.summaryNeedsReview && <span>{tr("关键结果有更新")}</span>}
-						{source(summary.turn)}
+						{source(summary.turn, "summary", summaryTitle)}
 					</div>
 					{(["progress", "decision", "nextFocus"] as const).map((key) => {
 						const text = summary[key];

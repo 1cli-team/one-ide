@@ -62,10 +62,11 @@ struct OKRBoard: View {
         } else {
           let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
           HStack {
-            Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
+            let title = needsReview ? tr("上次摘要") : tr("当前现状")
+            Text(title).font(.headline)
             Spacer()
             if needsReview && !typeSize.isAccessibilitySize { review }
-            source(summary.turn, anchor: Self.summaryAnchor)
+            source(summary.turn, subject: title, anchor: Self.summaryAnchor)
           }
           if needsReview && typeSize.isAccessibilitySize { review }
         }
@@ -82,11 +83,11 @@ struct OKRBoard: View {
       HStack {
         Text(tr("最近一次总结")).font(.headline)
         Spacer()
-        if !typeSize.isAccessibilitySize { source(number) }
+        if !typeSize.isAccessibilitySize { source(number, subject: tr("最近一次总结")) }
       }
       Text(text).padding(.bottom, Deernova.space2)
       if typeSize.isAccessibilitySize {
-        source(number).frame(maxWidth: .infinity, alignment: .trailing)
+        source(number, subject: tr("最近一次总结")).frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
     if !needsReview { resultList }
@@ -139,12 +140,17 @@ struct OKRBoard: View {
           Spacer(minLength: 0)
           if !typeSize.isAccessibilitySize { OKRResultCounts(results: results) }
         }.padding(.vertical, Deernova.space3)
-        ForEach(results) { result in
+        ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
+          let repeated = results.contains {
+            $0.turn == result.turn && $0.description == result.description && $0.key != result.key
+          }
+          let subject =
+            repeated ? tr("关键结果 %@，%@", index + 1, result.description) : result.description
           let target = result.commentTarget
           Divider()
           let description = Text(result.description).fixedSize(horizontal: false, vertical: true)
           let controls = HStack(spacing: Deernova.space1) {
-            source(result.turn, anchor: target.id)
+            source(result.turn, subject: subject, anchor: target.id)
             discuss(target)
           }.fixedSize()
           let status = Text(target.label)
@@ -217,10 +223,11 @@ struct OKRBoard: View {
   private func fullWidthProgress(_ summary: GoalOKR.Summary) -> some View {
     let target = OKRTarget(
       kind: "summary", key: "progress", version: summary.version, text: summary.progress)
-    let title = Text(needsReview ? tr("上次摘要") : target.label)
+    let subject = needsReview ? tr("上次摘要") : target.label
+    let title = Text(subject)
       .font(.footnote.weight(.semibold)).accessibilityAddTraits(.isHeader)
     let actions = HStack(spacing: Deernova.space1) {
-      source(summary.turn, anchor: Self.summaryAnchor)
+      source(summary.turn, subject: subject, anchor: Self.summaryAnchor)
       discuss(target)
     }
     return withSource(title, actions: actions) {
@@ -268,7 +275,9 @@ struct OKRBoard: View {
     }
   }
 
-  @ViewBuilder private func source(_ number: Int, anchor: String? = nil) -> some View {
+  @ViewBuilder private func source(_ number: Int, subject: String? = nil, anchor: String? = nil)
+    -> some View
+  {
     if let turn = turns.first(where: { $0.turn == number }) {
       Button {
         openSource(turn.id, anchor)
@@ -276,7 +285,8 @@ struct OKRBoard: View {
         Text(verbatim: "#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.inkSecondary)
           .fixedSize()
           .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin).contentShape(.rect)
-      }.buttonStyle(.plain).accessibilityLabel(tr("第 %@ 轮", number))
+      }.buttonStyle(.plain)
+        .accessibilityLabel(subject.map { tr("%@，来源第 %@ 轮", $0, number) } ?? tr("第 %@ 轮", number))
     }
   }
 }

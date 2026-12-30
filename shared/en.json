@@ -194,6 +194,8 @@
     "停止本轮": "Stop turn",
     "请选择一个目标或一个轮次": "Select a goal or turn",
     "第 %@ 轮": "Turn %@",
+    "%@，来源第 %@ 轮": "%@, source turn %@",
+    "关键结果 %@，%@": "Key result %@, %@",
     "%@ 次调用": "%@ calls",
     "%@ 次失败": "%@ failed",
     "调用": "Call",

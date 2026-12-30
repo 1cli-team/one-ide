@@ -353,7 +353,7 @@ export function Details({
 						</section>
 					)}
 					{g.approval && (
-						<section className="permission">
+						<section className="permission" key={g.approval.id}>
 							<div className="actions permissionHeading">
 								<i className="statusDot" data-status="waiting" aria-hidden="true" />
 								<h3>{tr("请求授权")}</h3>

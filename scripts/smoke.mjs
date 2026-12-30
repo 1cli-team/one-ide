@@ -963,8 +963,6 @@ async function pairFromCamera(exchange, lanAddress) {
           !tree.includes("draftgoaldraftprompt"),
         { stable: true },
       );
-    // Keep the workspace and Save visible together.
-    tap(await control("定时提醒", true));
     tap(await draftWorkspace(created));
     tap(await control("新建文件夹", true));
     tap(await waitForControl("folder name", textInput, { stable: true }));

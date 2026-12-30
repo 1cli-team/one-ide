@@ -1106,7 +1106,7 @@ try {
   assert.ok(leaf.validToDate - leaf.validFromDate <= 365 * 86400000);
   assert.equal(leaf.checkIP(phoneHost), phoneHost);
   assert.equal(createHash("sha256").update(leaf.raw).digest("base64url"), pin);
-  function phone(path, credential, body) {
+  function phone(path, credential, body, beforeBody) {
     return new Promise((resolve, reject) => {
       const req = https(
         "https://" + address + path,
@@ -1126,7 +1126,16 @@ try {
         },
       );
       req.on("error", reject);
-      req.end(body ? JSON.stringify(body) : undefined);
+      const payload = body ? JSON.stringify(body) : undefined;
+      if (!beforeBody) return req.end(payload);
+      // The desktop sends Continue when it has accepted the phone and starts
+      // reading the action. Change the grant at that point without a timed race.
+      req.setHeader("Expect", "100-continue");
+      req.setHeader("Content-Length", Buffer.byteLength(payload));
+      req.once("continue", () => {
+        beforeBody().then(() => req.end(payload), (error) => req.destroy(error));
+      });
+      req.flushHeaders();
     });
   }
   const superseded = await phone("/pair", null, {
@@ -1157,6 +1166,7 @@ try {
   const { devices, adapters } = await request("/mobile");
   assert.ok(adapters[phoneHost]?.some((name) => name.length > 0));
   const androidDevice = devices.find((d) => d.name === "Android");
+  const otherDevice = devices.find((d) => d.name === "iPhone");
   const deviceID = androidDevice.id;
   // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
   reserve.listen(0, phoneHost);
@@ -1214,10 +1224,7 @@ try {
   const polling = "/state?since=" + initial.mobile.revision;
   assert.equal(await phoneAPI(polling), null);
   const otherPhone = JSON.parse((await phone(polling, iphone)).data);
-  assert.equal(
-    pairingLabel(otherPhone.mobile),
-    pairingLabel(devices.find((d) => d.name === "iPhone")),
-  );
+  assert.equal(pairingLabel(otherPhone.mobile), pairingLabel(otherDevice));
   assert.notEqual(otherPhone.mobile.pairingRef, initial.mobile.pairingRef);
   assert.equal(
     (await androidRequest("/mobile/access", { id: deviceID, root: home, commands: true })).status,
@@ -1261,8 +1268,14 @@ try {
   const selection = { path: "workspace", expectedRoot: granted.root };
   const alternateRoot = join(work, "项目 + #2");
   mkdirSync(join(alternateRoot, selection.path), { recursive: true });
+  await request("/mobile/access", { id: otherDevice.id, root: home });
   await request("/mobile/access", { id: deviceID, root: alternateRoot });
   const stale = [
+    // The other phone omits expectedRoot, as older clients do. Neither
+    // device should open the same relative name under a different grant.
+    await phone("/projects/open", iphone, { path: selection.path }, () =>
+      request("/mobile/access", { id: otherDevice.id, root: alternateRoot }),
+    ),
     await androidRequest("/projects/folders?" + new URLSearchParams(selection)),
     await androidRequest("/projects/open", selection),
     await androidRequest("/projects/create", { ...selection, title: "outdated" }),
@@ -1273,6 +1286,7 @@ try {
   }
   assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated")));
   assert.equal((await request("/state")).projects.length, 1);
+  await request("/mobile/access", { id: otherDevice.id, root: "" });
   const { mobile } = await phoneAPI("/state");
   const currentFolders = "/projects/folders?" + new URLSearchParams({ expectedRoot: mobile.root });
   assert.ok((await phoneAPI(currentFolders)).includes(selection.path));
@@ -1301,6 +1315,13 @@ try {
     await sleep(100);
   assert.match((await latest()).output, /workspace-ready/);
   assert.equal((await request("/state")).projects[0].running, true);
+  await request("/mobile/access", { id: otherDevice.id, commands: true });
+  const deniedStop = await phone("/projects/stop", iphone, dev, () =>
+    request("/mobile/access", { id: otherDevice.id, commands: false }),
+  );
+  assert.equal(deniedStop.status, 403);
+  assert.equal((await latest()).status, "running");
+  console.log("Revoking command access during submission left the Android task running");
   await phoneAPI("/projects/stop", dev);
   for (let n = 0; n < 65 && (await latest()).status === "stopping"; n++) await sleep(100);
   assert.equal((await latest()).status, "stopped");
@@ -2037,7 +2058,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   const note = await phone(notePath, iphone);
   assert.equal(note.data, "# hello world\n");
   assert.equal(note.cacheControl, "no-store");
-  await request("/mobile/revoke", { id: devices.find((d) => d.name === "iPhone").id });
+  await request("/mobile/revoke", { id: otherDevice.id });
   assert.equal((await phone(notePath, iphone)).status, 401);
   assert.equal((await phone("/state?since=" + otherView.mobile.revision, iphone)).status, 401);
   assert.equal((await attachment(goalAtt, true)).sha256, sha256(noteMd));

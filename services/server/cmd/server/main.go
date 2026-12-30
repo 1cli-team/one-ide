@@ -576,18 +576,25 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 		}
 		var req requestInput
 		defer req.cleanup()
-		if err = req.decode(r, a.home); err == nil {
-			// A phone can be revoked while we read a large JSON or multipart
-			// body. Check again before publishing files or applying the edit.
-			if phone != nil && acceptsUploads(r) && a.authorizeMobile(w, r) == nil {
+		err = req.decode(r, a.home)
+		if err == nil && phone != nil {
+			// Grants can change while a phone is sending the request body.
+			current := a.authorizeMobile(w, r)
+			if current == nil {
 				return
 			}
-			if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
-				req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
+			if r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create" {
+				// Even older clients without expectedRoot must not switch
+				// directories in the middle of an open or create request.
+				if phone.Root != current.Root {
+					err = errMobileRootChanged
+				} else {
+					req.Path, err = current.projectPath(req.Path, req.ExpectedRoot)
+				}
 			}
-			if err == nil {
-				data, err = a.change(r.Context(), r.URL.Path, req.input)
-			}
+		}
+		if err == nil {
+			data, err = a.change(r.Context(), r.URL.Path, req.input)
 			if err == nil && r.URL.Path != "/agents/options" {
 				a.notify()
 			}

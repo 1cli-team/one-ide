@@ -459,6 +459,25 @@ func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot
 	return &mobileSnapshot{workspaceSnapshot: state, Mobile: access}, nil
 }
 
+func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Request) {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || !privateIP(peer.Addr()) || r.Host != srv.Addr || r.Header.Get("Origin") != "" {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r))
+	if r.Method == "POST" && r.URL.Path == "/pair" {
+		a.pair(srv, w, r)
+		return
+	}
+	if phone := a.authorizeMobile(w, r); phone != nil {
+		a.route(w, r, phone)
+	}
+}
+
+// Use the same device and route checks before reading a request and before
+// applying a phone action. Desktop and MCP credentials never grant phone access.
 func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAccess {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	digest := sha256.Sum256([]byte(token))
@@ -468,38 +487,20 @@ func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAcc
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return nil
 	}
-	return &phone
-}
-
-// This listener never accepts a desktop or MCP credential. Keep the route list explicit.
-func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Request) {
-	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || !privateIP(peer.Addr()) || r.Host != srv.Addr || r.Header.Get("Origin") != "" {
-		http.Error(w, "forbidden", 403)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r))
-	route := r.Method + " " + r.URL.Path
-	if route == "POST /pair" {
-		a.pair(srv, w, r)
-		return
-	}
-	phone := a.authorizeMobile(w, r)
-	if phone == nil {
-		return
-	}
-	switch route {
-	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments", "GET /agents/options", "POST /agents/options", "POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause", "POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete", "POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen", "POST /permission",
-		"GET /projects/tree", "GET /projects/files", "GET /templates", "GET /projects/folders", "POST /projects/create", "POST /projects/open":
-		a.route(w, r, phone)
+	switch r.Method + " " + r.URL.Path {
+	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments",
+		"GET /agents/options", "POST /agents/options", "POST /permission",
+		"POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause",
+		"POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete",
+		"POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen",
+		"GET /projects/tree", "GET /projects/files", "GET /templates",
+		"GET /projects/folders", "POST /projects/create", "POST /projects/open":
+		return &phone
 	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
-		if !phone.Commands {
-			http.Error(w, "forbidden", 403)
-			return
+		if phone.Commands {
+			return &phone
 		}
-		a.route(w, r, phone)
-	default:
-		http.Error(w, "forbidden", 403)
 	}
+	http.Error(w, "forbidden", http.StatusForbidden)
+	return nil
 }

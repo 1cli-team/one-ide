@@ -89,9 +89,9 @@ function reminderSummary(goal: Goal) {
 }
 
 function revealOkrRow(focus: Element) {
-	const row = focus.closest(".okrResult, .okrFact, .okrHeading");
+	const row = focus.closest(".okrResult, .okrFact, .okrLead, .okrCardHeader, .okrAlert");
 	// The summary source sits in the heading, just above the progress it explains.
-	if (row?.matches(".okrHeading") && row.nextElementSibling?.matches(".okrFact")) {
+	if (row?.matches(".okrCardHeader") && row.nextElementSibling?.matches(".okrLead, .okrLeadText")) {
 		row.nextElementSibling.scrollIntoView({ block: "nearest" });
 	}
 	row?.scrollIntoView({ block: "nearest" });

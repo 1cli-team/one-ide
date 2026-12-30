@@ -768,6 +768,8 @@ function openPhoneSettings(device, secondRoot, port) {
 public delegate bool Visit(IntPtr child, IntPtr data);
 [DllImport("user32.dll")]
 public static extern bool EnumChildWindows(IntPtr window, Visit visit, IntPtr data);
+[DllImport("user32.dll")]
+public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)]
 public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
 [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW", ExactSpelling = true)]
@@ -779,9 +781,7 @@ public static extern IntPtr Send(IntPtr window, int message, IntPtr size, System
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      $select = [AndCondition]::new(
-        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button),
-        [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder'))
+      $select = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
         Start-Sleep -Milliseconds 200
@@ -814,7 +814,14 @@ public static extern IntPtr Send(IntPtr window, int message, IntPtr size, System
         $null = $text.Clear()
         $null = [Smoke.FolderPicker]::Send($edits[0], 0x000D, [IntPtr]::new($text.Capacity), $text) # WM_GETTEXT
         if ($text.ToString() -ne $path) { throw 'Windows folder edit did not retain the requested path' }
-        $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        # Windows can expose Select Folder as a split button. IDOK denotes
+        # the confirm action on either variant of the native dialog.
+        $confirm = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
+        if ($confirm -ne [IntPtr]::Zero) {
+          $null = [Smoke.FolderPicker]::Send($confirm, 0x00F5, [IntPtr]::Zero, $null) # BM_CLICK
+        } else {
+          $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        }
         return
       } while ([DateTime]::UtcNow -lt $deadline)
       throw "Missing folder picker controls: dialog=$([bool]$dialog), select=$([bool]$button), edits=$($edits.Count)"

@@ -77,7 +77,12 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 				{timer}
 				<small>{tr("生成新码后，原二维码和已复制的配对信息将失效。")}</small>
 				<div className="actions">
-					<button className="secondary" aria-haspopup="dialog" onClick={() => setEnlarged(true)}>
+					<button
+						className="secondary"
+						aria-haspopup="dialog"
+						aria-expanded={enlarged}
+						onClick={() => setEnlarged(true)}
+					>
 						{tr("放大二维码")}
 					</button>
 					<button className="secondary" onClick={copyDetails}>

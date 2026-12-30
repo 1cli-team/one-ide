@@ -855,7 +855,14 @@ async function openPhoneSettings(device, secondRoot, port) {
     }
     function Wait-PairingImage([switch]$enlarged) {
       if ($enlarged) {
-        (Wait-Control 'Enlarge QR code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        # WebView2 can expose a button with aria-haspopup as an expandable control.
+        $button = Wait-Control 'Enlarge QR code'
+        $popup = $null
+        if ($button.TryGetCurrentPattern([ExpandCollapsePattern]::Pattern, [ref]$popup)) {
+          $popup.Expand()
+        } else {
+          $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        }
         $image = Wait-Control 'Enlarged one-time pairing code'
       } else {
         (Wait-Control 'Copy pairing details').SetFocus()

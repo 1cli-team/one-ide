@@ -3376,6 +3376,18 @@ footer {
 		transform: translateY(100%);
 		opacity: 1;
 	}
+	.sheet:has(.goalActions) {
+		scroll-padding-bottom: calc(var(--button-height-md) + var(--space-8));
+	}
+	.goalActions {
+		position: sticky;
+		bottom: 0;
+		z-index: var(--z-sticky);
+		padding-block: var(--space-3);
+		margin-bottom: calc(-1 * var(--space-3));
+		border-top: var(--edge);
+		background: var(--surface-raised);
+	}
 	:is(.sheet, .shade),
 	:is(.sheet, .shade)[data-ending-style] {
 		transition-timing-function: var(--ease-drawer);

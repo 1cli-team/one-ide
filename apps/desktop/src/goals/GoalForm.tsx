@@ -295,7 +295,7 @@ export function GoalForm({
 				</Reveal>
 			</div>
 			<Problem error={attachments.error || save.error} />
-			<footer>
+			<footer className="goalActions">
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}
 					type="submit"

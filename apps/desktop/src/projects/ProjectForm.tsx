@@ -103,7 +103,7 @@ export function ProjectForm({
 							{folderButton}
 						</div>
 						{!issue && (
-							<bdi className="phoneDestination" dir="ltr">
+							<bdi className="phonePath" dir="ltr">
 								{remotePath(root, destination.path)}
 							</bdi>
 						)}

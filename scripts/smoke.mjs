@@ -155,10 +155,24 @@ function prepareAndroid() {
           if (in.readLine() == null || desktop.request(listing(root), null).getInt("status") != 400)
             throw new AssertionError("Previous selection still worked after the Windows folder change");
           String selected = browseShare(desktop, "Phone files");
+          var draft = new JSONObject().put("title", "phoneDraft").put("path", "Phone files")
+              .put("expectedRoot", selected);
+          var created = desktop.request("/projects/create", draft.toString());
+          if (created.getInt("status") != 200)
+            throw new AssertionError("Could not create a project in the Windows share");
+          String project = new JSONObject(created.getString("data")).getString("id");
           out.println(selected);
           if (in.readLine() == null || !access(desktop).getString("root").isEmpty()
               || desktop.request(listing(selected), null).getInt("status") != 400)
             throw new AssertionError("Folder removal did not take effect on the paired phone");
+          var tree = desktop.request("/projects/tree?project=" + project, null);
+          if (tree.getInt("status") != 200) throw new AssertionError("Cannot read open Windows project");
+          var files = new JSONArray(tree.getString("data"));
+          boolean manifest = false;
+          for (int i = 0; i < files.length(); i++)
+            if ("one.manifest.toml".equals(files.getJSONObject(i).getString("name"))) manifest = true;
+          if (!manifest)
+            throw new AssertionError("Opened Windows project lost its manifest after folder removal");
           out.println("removed");
           for (int i = 0; i < 60; i++) {
             Thread.sleep(250);
@@ -655,6 +669,53 @@ async function pairFromCamera(exchange, lanAddress) {
     back();
     await workspace();
     back();
+    await checkWelcomeFolder(preview, nextRoot);
+    assert.equal((await request("/state")).projects.length, 0);
+
+    // Keep the preview paired while the same phone joins from the debug app.
+    // Both devices have the same display name, but different grants.
+    shell("am", "force-stop", pkg);
+    pkg = appId;
+    adb("install", debugApk);
+    start();
+    const debug = await pairDebugApp(preview);
+    await request("/mobile/access", { id: debug.id, root, commands: true });
+    await checkGrantedFolder(root);
+    await request("/mobile/access", { id: debug.id, root: "" });
+    await control("未授权项目目录");
+    await control("已允许运行命令和查看日志");
+    back();
+    await waitingForFolder();
+    await checkPairingID(debug);
+    console.log("Android welcome returned to the folder prompt without losing command access");
+    await request("/mobile/revoke", { id: debug.id });
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkPairingID(debug);
+    tap(await control("移除此电脑", true));
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
+    back();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    console.log("Android Back dismissed the removal dialog without forgetting the computer");
+    tap(await control("移除此电脑", true));
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
+    tap(await control("移除此电脑", true));
+    await control("扫码连接电脑");
+    shell("am", "force-stop", pkg);
+    start();
+    const replacement = await pairDebugApp(preview);
+    assert.notEqual(replacement.id, debug.id);
+    assert.notEqual(replacement.pairingRef, debug.pairingRef);
+    console.log("Manual pairing after removal created a new device without the old permissions");
+
+    shell("am", "force-stop", pkg);
+    pkg = previewId;
+    start();
+    await checkWelcomeFolder(preview, nextRoot);
+    await openPhoneAccess(preview);
+    await checkGrantedFolder(nextRoot);
+    back();
+    console.log("Android preview retained its own share and command access after the other phone re-paired");
+
     tap(await control("新建项目"));
     const draft = "phoneDraft";
     const titleInput = (node) =>
@@ -688,58 +749,31 @@ async function pairFromCamera(exchange, lanAddress) {
     back();
     await draftVisible();
     await appText(join(root, folder));
-    tap(await control("关闭", true));
-    await control("打开项目");
     assert.equal((await request("/state")).projects.length, 0);
-    console.log("Android reselected a changed share, reopened the chosen subfolder and kept the draft on Back");
+    tap(await control("创建项目", true));
+    await control("这个项目还没有目标");
+    const created = join(root, folder, draft);
+    await checkPhoneProject(created);
+    assert.ok(!existsSync(join(nextRoot, folder, draft)), "Project also created in the old share");
+    console.log("Android kept the draft on Back and created the project in the reselected subfolder");
 
-    // Keep the preview paired while the same phone joins from the debug app.
-    // Both devices have the same display name, but different grants.
-    shell("am", "force-stop", pkg);
-    pkg = appId;
-    adb("install", debugApk);
-    start();
-    const debug = await pairDebugApp(preview);
-    await request("/mobile/access", { id: debug.id, root: nextRoot, commands: true });
-    await checkGrantedFolder(nextRoot);
-    await request("/mobile/access", { id: debug.id, root: "" });
+    // Removing a grant prevents new opens, but the existing workspace stays available.
+    await request("/mobile/access", { id: preview.id, root: "" });
+    tap(await control("展开项目列表", true));
+    await openPhoneAccess(preview);
     await control("未授权项目目录");
     await control("已允许运行命令和查看日志");
     back();
-    await waitingForFolder();
-    await checkPairingID(debug);
-    console.log("Android welcome returned to the folder prompt without losing command access");
-    await request("/mobile/revoke", { id: debug.id });
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    await checkPairingID(debug);
-    tap(await control("移除此电脑", true));
-    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
-    back();
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    console.log("Android Back dismissed the removal dialog without forgetting the computer");
-    tap(await control("移除此电脑", true));
-    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
-    tap(await control("移除此电脑", true));
-    await control("扫码连接电脑");
-    shell("am", "force-stop", pkg);
-    start();
-    const replacement = await pairDebugApp(preview);
-    assert.notEqual(replacement.id, debug.id);
-    assert.notEqual(replacement.pairingRef, debug.pairingRef);
-    console.log("Manual pairing after removal created a new device without the old permissions");
-
-    shell("am", "force-stop", pkg);
-    pkg = previewId;
-    start();
-    await checkWelcomeFolder(preview, root);
-    await openPhoneAccess(preview);
-    await checkGrantedFolder(root);
+    tap(await control("目录与命令", true));
+    await appText(created);
+    await appText("one.manifest.toml");
+    console.log("Android showed the full project path and manifest after folder access was removed");
     await request("/mobile/revoke", { id: preview.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     await checkPairingID(preview);
     const remaining = await request("/mobile");
     assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
-    console.log("Android preview retained its original grants until revoked independently");
+    console.log("Android preview lost workspace access only after independent revocation");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");
@@ -992,14 +1026,14 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PhoneReply $phone) -cne $selected.Replace('\\', '/')) {
           throw 'Android did not receive the folder selected in Windows'
         }
-        Write-Output 'Windows selected a child in the native picker and Android browsed it after rejecting the old path'
+        Write-Output 'Android rejected the previous path and created a project under the new Windows share'
         (Wait-Control "Remove folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Choose folder for $label"
         $phone.StandardInput.WriteLine()
         if ((Read-PhoneReply $phone) -ne 'removed') { throw 'Android still had folder access' }
         $null = Wait-Control "Change folder for Android (Pairing ID $first)"
         $null = Wait-Control $firstRoot
-        Write-Output 'Windows wrapped the long paths and removed only the second Android folder'
+        Write-Output 'Windows removed only the second Android folder and the phone still read the open project manifest'
         (Wait-Control "Revoke access for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Check pairing ID $id on the phone"
         (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -1137,6 +1171,11 @@ async function request(path, input) {
   });
   if (!response.ok) throw Error(await response.text());
   return response.json();
+}
+async function checkPhoneProject(path) {
+  const { projects } = await request("/state");
+  assert.deepEqual(projects.map((p) => p.path), [path]);
+  assert.ok(existsSync(join(path, "one.manifest.toml")), "Missing phone-created workspace");
 }
 async function waitFor(predicate, path = "/state") {
   for (let i = 0; i < 100; i++) {
@@ -1331,8 +1370,10 @@ try {
     await request("/mobile/access", { id: deviceID, root: prepareFolder("A") });
     const first = (await request("/mobile")).devices.find((d) => d.id === deviceID);
     await stopServer();
-    await openPhoneSettings(first, prepareFolder("B"), port);
+    const secondRoot = prepareFolder("B");
+    await openPhoneSettings(first, secondRoot, port);
     await boot();
+    await checkPhoneProject(join(secondRoot, "Project B", "Phone files", "phoneDraft"));
     assert.equal((await request("/mobile")).devices.length, 2);
     const kept = await androidRequest("/state");
     assert.equal(kept.status, 200);
@@ -1421,7 +1462,10 @@ try {
     assert.equal(JSON.parse(response.data).error, "电脑已更换共享目录，请重新选择");
   }
   assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated")));
-  assert.equal((await request("/state")).projects.length, 1);
+  assert.deepEqual((await request("/state")).projects.map((p) => p.id), [
+    project,
+    ...initial.projects.map((p) => p.id),
+  ]);
   await request("/mobile/access", { id: otherDevice.id, root: "" });
   const { mobile } = await phoneAPI("/state");
   const currentFolders = "/projects/folders?" + new URLSearchParams({ expectedRoot: mobile.root });

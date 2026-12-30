@@ -53,15 +53,19 @@
 	max-width: 100%;
 	overflow-wrap: anywhere;
 }
-.phoneDestination {
+.fileTree .phonePath {
+	display: block;
+	padding: 0 var(--space-2) var(--space-2);
+}
+.phonePath {
 	font: var(--type-footnote);
 	overflow-wrap: anywhere;
 }
-.phoneDestination,
+.phonePath,
 .phoneAccess bdi {
 	white-space: pre-wrap;
 }
-.phoneDestination,
+.phonePath,
 .pairedComputer bdi,
 .phoneAccess bdi {
 	color: var(--ink-secondary);

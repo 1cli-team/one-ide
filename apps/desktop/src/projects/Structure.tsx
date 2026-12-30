@@ -5,6 +5,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, client, type Project } from "../api";
+import { phone } from "../phone/bridge";
 import { Action, Button, Icon, Loader, Problem, Reveal } from "../ui";
 import { FileMark } from "./FileMark";
 
@@ -270,6 +271,11 @@ export function Structure({
 						<Icon name="folder" />
 						<span className="clip">{project.name}</span>
 					</div>
+					{phone && (
+						<bdi className="phonePath" dir="ltr" onContextMenu={(e) => e.stopPropagation()}>
+							{project.path}
+						</bdi>
+					)}
 					<Directory
 						id={id}
 						activeMenuPath={contextTarget?.relative}

@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum GoalSection: Hashable { case turns, comments }
+private enum GoalSection: Hashable { case overview, turns, comments }
 private enum TurnSection: Hashable { case body, tools, comments }
 
 // Keep each draft bound to its destination, including while an upload is in flight.
@@ -51,10 +51,11 @@ struct GoalPage: View {
   var onDeleted: () -> Void = {}
 
   @Environment(\.dismiss) private var dismiss
-  @State private var section: GoalSection = .turns
+  @State private var section: GoalSection = .overview
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
+  @State private var expandedOKRKeys: Set<String> = []
   @State private var infoOverride: Bool?
   @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
@@ -199,36 +200,46 @@ struct GoalPage: View {
 
   var body: some View {
     let goalTurns = allGoalTurns
+    let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     let index = buildDiscussionIndex(goalTurns)
     let activeReply = activeReplying(in: index.open)
     let currentTurn = thread.flatMap { id in goalTurns.first { $0.id == id } }
-    ScrollViewReader { proxy in
-      ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
-          if let approval = goal.approval { authorization(approval) }
-          if thread != nil {
-            if let entry = currentTurn {
-              turnDetail(entry, goalTurns: goalTurns, index: index)
-            } else {
-              Text(tr("暂无执行记录"))
-                .font(.subheadline).foregroundStyle(.inkTertiary)
-                .padding(.vertical, Deernova.space6)
+    VStack(spacing: 0) {
+      if thread == nil {
+        goalHeader(visibleCount: visible.count, openCommentsCount: index.open.count)
+      }
+      ScrollViewReader { proxy in
+        ScrollView {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: 0).id("goal-top")
+            if let approval = goal.approval {
+              authorization(approval)
+                .padding(.top, Deernova.space3)
             }
-          } else {
-            goalRoot(goalTurns: goalTurns, index: index)
+            if thread != nil {
+              if let entry = currentTurn {
+                turnDetail(entry, goalTurns: goalTurns, index: index)
+              } else {
+                Text(tr("暂无执行记录"))
+                  .font(.subheadline).foregroundStyle(.inkTertiary)
+                  .padding(.vertical, Deernova.space6)
+              }
+            } else {
+              goalRoot(goalTurns: goalTurns, visible: visible, index: index)
+            }
           }
+          .padding(.horizontal, Deernova.pageMargin)
+          .padding(.bottom, Deernova.space6)
         }
-        .padding(.horizontal, Deernova.pageMargin)
-        .padding(.bottom, Deernova.space6)
+        .task(id: scrollTarget) {
+          guard let target = scrollTarget else { return }
+          await Task.yield()
+          proxy.scrollTo(target, anchor: target == "goal-top" ? .top : .center)
+          scrollTarget = nil
+        }
       }
-      .task(id: scrollTarget) {
-        guard let target = scrollTarget else { return }
-        await Task.yield()
-        proxy.scrollTo(target, anchor: .center)
-        scrollTarget = nil
-      }
+      .scrollDismissesKeyboard(.interactively)
     }
-    .scrollDismissesKeyboard(.interactively)
     .background(.surface)
     .navigationTitle(currentTurn.map { tr("第 %@ 轮", $0.turn) } ?? goal.title)
     .navigationBarTitleDisplayMode(.inline)
@@ -379,83 +390,8 @@ struct GoalPage: View {
     }
   }
 
-  @ViewBuilder private func goalRoot(goalTurns: [ExecutionTurn], index: DiscussionIndex)
-    -> some View
-  {
-    let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
-    if !goal.error.isEmpty {
-      HStack(alignment: .top, spacing: Deernova.space2) {
-        Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
-        Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
-        if !goal.isArchived && goal.busy != true && ready {
-          Button {
-            board.action("/goals/start", ["id": goal.id])
-          } label: {
-            Label(tr("重试"), systemImage: "arrow.clockwise")
-              .font(.footnote.weight(.medium))
-          }
-          .buttonStyle(.plain)
-          .disabled(board.working)
-        }
-      }
-      .foregroundStyle(.danger)
-      .padding(Deernova.space3)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
-      .padding(.bottom, Deernova.space3)
-    } else if !ready && goal.busy != true && !goal.isArchived {
-      Text(tr("执行前，请先在电脑上安装并登录 %@。", goal.label))
-        .font(.footnote).foregroundStyle(.inkSecondary)
-        .padding(.bottom, Deernova.space3)
-    }
-    goalSummary(hasTurns: !goalTurns.isEmpty)
-    if section == .turns {
-      let okrCommentCounts = Dictionary(
-        grouping: index.open.compactMap { $0.okrTarget?.id },
-        by: { $0 }
-      ).mapValues(\.count)
-      OKRBoard(
-        goal: goal,
-        turns: goalTurns,
-        commentCounts: okrCommentCounts,
-        hasDraft: commentDrafts.hasDraft
-      ) { target in
-        let draft = commentDrafts.draft(for: target)
-        replying = ""
-        detachedDraft = draft.okrTarget == nil ? target.id : nil
-        okrDraft = draft.okrTarget == nil ? nil : draft
-        section = .comments
-        focusTick += 1
-        scrollTarget = "goal-tabs"
-      }
-    }
-    UnderlineTabBar(
-      items: [
-        UnderlineTab(.turns, title: tr("执行历史"), count: visible.count),
-        UnderlineTab(.comments, title: tr("评论"), count: index.open.count),
-      ],
-      selection: $section
-    ).id("goal-tabs")
-      .padding(.bottom, Deernova.space2)
-
-    if section == .turns {
-      turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
-    } else {
-      commentsList(goalTurns: goalTurns, index: index)
-    }
-  }
-
-  private func goalSummary(hasTurns: Bool) -> some View {
-    let showByDefault =
-      !hasTurns && goal.okr?.summary == nil && (goal.okr?.keyResults.isEmpty ?? true)
-    let showInfo = Binding(
-      get: { infoOverride ?? showByDefault },
-      set: { infoOverride = $0 }
-    )
-    let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    return VStack(alignment: .leading, spacing: Deernova.space2) {
+  private func goalHeader(visibleCount: Int, openCommentsCount: Int) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
       ViewThatFits(in: .horizontal) {
         HStack(spacing: Deernova.space2) {
           summaryAgentMeta
@@ -467,21 +403,127 @@ struct GoalPage: View {
           summaryReminder
         }
       }
-      DisclosureGroup(isExpanded: showInfo) {
-        if !promptText.isEmpty {
-          Text(promptText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-        }
-        if let atts = goal.attachments, !atts.isEmpty {
-          SavedAttachmentStrip(api: board.api, items: atts)
-        }
-      } label: {
-        Text(tr("目标信息")).font(.subheadline).foregroundStyle(.inkSecondary)
-      }
-      .tint(.inkSecondary)
-      Divider()
+      .padding(.horizontal, Deernova.pageMargin)
+      .padding(.top, Deernova.space2)
+      .padding(.bottom, Deernova.space1)
+
+      UnderlineTabBar(
+        items: [
+          UnderlineTab(.overview, title: tr("概览")),
+          UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
+          UnderlineTab(.comments, title: tr("评论"), count: openCommentsCount),
+        ],
+        selection: $section
+      )
+      .padding(.horizontal, Deernova.pageMargin)
     }
-    .padding(.top, Deernova.space3)
-    .padding(.bottom, Deernova.space2)
+    .background(.surface)
+  }
+
+  @ViewBuilder private func goalRoot(
+    goalTurns: [ExecutionTurn], visible: [ExecutionTurn], index: DiscussionIndex
+  )
+    -> some View
+  {
+    if section != .comments {
+      if !goal.error.isEmpty {
+        HStack(alignment: .top, spacing: Deernova.space2) {
+          Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
+          Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          if !goal.isArchived && goal.busy != true && ready {
+            Button {
+              board.action("/goals/start", ["id": goal.id])
+            } label: {
+              Label(tr("重试"), systemImage: "arrow.clockwise")
+                .font(.footnote.weight(.medium))
+            }
+            .buttonStyle(.plain)
+            .disabled(board.working)
+          }
+        }
+        .foregroundStyle(.danger)
+        .padding(Deernova.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
+        .padding(.top, Deernova.space3)
+      } else if !ready && goal.busy != true && !goal.isArchived {
+        Text(tr("执行前，请先在电脑上安装并登录 %@。", goal.label))
+          .font(.footnote).foregroundStyle(.inkSecondary)
+          .padding(.top, Deernova.space3)
+      }
+    }
+
+    switch section {
+    case .overview:
+      let okrCommentCounts = Dictionary(
+        grouping: index.open.compactMap { $0.okrTarget?.id },
+        by: { $0 }
+      ).mapValues(\.count)
+      OKRBoard(
+        goal: goal,
+        turns: goalTurns,
+        commentCounts: okrCommentCounts,
+        expandedKeys: $expandedOKRKeys,
+        hasDraft: commentDrafts.hasDraft
+      ) { target in
+        let draft = commentDrafts.draft(for: target)
+        replying = ""
+        detachedDraft = draft.okrTarget == nil ? target.id : nil
+        okrDraft = draft.okrTarget == nil ? nil : draft
+        section = .comments
+        focusTick += 1
+        scrollTarget = "goal-top"
+      }
+      goalInfoSection(hasTurns: !goalTurns.isEmpty)
+    case .turns:
+      turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
+        .padding(.top, Deernova.space2)
+    case .comments:
+      commentsList(goalTurns: goalTurns, index: index)
+        .padding(.top, Deernova.space2)
+    }
+  }
+
+  private func goalInfoSection(hasTurns: Bool) -> some View {
+    let hasBoard =
+      goal.okr?.summary != nil
+      || !(goal.okr?.keyResults.isEmpty ?? true)
+      || goal.okr?.recentFailures != nil
+      || hasTurns
+    let showInfo = Binding(
+      get: { infoOverride ?? !hasBoard },
+      set: { infoOverride = $0 }
+    )
+    let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return VStack(alignment: .leading, spacing: 0) {
+      if hasBoard {
+        Divider()
+      }
+      DisclosureGroup(isExpanded: showInfo) {
+        VStack(alignment: .leading, spacing: Deernova.space2) {
+          if !promptText.isEmpty {
+            Text(promptText)
+              .font(.footnote)
+              .foregroundStyle(.inkSecondary)
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          if let atts = goal.attachments, !atts.isEmpty {
+            SavedAttachmentStrip(api: board.api, items: atts)
+          }
+        }
+        .padding(.top, Deernova.space2)
+      } label: {
+        Text(tr("目标信息"))
+          .font(.footnote.weight(.medium))
+          .foregroundStyle(.inkSecondary)
+          .frame(minHeight: Deernova.hitMin, alignment: .leading)
+      }
+      .tint(.inkTertiary)
+    }
+    .padding(.top, hasBoard ? 0 : Deernova.space2)
   }
 
   private var summaryAgentMeta: some View {
@@ -618,7 +660,10 @@ struct GoalPage: View {
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       reveal: { target in
-        section = .turns
+        if target.kind == "keyResult" {
+          expandedOKRKeys.insert(target.key)
+        }
+        section = .overview
         scrollTarget = target.id
       },
       reply: {

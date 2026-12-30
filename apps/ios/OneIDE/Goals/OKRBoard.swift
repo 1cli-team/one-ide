@@ -4,8 +4,11 @@ struct OKRBoard: View {
   let goal: Goal
   let turns: [ExecutionTurn]
   let commentCounts: [String: Int]
+  @Binding var expandedKeys: Set<String>
   let hasDraft: (OKRTarget) -> Bool
   let comment: (OKRTarget) -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
 
@@ -27,7 +30,7 @@ struct OKRBoard: View {
 
   var body: some View {
     if hasContent {
-      VStack(alignment: .leading, spacing: Deernova.space5) {
+      VStack(alignment: .leading, spacing: Deernova.space4) {
         if let failures = goal.okr?.recentFailures {
           failureBanner(failures)
         }
@@ -41,7 +44,7 @@ struct OKRBoard: View {
         }
       }
       .padding(.top, Deernova.space3)
-      .padding(.bottom, Deernova.space5)
+      .padding(.bottom, Deernova.space3)
     }
   }
 
@@ -63,15 +66,15 @@ struct OKRBoard: View {
   private func previousSummaryCard(turn: Int, text: String) -> some View {
     VStack(alignment: .leading, spacing: Deernova.space2) {
       HStack(spacing: Deernova.space2) {
-        Text(tr("最近一次总结")).font(.deernovaHeadline).foregroundStyle(.ink)
+        Text(tr("最近一次总结")).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
         Spacer(minLength: 0)
         source(turn, compact: true)
       }
-      Text(text).font(.deernovaBody).foregroundStyle(.ink)
+      Text(text).font(.subheadline).foregroundStyle(.ink)
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.horizontal, Deernova.cardPaddingX)
-    .padding(.vertical, Deernova.cardPaddingY)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .overlay(
@@ -91,10 +94,10 @@ struct OKRBoard: View {
     let showDecision = keepSlot(decisionTarget)
     let showProgress = keepSlot(progressTarget) || (!showNextFocus && !showDecision)
 
-    return VStack(alignment: .leading, spacing: Deernova.space3) {
+    return VStack(alignment: .leading, spacing: Deernova.space2) {
       HStack(spacing: Deernova.space2) {
         Text(needsReview ? tr("上次摘要") : tr("当前现状"))
-          .font(.deernovaHeadline).foregroundStyle(.ink)
+          .font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
         if needsReview {
           tag(tr("关键结果有更新"), tone: .inkSecondary, background: .fillSelected, showsDot: false)
         }
@@ -106,7 +109,7 @@ struct OKRBoard: View {
         HStack(alignment: .top, spacing: Deernova.space2) {
           VStack(alignment: .leading, spacing: Deernova.space1) {
             Text(summary.progress.isEmpty ? "—" : summary.progress)
-              .font(.deernovaBody)
+              .font(.subheadline)
               .foregroundStyle(summary.progress.isEmpty ? .inkTertiary : .ink)
               .fixedSize(horizontal: false, vertical: true)
             if summary.progress.isEmpty && !goal.isArchived && hasDraft(progressTarget) {
@@ -115,15 +118,15 @@ struct OKRBoard: View {
           }
           .frame(maxWidth: .infinity, alignment: .leading)
           if !summary.progress.isEmpty {
-            discuss(progressTarget, topAligned: true)
+            discuss(progressTarget, compactTop: true)
           }
         }
         .id(progressTarget.id)
       }
 
       if showNextFocus || showDecision {
-        Divider()
-        VStack(alignment: .leading, spacing: Deernova.space3) {
+        Divider().padding(.vertical, 2)
+        VStack(alignment: .leading, spacing: Deernova.space2) {
           if showNextFocus {
             summaryRow(
               target: nextFocusTarget,
@@ -143,8 +146,8 @@ struct OKRBoard: View {
         }
       }
     }
-    .padding(.horizontal, Deernova.cardPaddingX)
-    .padding(.vertical, Deernova.cardPaddingY)
+    .padding(.horizontal, 14)
+    .padding(.vertical, 12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .overlay(
@@ -163,17 +166,17 @@ struct OKRBoard: View {
     target: OKRTarget, icon: String?, labelTone: Color, valueTone: Color
   ) -> some View {
     HStack(alignment: .top, spacing: Deernova.space2) {
-      VStack(alignment: .leading, spacing: Deernova.space1) {
-        HStack(spacing: Deernova.space1) {
+      VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 4) {
           if let icon {
-            Image(systemName: icon).font(.deernovaCaption)
+            Image(systemName: icon).font(.caption2)
           }
-          Text(target.label).font(.deernovaCaption)
+          Text(target.label).font(.caption)
         }
         .foregroundStyle(labelTone)
 
         Text(target.text.isEmpty ? "—" : target.text)
-          .font(.deernovaCallout)
+          .font(.footnote)
           .foregroundStyle(target.text.isEmpty ? .inkTertiary : valueTone)
           .fixedSize(horizontal: false, vertical: true)
 
@@ -184,7 +187,7 @@ struct OKRBoard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
 
       if !target.text.isEmpty {
-        discuss(target, topAligned: true)
+        discuss(target, compactTop: true)
       }
     }
     .id(target.id)
@@ -195,41 +198,101 @@ struct OKRBoard: View {
     let met = results.filter { $0.status == "achieved" }.count
     return VStack(alignment: .leading, spacing: Deernova.space2) {
       HStack(spacing: Deernova.space3) {
-        Text(tr("关键结果")).font(.deernovaHeadline).foregroundStyle(.ink)
+        Text(tr("关键结果")).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
         Spacer(minLength: 0)
         if risk > 0 {
           HStack(spacing: Deernova.space1) {
             Circle().fill(.warning).frame(width: 5, height: 5)
             Text(tr("%@ 项有风险", risk))
           }
-          .font(.deernovaCaption.weight(.medium)).monospacedDigit()
+          .font(.caption.weight(.medium)).monospacedDigit()
           .foregroundStyle(.warning)
         }
         Text(tr("%@/%@ 已达标", met, results.count))
-          .font(.deernovaCaption.weight(met == results.count ? .medium : .regular))
+          .font(.caption.weight(met == results.count ? .medium : .regular))
           .monospacedDigit()
           .foregroundStyle(met == results.count ? .success : .inkTertiary)
       }
 
       VStack(alignment: .leading, spacing: 0) {
         ForEach(results) { result in
-          let target = result.commentTarget
-          Divider()
-          VStack(alignment: .leading, spacing: Deernova.space2) {
-            HStack(spacing: Deernova.space1) {
-              statusTag(result.status, label: target.label)
-              Spacer(minLength: Deernova.space2)
-              source(result.turn)
-              discuss(target)
+          keyResultRow(result)
+        }
+      }
+    }
+  }
+
+  private func keyResultRow(_ result: GoalOKR.Result) -> some View {
+    let target = result.commentTarget
+    let expanded = expandedKeys.contains(result.key)
+    let count = commentCounts[target.id] ?? 0
+    let turn = turns.first(where: { $0.turn == result.turn })
+
+    return VStack(alignment: .leading, spacing: 0) {
+      Divider()
+      VStack(alignment: .leading, spacing: Deernova.space2) {
+        Button {
+          toggle(result.key)
+        } label: {
+          HStack(alignment: .top, spacing: Deernova.space2) {
+            Circle()
+              .fill(statusDotColor(result.status))
+              .frame(width: 7, height: 7)
+              .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 3) {
+              Text(result.description)
+                .font(.subheadline)
+                .foregroundStyle(result.status == "achieved" ? .inkSecondary : .ink)
+                .lineLimit(expanded ? nil : 2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+
+              if !expanded {
+                HStack(spacing: Deernova.space2) {
+                  Text(target.label)
+                    .font(.caption.weight(result.status == "at_risk" ? .medium : .regular))
+                    .foregroundStyle(statusTextColor(result.status))
+                    .fixedSize()
+                  if !result.progress.isEmpty {
+                    Text(result.progress)
+                      .font(.caption).monospacedDigit()
+                      .foregroundStyle(.inkTertiary)
+                      .lineLimit(1)
+                  }
+                  Spacer(minLength: 0)
+                  if count > 0 {
+                    HStack(spacing: 3) {
+                      Image(systemName: "text.bubble")
+                      Text("\(count)")
+                    }
+                    .font(.caption2).monospacedDigit()
+                    .foregroundStyle(.inkSecondary)
+                  }
+                }
+              }
             }
-            Text(result.description)
-              .font(.deernovaBody)
-              .foregroundStyle(result.status == "achieved" ? .inkSecondary : .ink)
-              .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+              .font(.caption2)
+              .foregroundStyle(.inkTertiary)
+              .padding(.top, 5)
+          }
+          .padding(.vertical, 10)
+          .frame(minHeight: Deernova.hitMin, alignment: .leading)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(tr(expanded ? "已展开" : "已收起"))
+
+        if expanded {
+          VStack(alignment: .leading, spacing: Deernova.space2) {
+            statusTag(result.status, label: target.label)
             if !result.progress.isEmpty || !result.target.isEmpty {
               if result.target.isEmpty {
                 Text(result.progress)
-                  .font(.deernovaFootnote).monospacedDigit()
+                  .font(.footnote).monospacedDigit()
                   .foregroundStyle(.inkSecondary)
                   .fixedSize(horizontal: false, vertical: true)
               } else {
@@ -241,19 +304,100 @@ struct OKRBoard: View {
                 }
               }
             }
+
+            if turn != nil || !goal.isArchived {
+              HStack(spacing: Deernova.space4) {
+                if let turn {
+                  NavigationLink(
+                    value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)
+                  ) {
+                    HStack(spacing: 4) {
+                      Text(tr("第 %@ 轮", result.turn))
+                      Image(systemName: "arrow.up.right").font(.caption2)
+                    }
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.inkSecondary)
+                    .frame(minHeight: Deernova.hitMin, alignment: .leading)
+                    .contentShape(.rect)
+                  }
+                  .buttonStyle(.plain)
+                }
+                if !goal.isArchived {
+                  Button {
+                    comment(target)
+                  } label: {
+                    HStack(spacing: 4) {
+                      Image(systemName: "text.bubble").font(.caption2)
+                      Text(tr("评论"))
+                      if count > 0 {
+                        Text("\(count)").monospacedDigit()
+                      }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.inkSecondary)
+                    .frame(minHeight: Deernova.hitMin, alignment: .leading)
+                    .contentShape(.rect)
+                  }
+                  .buttonStyle(.plain)
+                  .accessibilityLabel(tr("评论 %@", target.text))
+                }
+                Spacer(minLength: 0)
+              }
+              .padding(.vertical, -6)
+            }
           }
-          .padding(.top, Deernova.space1)
+          .padding(.leading, 15)
           .padding(.bottom, Deernova.space3)
-          .id(target.id)
         }
       }
+      .contextMenu {
+        if !goal.isArchived {
+          Button {
+            comment(target)
+          } label: {
+            Label(tr("评论"), systemImage: "text.bubble")
+          }
+        }
+      }
+    }
+    .id(target.id)
+  }
+
+  private func toggle(_ key: String) {
+    let apply = {
+      if expandedKeys.contains(key) {
+        expandedKeys.remove(key)
+      } else {
+        expandedKeys.insert(key)
+      }
+    }
+    if reduceMotion {
+      apply()
+    } else {
+      withAnimation(.easeOut(duration: Deernova.durationBase), apply)
+    }
+  }
+
+  private func statusDotColor(_ status: String) -> Color {
+    switch status {
+    case "at_risk": .warning
+    case "achieved": .success
+    default: .inkTertiary
+    }
+  }
+
+  private func statusTextColor(_ status: String) -> Color {
+    switch status {
+    case "at_risk": .warning
+    case "achieved": .success
+    default: .inkSecondary
     }
   }
 
   private func metricLine(label: String, value: String) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: Deernova.gapInline) {
-      Text(label).font(.deernovaCaption).foregroundStyle(.inkTertiary).fixedSize()
-      Text(value).font(.deernovaFootnote).monospacedDigit().foregroundStyle(.inkSecondary)
+      Text(label).font(.caption).foregroundStyle(.inkTertiary).fixedSize()
+      Text(value).font(.footnote).monospacedDigit().foregroundStyle(.inkSecondary)
         .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -286,34 +430,30 @@ struct OKRBoard: View {
     Button {
       comment(target)
     } label: {
-      Text(tr("继续草稿")).font(.deernovaCaption).foregroundStyle(.inkSecondary)
+      Text(tr("继续草稿")).font(.caption).foregroundStyle(.inkSecondary)
         .frame(minHeight: Deernova.hitMin, alignment: .leading).contentShape(.rect)
     }
     .buttonStyle(.plain)
   }
 
-  @ViewBuilder private func discuss(_ target: OKRTarget, topAligned: Bool = false) -> some View {
+  @ViewBuilder private func discuss(_ target: OKRTarget, compactTop: Bool = false) -> some View {
     if !goal.isArchived {
       let count = commentCounts[target.id] ?? 0
       Button {
         comment(target)
       } label: {
-        HStack(spacing: Deernova.space1) {
-          Image(systemName: "text.bubble").font(.deernovaFootnote)
+        HStack(spacing: 4) {
+          Image(systemName: "text.bubble").font(.caption)
           if count > 0 {
-            Text("\(count)").font(.deernovaCaption).monospacedDigit()
+            Text("\(count)").font(.caption2).monospacedDigit()
           }
         }
         .foregroundStyle(count > 0 ? .inkSecondary : .inkTertiary)
-        .padding(.top, topAligned ? 2 : 0)
-        .frame(
-          minWidth: Deernova.hitMin,
-          minHeight: Deernova.hitMin,
-          alignment: topAligned ? .topTrailing : .trailing
-        )
+        .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin, alignment: .trailing)
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .padding(.vertical, compactTop ? -10 : 0)
       .accessibilityLabel(tr("评论 %@", target.text))
     }
   }
@@ -323,7 +463,7 @@ struct OKRBoard: View {
   ) -> some View {
     if let turn = turns.first(where: { $0.turn == number }) {
       NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)) {
-        Text("#\(number)").font(.deernovaCaption.monospacedDigit()).foregroundStyle(tint)
+        Text("#\(number)").font(.caption.monospacedDigit()).foregroundStyle(tint)
           .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin, alignment: .trailing)
           .contentShape(.rect)
       }

@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+  @Entry var goalDay = LocalDay()
+}
+
 private enum GoalSection: Hashable { case overview, turns, comments }
 private enum TurnSection: Hashable { case body, tools, comments }
 
@@ -52,6 +56,9 @@ struct GoalPage: View {
   var onDeleted: () -> Void = {}
 
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
+  @State private var today = LocalDay()
+  @State private var clockRevision = 0
   @Environment(\.dynamicTypeSize) private var typeSize
   @State private var section: GoalSection = .overview
   @State private var expandedOKRKeys: Set<String> = []
@@ -172,7 +179,7 @@ struct GoalPage: View {
   private var nextReminderTime: String? {
     guard goal.isActive, goal.busy != true, goal.minutes > 0, let next = goal.next, next > 0
     else { return nil }
-    return formatTimestamp(Date(timeIntervalSince1970: next), future: true)
+    return formatTimestamp(Date(timeIntervalSince1970: next), future: true, today: today)
   }
 
   private var reminderText: String? {
@@ -192,7 +199,7 @@ struct GoalPage: View {
   }
 
   private func groupedByDay(_ turns: [ExecutionTurn]) -> [DayGroup] {
-    let calendar = Calendar.current
+    let calendar = today.calendar
     let sorted = turns.sorted {
       $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp : $0.turn > $1.turn
     }
@@ -204,7 +211,7 @@ struct GoalPage: View {
       let key = String(Int(calendar.startOfDay(for: date).timeIntervalSince1970))
       if buckets[key] == nil {
         order.append(key)
-        labels[key] = formatDayHeading(date)
+        labels[key] = formatDayHeading(date, today: today)
       }
       buckets[key, default: []].append(turn)
     }
@@ -286,6 +293,23 @@ struct GoalPage: View {
       .scrollDismissesKeyboard(.interactively)
     }
     .background(.surface)
+    .environment(\.goalDay, today)
+    .onReceive(
+      NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+    ) { _ in
+      // Reschedule even when the clock moved within the same calendar day.
+      clockRevision += 1
+    }
+    .task(id: scenePhase == .active ? clockRevision : nil) {
+      guard scenePhase == .active else { return }
+      while !Task.isCancelled {
+        let current = LocalDay()
+        if today != current { today = current }
+        do {
+          try await Task.sleep(for: .seconds(max(0, current.end.timeIntervalSinceNow)))
+        } catch { return }
+      }
+    }
     .navigationTitle(currentTurn.map { tr("第 %@ 轮", $0.turn) } ?? goal.title)
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
@@ -800,7 +824,8 @@ struct GoalPage: View {
     let origin = Text(entry.sourceLabel)
     let outcome = Text(waiting ? tr("等待授权") : entry.outcome)
       .foregroundStyle(waiting ? .warning : entry.tone)
-    let timestamp = Text(formatTimestamp(Date(timeIntervalSince1970: entry.timestamp)))
+    let timestamp = Text(
+      formatTimestamp(Date(timeIntervalSince1970: entry.timestamp), today: today))
     ViewThatFits(in: .horizontal) {
       HStack(spacing: Deernova.space3) {
         origin

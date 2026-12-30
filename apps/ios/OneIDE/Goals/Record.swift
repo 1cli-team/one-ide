@@ -21,9 +21,10 @@ struct GoalInfoRow<Leading: View, Trailing: View>: View {
 }
 
 struct EntryTime: View {
+  @Environment(\.goalDay) private var today
   let created: TimeInterval
   var body: some View {
-    Text(formatTimestamp(Date(timeIntervalSince1970: created)))
+    Text(formatTimestamp(Date(timeIntervalSince1970: created), today: today))
       .monospacedDigit()
       .lineLimit(1)
   }
@@ -146,6 +147,7 @@ struct AuthorMark: View {
 }
 
 struct TurnBody: View {
+  @Environment(\.goalDay) private var today
   let item: ExecutionTurn
   let waiting: Bool
   var onOpenTools: (() -> Void)? = nil
@@ -282,7 +284,7 @@ struct TurnBody: View {
   }
 
   private func eventRow(_ event: TurnEvent) -> some View {
-    let clock = Text(event.clockText)
+    let clock = Text(event.clockText(today: today))
       .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
     let kind = Text(event.kindLabel)
       .font(.caption.weight(event.isSummary ? .medium : .regular))
@@ -307,6 +309,7 @@ struct TurnBody: View {
 }
 
 struct TurnRow: View {
+  @Environment(\.goalDay) private var today
   let item: ExecutionTurn
   let goal: Goal
   let count: Int
@@ -326,7 +329,7 @@ struct TurnRow: View {
   var body: some View {
     let number = Text(verbatim: "#\(item.turn)").monospacedDigit()
     let preview = Text(item.preview).font(.subheadline).foregroundStyle(.ink)
-    let time = Text(item.clockText).monospacedDigit()
+    let time = Text(item.clockText(calendar: today.calendar)).monospacedDigit()
     NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
       Group {
         if typeSize.isAccessibilitySize {

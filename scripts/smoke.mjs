@@ -694,7 +694,7 @@ function openPhoneSettings(device, secondRoot, port) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
     function Wait-Control([string]$name) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
@@ -762,15 +762,26 @@ function openPhoneSettings(device, secondRoot, port) {
       (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
     }
     function Select-PhoneFolder([string]$label, [string]$path) {
+      # The shell combo box can block UI Automation's SetValue. Read and write
+      # only its native edit control, without sending keys to the foreground.
+      Add-Type -Name FolderPicker -Namespace Smoke -MemberDefinition @'
+public delegate bool Visit(IntPtr child, IntPtr data);
+[DllImport("user32.dll")]
+public static extern bool EnumChildWindows(IntPtr window, Visit visit, IntPtr data);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+[DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW", ExactSpelling = true)]
+public static extern IntPtr Send(IntPtr window, int message, IntPtr size, System.Text.StringBuilder text);
+'@
       (Wait-Control "Choose folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      # The native picker is owned by the preview. Match its process and full
-      # title before interacting with a field, even with both editions running.
       $title = "Allow $label to open and create projects in this folder"
       $match = [AndCondition]::new(
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      $select = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
+      $select = [AndCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button),
+        [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder'))
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
         Start-Sleep -Milliseconds 200
@@ -778,46 +789,35 @@ function openPhoneSettings(device, secondRoot, port) {
         if (!$dialog) { $dialog = $window.FindFirst([TreeScope]::Descendants, $match) }
         if (!$dialog) { continue }
         $button = $dialog.FindFirst([TreeScope]::Descendants, $select)
-        if ($button -and $button.Current.IsEnabled) { break }
-      } while ([DateTime]::UtcNow -lt $deadline)
-      if (!$dialog -or !$button) { throw 'Missing native folder dialog for the scanned pairing ID' }
-      # Navigate to the temporary parent via the shell address bar. The folder
-      # combo box can block UI Automation's SetValue while processing edits.
-      $button.SetFocus()
-      if ([AutomationElement]::FocusedElement.Current.ProcessId -ne $app.Id) { throw 'Picker lost focus' }
-      [System.Windows.Forms.SendKeys]::SendWait('%d')
-      $deadline = [DateTime]::UtcNow.AddSeconds(5)
-      do {
-        Start-Sleep -Milliseconds 100
-        $bar = [AutomationElement]::FocusedElement.Current
-        $box = $dialog.Current.BoundingRectangle
-        if ($bar.ProcessId -eq $app.Id -and $bar.ControlType -in [ControlType]::Edit, [ControlType]::ComboBox -and
-            $bar.BoundingRectangle.Top -lt $box.Top + $box.Height / 2) { break }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'Missing focused picker address bar' }
-      } while ($true)
-      # Select the exact sibling from the file list, then confirm in WebView2.
-      $target = [AndCondition]::new(
-        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ListItem),
-        [PropertyCondition]::new([AutomationElement]::NameProperty, (Split-Path -Leaf $path)))
-      Set-Clipboard -Value (Split-Path -Parent $path)
-      try {
-        [System.Windows.Forms.SendKeys]::SendWait('^v{ENTER}')
-        $deadline = [DateTime]::UtcNow.AddSeconds(15)
-        do {
-          Start-Sleep -Milliseconds 200
-          $item = $dialog.FindFirst([TreeScope]::Descendants, $target)
-          if ($item) {
-            $selection = $item.GetCurrentPattern([SelectionItemPattern]::Pattern)
-            $selection.Select()
-            if (!$selection.Current.IsSelected) { continue }
-            $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-            return
+        if (!$button -or !$button.Current.IsEnabled) { continue }
+        $bounds = $dialog.Current.BoundingRectangle
+        $edits = [Collections.Generic.List[IntPtr]]::new()
+        $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
+        if ($handle -eq [IntPtr]::Zero) { throw 'Missing native folder dialog handle' }
+        $null = [Smoke.FolderPicker]::EnumChildWindows($handle, {
+          param($child, $data)
+          $class = [Text.StringBuilder]::new(64)
+          $null = [Smoke.FolderPicker]::GetClassName($child, $class, $class.Capacity)
+          if ($class.ToString() -eq 'Edit') {
+            # Ignore the address and search fields in the top of the picker.
+            $field = [AutomationElement]::FromHandle($child).Current
+            if ($field.IsEnabled -and !$field.IsOffscreen -and
+                $field.BoundingRectangle.Top -gt $bounds.Top + $bounds.Height / 2) {
+              $edits.Add($child)
+            }
           }
-        } while ([DateTime]::UtcNow -lt $deadline)
-        throw 'Missing the matching shared directory in the Windows file list'
-      } finally {
-        Set-Clipboard -Value ' '
-      }
+          return $true
+        }, [IntPtr]::Zero)
+        if ($edits.Count -ne 1) { continue }
+        $text = [Text.StringBuilder]::new($path, 1024)
+        $null = [Smoke.FolderPicker]::Send($edits[0], 0x000C, [IntPtr]::Zero, $text) # WM_SETTEXT
+        $null = $text.Clear()
+        $null = [Smoke.FolderPicker]::Send($edits[0], 0x000D, [IntPtr]::new($text.Capacity), $text) # WM_GETTEXT
+        if ($text.ToString() -ne $path) { throw 'Windows folder edit did not retain the requested path' }
+        $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        return
+      } while ([DateTime]::UtcNow -lt $deadline)
+      throw "Missing folder picker controls: dialog=$([bool]$dialog), select=$([bool]$button), edits=$($edits.Count)"
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()

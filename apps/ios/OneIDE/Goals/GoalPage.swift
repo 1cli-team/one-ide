@@ -239,7 +239,10 @@ struct GoalPage: View {
         guard let sourceAnchor else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
-        proxy.scrollTo(sourceAnchor)
+        // After newer measurements move the summary down, keep its notice and progress together.
+        let movedSummary =
+          sourceAnchor == OKRBoard.summaryAnchor && goal.okr?.summaryNeedsReview == true
+        proxy.scrollTo(sourceAnchor, anchor: movedSummary ? .top : nil)
         self.sourceAnchor = nil
       }
       .task(id: scrollTarget) {

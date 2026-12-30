@@ -88,6 +88,15 @@ function reminderSummary(goal: Goal) {
 	return { scheduled, reminder };
 }
 
+function revealOkrRow(focus: Element) {
+	const row = focus.closest(".okrResult, .okrFact, .okrHeading");
+	// The summary source sits in the heading, just above the progress it explains.
+	if (row?.matches(".okrHeading") && row.nextElementSibling?.matches(".okrFact")) {
+		row.nextElementSibling.scrollIntoView({ block: "nearest" });
+	}
+	row?.scrollIntoView({ block: "nearest" });
+}
+
 export function Details({
 	focusId,
 	back,
@@ -142,11 +151,13 @@ export function Details({
 	useLayoutEffect(() => {
 		const focus = visibleFocus.current;
 		if (!focus || focus !== document.activeElement) return;
-		const row = focus.closest(".okrResult, .okrFact, .okrHeading");
-		row?.scrollIntoView({ block: "nearest" });
+		revealOkrRow(focus);
 	}, [g.okr]);
 	useLayoutEffect(() => {
-		if (focusId) document.getElementById(focusId)?.focus();
+		if (!focusId) return;
+		const source = document.getElementById(focusId);
+		source?.focus();
+		if (source) revealOkrRow(source);
 	}, [focusId]);
 	const counts = useMemo(() => {
 		const map = new Map<string, number>();

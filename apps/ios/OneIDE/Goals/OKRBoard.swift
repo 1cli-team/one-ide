@@ -20,6 +20,8 @@ struct OKRResultCounts: View {
 }
 
 struct OKRBoard: View {
+  static let summaryAnchor = "okr-summary-heading"
+
   let goal: Goal
   let turns: [ExecutionTurn]
   let hasDraft: (OKRTarget) -> Bool
@@ -52,18 +54,20 @@ struct OKRBoard: View {
     if let summary = goal.okr?.summary {
       if needsReview { resultList }
       let fullWidth = typeSize >= .accessibility3 && !summary.progress.isEmpty
-      if fullWidth {
-        fullWidthProgress(summary)
-      } else {
-        let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
-        HStack {
-          Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
-          Spacer()
-          if needsReview && !typeSize.isAccessibilitySize { review }
-          source(summary.turn, anchor: "okr-summary-heading")
-        }.id("okr-summary-heading")
-        if needsReview && typeSize.isAccessibilitySize { review }
-      }
+      VStack(alignment: .leading, spacing: 0) {
+        if fullWidth {
+          fullWidthProgress(summary)
+        } else {
+          let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
+          HStack {
+            Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
+            Spacer()
+            if needsReview && !typeSize.isAccessibilitySize { review }
+            source(summary.turn, anchor: Self.summaryAnchor)
+          }
+          if needsReview && typeSize.isAccessibilitySize { review }
+        }
+      }.id(Self.summaryAnchor)
       Grid(
         alignment: .leadingFirstTextBaseline, horizontalSpacing: Deernova.space2, verticalSpacing: 0
       ) {
@@ -172,7 +176,7 @@ struct OKRBoard: View {
     let title = Text(needsReview ? tr("上次摘要") : target.label)
       .font(.footnote.weight(.semibold)).accessibilityAddTraits(.isHeader)
     let actions = HStack(spacing: Deernova.space1) {
-      source(summary.turn, anchor: target.id)
+      source(summary.turn, anchor: Self.summaryAnchor)
       discuss(target)
     }
     return withSource(title, actions: actions) {

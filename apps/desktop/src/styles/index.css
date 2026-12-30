@@ -3275,6 +3275,34 @@ footer {
 	}
 }
 @media (max-width: 460px) {
+	/* Keep the name and state inside the existing toolbar beside the window controls. */
+	[data-macos] .detail > header:has(.goalHeadingTitle) {
+		gap: 2px;
+		padding-inline: var(--space-3) var(--space-2);
+	}
+	[data-macos] .goalHeadingTitle {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0;
+	}
+	[data-macos] .headerStatus:not([data-status="running"]) {
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	[data-macos] .headerStatus .statusDot,
+	[data-macos] .goalContext .toolbarDivider {
+		display: none;
+	}
+	[data-macos] .goalControls,
+	[data-macos] .goalContext + .detailActions {
+		gap: 2px;
+	}
+	[data-macos] .goalContext + .detailActions .commentToggle {
+		padding-inline: 0;
+		gap: var(--space-1);
+	}
 	.settingsHeading {
 		padding-top: var(--space-5);
 	}

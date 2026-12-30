@@ -143,6 +143,9 @@ function prepareAndroid() {
       // Keep this client alive across the desktop restart. Never emit the pixels,
       // invitation or token, even when the two displayed codes disagree.
       static void scanWindow(String port, BufferedReader in, PrintWriter out) throws Exception {
+        // Windows PowerShell's redirected StandardInput may start with a UTF-8 BOM.
+        in.mark(1);
+        if (in.read() != 0xfeff) in.reset();
         var screen = new Robot();
         String code = readWindowCode(screen, in);
         if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))

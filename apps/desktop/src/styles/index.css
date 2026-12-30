@@ -2840,9 +2840,22 @@ footer {
 	padding-block: var(--space-3);
 	border-block: var(--edge);
 }
-.pairing img {
+.pairing img,
+.pairingZoom img {
 	max-width: 100%;
 	height: auto;
+}
+.pairingZoom {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-3);
+	margin-top: var(--space-3);
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.pairingZoom img {
+	max-height: calc(100dvh - 11rem);
 }
 .pairing small {
 	margin-top: var(--gap-tight);

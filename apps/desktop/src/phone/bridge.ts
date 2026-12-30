@@ -16,7 +16,7 @@ type Message =
 	| { action: "download"; attachment: string; name: string };
 
 const errors = {
-	expired: "配对信息已失效，请在电脑上重新生成。",
+	expired: "配对信息已失效，请使用电脑上的最新配对码或重新生成。",
 	certificate: "无法验证电脑证书，请更新桌面端并重新扫码。",
 	invalid: "请使用 One IDE 设置中生成的配对信息。",
 	camera: "相机不可用，请粘贴电脑端的配对信息。",

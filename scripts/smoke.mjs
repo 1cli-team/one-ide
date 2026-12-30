@@ -133,14 +133,23 @@ function prepareAndroid() {
         return root;
       }
 
-      // Keep this client alive across the desktop restart. Report the pairing
-      // ID and temporary directory, never the pixels, invitation or token.
-      static void scanWindow(String[] args, BufferedReader in, PrintWriter out) throws Exception {
-        var bounds = new Rectangle(Integer.parseInt(args[2]), Integer.parseInt(args[3]),
-                                   Integer.parseInt(args[4]), Integer.parseInt(args[5]));
-        String code = decode(new Robot().createScreenCapture(bounds));
-        if (!code.startsWith("oneide:1:127.0.0.1:" + args[1] + ":"))
+      static String readWindowCode(Robot screen, BufferedReader in) throws Exception {
+        String[] rect = in.readLine().split(" ");
+        var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
+                                   Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
+        return decode(screen.createScreenCapture(bounds));
+      }
+
+      // Keep this client alive across the desktop restart. Never emit the pixels,
+      // invitation or token, even when the two displayed codes disagree.
+      static void scanWindow(String port, BufferedReader in, PrintWriter out) throws Exception {
+        var screen = new Robot();
+        String code = readWindowCode(screen, in);
+        if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
           throw new AssertionError("Rendered code did not identify the temporary listener");
+        out.println("decoded");
+        if (!code.equals(readWindowCode(screen, in)))
+          throw new AssertionError("Enlarging the pairing code changed the invitation");
         var saved = Desktop.pair(code, "Android");
         try (var desktop = new Desktop(saved)) {
           var initial = access(desktop);
@@ -188,8 +197,8 @@ function prepareAndroid() {
         ImageIO.setUseCache(false);
         var in = new BufferedReader(new InputStreamReader(System.in, UTF_8));
         var out = new PrintWriter(System.out, true, UTF_8);
-        if (args.length == 6 && args[0].equals("--window")) {
-          scanWindow(args, in, out);
+        if (args.length == 2 && args[0].equals("--window")) {
+          scanWindow(args[1], in, out);
           return;
         }
         String png = in.readLine();
@@ -388,8 +397,8 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
-  async function showInvitation() {
-    const { png } = await request("/mobile/invite", {});
+  async function showInvitation(png) {
+    png ??= (await request("/mobile/invite", {})).png;
     assert.equal(await exchange("frame:" + png), "ready");
   }
   async function checkUnreachable(message, address) {
@@ -572,10 +581,18 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android showed the unreachable private address and port before pairing");
     await request("/mobile/start", { path: lanAddress });
     await showInvitation();
+    // Keep the old frame in the camera while the desktop replaces the invitation.
+    const { png: replacementImage } = await request("/mobile/invite", {});
+    tap(await control("扫码连接电脑"));
+    await control("配对信息已失效，请使用电脑上的最新配对码或重新生成。");
+    const unused = await request("/mobile");
+    assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
+    await showInvitation(replacementImage);
     tap(await control("扫码连接电脑"));
     await control("设置");
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);
+    console.log("Android rejected the old QR and paired with the replacement without another invitation");
     const [preview] = devices;
     await checkNewPairing(preview);
     back();
@@ -833,9 +850,14 @@ async function openPhoneSettings(device, secondRoot, port) {
       } while ([DateTime]::UtcNow -lt $deadline)
       throw 'Pairing countdown missing or stalled'
     }
-    function Wait-PairingImage {
-      (Wait-Control 'Copy pairing details').SetFocus()
-      $image = Wait-Control 'One-time pairing code for One IDE'
+    function Wait-PairingImage([switch]$enlarged) {
+      if ($enlarged) {
+        (Wait-Control 'Enlarge QR code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $image = Wait-Control 'Enlarged one-time pairing code'
+      } else {
+        (Wait-Control 'Copy pairing details').SetFocus()
+        $image = Wait-Control 'One-time pairing code for One IDE'
+      }
       $scroll = $null
       if ($image.TryGetCurrentPattern([ScrollItemPattern]::Pattern, [ref]$scroll)) {
         $scroll.ScrollIntoView()
@@ -981,14 +1003,15 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       if (!$reply.Wait(20000) -or !$reply.Result) { throw 'Missing response from the Android client' }
       return $reply.Result
     }
+    function Read-PairingCode($phone, $qr) {
+      # UI Automation reports physical pixels. Read just the QR region in each view.
+      $phone.StandardInput.WriteLine(@([int]$qr.X, [int]$qr.Y, [int]$qr.Width, [int]$qr.Height) -join ' ')
+      return Read-PhoneReply $phone
+    }
     function Scan-Invitation([int]$port) {
-      # UI Automation reports physical pixels. Keep the capture in the JVM,
-      # using just the QR element in the disposable preview window.
-      $qr = Wait-PairingImage
-      $rect = @([int]$qr.X, [int]$qr.Y, [int]$qr.Width, [int]$qr.Height)
       $phone = [Diagnostics.Process]::new()
       $phone.StartInfo.FileName = 'java'
-      $phone.StartInfo.Arguments = "-Dsun.java2d.uiScale=1 -cp phone/build/install/phone/lib/* dev.onecli.ide.Phone --window $port $rect"
+      $phone.StartInfo.Arguments = "-Dsun.java2d.uiScale=1 -cp phone/build/install/phone/lib/* dev.onecli.ide.Phone --window $port"
       $phone.StartInfo.UseShellExecute = $false
       $phone.StartInfo.CreateNoWindow = $true
       $phone.StartInfo.RedirectStandardInput = $true
@@ -996,10 +1019,15 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $phone.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
       $null = $phone.Start()
       try {
-        $id = Read-PhoneReply $phone
+        $qr = Wait-PairingImage
+        if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
+        $large = Wait-PairingImage -enlarged
+        if ($large.Width -le $qr.Width) { throw 'Pairing code did not enlarge' }
+        $id = Read-PairingCode $phone $large
         if ($id -cnotmatch '^[A-Z2-7]{8}$' -or $id -eq $first) { throw 'Expected a new pairing ID' }
         $label = "Android (Pairing ID $id)"
         $null = Wait-Control "Choose folder for $label"
+        Write-Output 'Android decoded the same invitation in both Windows QR sizes and pairing dismissed the enlarged view'
         Grant-FirstPhoneCommands
         $secondRoot = [Console]::ReadLine()
         if (!$secondRoot) { throw 'Missing temporary folder for the scanned phone' }

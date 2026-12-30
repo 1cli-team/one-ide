@@ -29,6 +29,7 @@ type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
 
 function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
+	const [enlarged, setEnlarged] = useState(false);
 	const [now, setNow] = useState(Date.now);
 	const seconds = invite.expires - Math.floor(now / 1000);
 	useEffect(() => {
@@ -64,19 +65,21 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 
 	if (seconds <= 0) return <small>{tr("配对码已过期")}</small>;
 	const remaining = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+	const timer = <small role="timer">{tr("剩余 %@，仅限一次，请勿分享。", remaining)}</small>;
+	const png = "data:image/png;base64," + invite.png;
 	return (
 		<div className="pairing line">
-			<img
-				srcSet={"data:image/png;base64," + invite.png + " 2x"}
-				alt={tr("One IDE 一次性配对二维码")}
-			/>
+			<img srcSet={png + " 2x"} alt={tr("One IDE 一次性配对二维码")} draggable={false} />
 			<div>
 				<h3 aria-live="polite">
 					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
 				</h3>
-				<small role="timer">{tr("剩余 %@，仅限一次，请勿分享。", remaining)}</small>
+				{timer}
 				<small>{tr("生成新码后，原二维码和已复制的配对信息将失效。")}</small>
 				<div className="actions">
+					<button className="secondary" aria-haspopup="dialog" onClick={() => setEnlarged(true)}>
+						{tr("放大二维码")}
+					</button>
 					<button className="secondary" onClick={copyDetails}>
 						{tr("复制配对信息")}
 					</button>
@@ -84,6 +87,14 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 				</div>
 				{copy === "failed" && <Problem error={tr("无法复制，请直接扫码")} />}
 			</div>
+			{enlarged && (
+				<Sheet title={tr("用手机上的 One IDE 扫码")} close={() => setEnlarged(false)}>
+					<div className="pairingZoom">
+						<img src={png} alt={tr("放大的一次性配对二维码")} draggable={false} />
+						{timer}
+					</div>
+				</Sheet>
+			)}
 		</div>
 	);
 }

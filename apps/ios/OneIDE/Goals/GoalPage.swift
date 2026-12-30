@@ -412,7 +412,16 @@ struct GoalPage: View {
     }
     goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
-      OKRBoard(goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft) { target in
+      let okrCommentCounts = Dictionary(
+        grouping: index.open.compactMap { $0.okrTarget?.id },
+        by: { $0 }
+      ).mapValues(\.count)
+      OKRBoard(
+        goal: goal,
+        turns: goalTurns,
+        commentCounts: okrCommentCounts,
+        hasDraft: commentDrafts.hasDraft
+      ) { target in
         let draft = commentDrafts.draft(for: target)
         replying = ""
         detachedDraft = draft.okrTarget == nil ? target.id : nil

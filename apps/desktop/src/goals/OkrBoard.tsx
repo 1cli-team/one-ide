@@ -142,11 +142,15 @@ export function OkrBoard({
 	const unfinished = board?.unfinishedTurn;
 	const pending = unfinished?.turn !== previous?.turn ? unfinished : undefined;
 	if (!summary && !results.length && !previous && !failures && !pending) return null;
-	const notice = (turn: number, key: "failure" | "unfinished", title: string, preview?: string) => {
+	const notice = (turn: number, title: string) => {
+		// An empty retry splits the notice. Keep focus with the recorded work.
+		const record = pending?.turn === turn ? pending : undefined;
+		const key = record ? "unfinished" : "failure";
+		const preview = record?.events.at(-1)?.text;
 		const link = source(turn, key, title);
 		return (
-			<div className="okrHeading">
-				<span className={key === "failure" ? "okrFailure" : undefined} aria-hidden={!!link}>
+			<div key={key} className="okrHeading">
+				<span className={turn === failures?.turn ? "okrFailure" : undefined} aria-hidden={!!link}>
 					{title}
 				</span>
 				{link}
@@ -159,17 +163,13 @@ export function OkrBoard({
 			{failures &&
 				notice(
 					failures.turn,
-					"failure",
 					failures.count === 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count),
-					pending?.turn === failures.turn ? pending.events.at(-1)?.text : undefined,
 				)}
 			{pending &&
 				pending.turn !== failures?.turn &&
 				notice(
 					pending.turn,
-					"unfinished",
 					pending.status === "interrupted" ? tr("中断前的记录") : tr("失败前的记录"),
-					pending.events.at(-1)?.text,
 				)}
 			{previous && (
 				<>

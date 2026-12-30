@@ -694,7 +694,7 @@ function openPhoneSettings(device, secondRoot, port) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
-    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
     function Wait-Control([string]$name) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
@@ -770,9 +770,6 @@ function openPhoneSettings(device, secondRoot, port) {
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      $fields = [OrCondition]::new(
-        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit),
-        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ComboBox))
       $select = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
@@ -781,33 +778,46 @@ function openPhoneSettings(device, secondRoot, port) {
         if (!$dialog) { $dialog = $window.FindFirst([TreeScope]::Descendants, $match) }
         if (!$dialog) { continue }
         $button = $dialog.FindFirst([TreeScope]::Descendants, $select)
-        if (!$button) { continue }
-        # Visit the edit inside a combo box before its parent. The parent can
-        # report the previous selection while the edit contains the new path.
-        $bounds = $dialog.Current.BoundingRectangle
-        $candidates = $dialog.FindAll([TreeScope]::Descendants, $fields)
-        $controls = @()
-        for ($i = $candidates.Count - 1; $i -ge 0; $i--) {
-          $field = $candidates[$i]
-          $box = $field.Current.BoundingRectangle
-          # Exclude the search and address bars.
-          if (!$field.Current.IsEnabled -or $box.IsEmpty -or $box.Top -lt $bounds.Top + $bounds.Height / 2) { continue }
-          $value = $null
-          if (!$field.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) { continue }
-          $controls += "$($field.Current.ClassName)#$($field.Current.AutomationId)"
-          if ($value.Current.Value -ne $path) {
-            if ($field.Current.IsKeyboardFocusable) { $field.SetFocus() }
-            $value.SetValue($path)
-            # Read back on the next UI Automation snapshot, after the picker
-            # has processed the edit. Never submit a different directory.
-            break
-          }
-          $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-          return
-        }
+        if ($button -and $button.Current.IsEnabled) { break }
       } while ([DateTime]::UtcNow -lt $deadline)
-      if (!$dialog) { throw 'Missing native folder dialog for the scanned pairing ID' }
-      throw "Folder picker did not confirm the path: writable=$controls, select=$([bool]$button)"
+      if (!$dialog -or !$button) { throw 'Missing native folder dialog for the scanned pairing ID' }
+      # Navigate to the temporary parent via the shell address bar. The folder
+      # combo box can block UI Automation's SetValue while processing edits.
+      $button.SetFocus()
+      if ([AutomationElement]::FocusedElement.Current.ProcessId -ne $app.Id) { throw 'Picker lost focus' }
+      [System.Windows.Forms.SendKeys]::SendWait('%d')
+      $deadline = [DateTime]::UtcNow.AddSeconds(5)
+      do {
+        Start-Sleep -Milliseconds 100
+        $bar = [AutomationElement]::FocusedElement.Current
+        $box = $dialog.Current.BoundingRectangle
+        if ($bar.ProcessId -eq $app.Id -and $bar.ControlType -in [ControlType]::Edit, [ControlType]::ComboBox -and
+            $bar.BoundingRectangle.Top -lt $box.Top + $box.Height / 2) { break }
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Missing focused picker address bar' }
+      } while ($true)
+      # Select the exact sibling from the file list, then confirm in WebView2.
+      $target = [AndCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ListItem),
+        [PropertyCondition]::new([AutomationElement]::NameProperty, (Split-Path -Leaf $path)))
+      Set-Clipboard -Value (Split-Path -Parent $path)
+      try {
+        [System.Windows.Forms.SendKeys]::SendWait('^v{ENTER}')
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+          Start-Sleep -Milliseconds 200
+          $item = $dialog.FindFirst([TreeScope]::Descendants, $target)
+          if ($item) {
+            $selection = $item.GetCurrentPattern([SelectionItemPattern]::Pattern)
+            $selection.Select()
+            if (!$selection.Current.IsSelected) { continue }
+            $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+            return
+          }
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw 'Missing the matching shared directory in the Windows file list'
+      } finally {
+        Set-Clipboard -Value ' '
+      }
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()

@@ -237,6 +237,7 @@ export function SessionControls({
 	const path = cwd || project.path;
 	const separator = !phone && !project.path.startsWith("/") ? "\\" : "/";
 	const prefix = project.path.endsWith(separator) ? project.path : project.path + separator;
+	const relative = cwd.startsWith(prefix) ? cwd.slice(prefix.length) : "";
 	async function select() {
 		if (phone) return setChoosing(true);
 		setError(null);
@@ -260,6 +261,7 @@ export function SessionControls({
 				<FolderPicker
 					root={project.path}
 					project={project}
+					initialPath={relative}
 					close={() => setChoosing(false)}
 					choose={(dir) => setCwd(dir === project.path ? "" : dir)}
 				/>
@@ -274,9 +276,7 @@ export function SessionControls({
 					onClick={select}
 				>
 					<Icon name="folder" />
-					<span className="clip">
-						{cwd ? (cwd.startsWith(prefix) ? cwd.slice(prefix.length) : cwd) : project.name}
-					</span>
+					<span className="clip">{relative || cwd || project.name}</span>
 					{!locked && <Icon name="chevron-down" />}
 				</button>
 				{config.enabled &&

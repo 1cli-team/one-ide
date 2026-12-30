@@ -934,9 +934,17 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await appText(notes, true));
     await control("没有子目录");
     tap(await control("选择此目录", true));
-    await draftWorkspace(join(created, notes));
-    assert.ok(existsSync(join(created, notes)), "Missing new workspace folder");
+    const selected = join(created, notes);
+    tap(await draftWorkspace(selected));
+    await control("没有子目录");
+    await appText(selected);
+    back();
+    await appText(notes, true);
+    back();
+    await draftWorkspace(selected);
+    assert.ok(existsSync(selected), "Missing new workspace folder");
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Folder saved the goal");
+    console.log("Android reopened the selected workspace and kept the folder and goal draft on Back");
     back();
     await control("这个项目还没有目标");
     tap(await control("目录与命令", true));
@@ -1101,9 +1109,11 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $null = [Smoke.FolderPicker]::Send($edits[0], 0x000C, [IntPtr]::Zero, $text) # WM_SETTEXT
       return $false
     }
-    function Select-PhoneFolder([string]$label, [string]$path, [string]$child) {
+    function Select-PhoneFolder([string]$label, [string]$path, [string]$child, [switch]$cancel) {
       $owner = [AutomationElement]::FromHandle($app.MainWindowHandle)
       $action = if ($child) { 'Change' } else { 'Choose' }
+      $command = if ($cancel) { 2 } else { 1 } # IDCANCEL or IDOK
+      $caption = if ($cancel) { 'Cancel' } else { 'Select Folder' }
       (Wait-Control "$action folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $title = "Allow $label to open and create projects in this folder"
       $match = [AndCondition]::new(
@@ -1122,10 +1132,10 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
         if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
         if ($pending -ne [IntPtr]::Zero -and $handle -ne $pending) { throw 'Folder picker changed' }
-        $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
-        if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) { continue }
-        if ([AutomationElement]::FromHandle($ok).Current.Name -ne 'Select Folder') {
-          throw 'Unexpected confirmation button on the Windows folder picker'
+        $button = [Smoke.FolderPicker]::GetDlgItem($handle, $command)
+        if ($button -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($button)) { continue }
+        if ([AutomationElement]::FromHandle($button).Current.Name -ne $caption) {
+          throw "Expected $caption on the Windows folder picker"
         }
         if ($child) {
           foreach ($item in $dialog.FindAll([TreeScope]::Descendants, $folder)) {
@@ -1139,17 +1149,17 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
           $selected = Set-PickerPath $dialog $handle $path
         }
         if (!$selected) { continue }
-        # WM_COMMAND, IDOK. No keyboard input goes to the foreground window.
-        if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
-          throw 'Windows did not accept the folder confirmation'
+        # WM_COMMAND. No keyboard input goes to the foreground window.
+        if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new($command), $button)) {
+          throw "Windows did not accept $caption"
         }
         # The initial path entry may leave the picker open. Recheck the
         # same dialog, button and full path before one more confirmation.
-        $retry = $path -and $pending -eq [IntPtr]::Zero
+        $retry = !$cancel -and $path -and $pending -eq [IntPtr]::Zero
         $pending = $handle
         $settled = [DateTime]::UtcNow.AddSeconds(2)
         while ([Smoke.FolderPicker]::IsWindowVisible($handle)) {
-          if ([DateTime]::UtcNow -ge $deadline) { throw "$action folder dialog stayed open after confirmation" }
+          if ([DateTime]::UtcNow -ge $deadline) { throw "$action folder dialog stayed open after $caption" }
           if ($retry -and [DateTime]::UtcNow -ge $settled) { break }
           Start-Sleep -Milliseconds 100
         }
@@ -1157,8 +1167,8 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         Write-Output 'Windows kept the first folder picker open, rechecking the path'
       } while ([DateTime]::UtcNow -lt $deadline)
       if (!$dialog) { throw 'Missing Windows folder picker for the paired phone' }
-      if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) {
-        throw 'Missing enabled native folder confirmation button'
+      if ($button -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($button)) {
+        throw "Missing enabled $caption button on the folder picker"
       }
       throw "Windows did not accept the selection for $action folder"
     }
@@ -1205,12 +1215,17 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ($folder.Current.BoundingRectangle.Height -le $remove.Current.BoundingRectangle.Height) {
           throw 'Shared folder path did not wrap in WebView2'
         }
-        # Signal completion only. Compare the phone's own path with WebView2.
+        # Highlight a different folder, cancel and wait for the desktop to finish
+        # processing the dialog before checking the original grant on the phone.
+        Select-PhoneFolder $label -child 'Project B' -cancel
+        $null = Wait-Control "Change folder for $label"
+        $null = Wait-Control $secondRoot
         $phone.StandardInput.WriteLine()
         if ((Read-PhoneReply $phone) -cne $secondRoot.Replace('\\', '/')) {
           throw 'Android and Windows displayed different shared folders'
         }
         Write-Output 'Android browsed the Windows share with Chinese text, spaces, + and # after restart'
+        Write-Output 'Windows kept the original phone grant after cancelling a selected folder change'
         Select-PhoneFolder $label -child 'Project B'
         $selected = Join-Path $secondRoot 'Project B'
         $null = Wait-Control $selected

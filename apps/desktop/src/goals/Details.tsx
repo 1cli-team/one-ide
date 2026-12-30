@@ -155,7 +155,12 @@ export function Details({
 	}, [g.okr]);
 	useLayoutEffect(() => {
 		if (!focusId) return;
-		const source = document.getElementById(focusId);
+		// The first structured results replace a legacy summary and its source button.
+		const source =
+			document.getElementById(focusId) ??
+			(focusId.startsWith("okr-source-")
+				? document.querySelector<HTMLElement>(".okrBoard h2")
+				: null);
 		source?.focus();
 		if (source) revealOkrRow(source);
 	}, [focusId]);

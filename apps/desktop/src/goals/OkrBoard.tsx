@@ -113,7 +113,7 @@ export function OkrBoard({
 	const resultList = results.length > 0 && (
 		<Fragment key="results">
 			<div className="okrHeading">
-				<h2>{tr("关键结果")}</h2>
+				<h2 tabIndex={-1}>{tr("关键结果")}</h2>
 				<span>{tr("%@ 项有风险", risk)}</span>
 				<span>{tr("%@ 项已达标", met)}</span>
 			</div>
@@ -155,8 +155,8 @@ export function OkrBoard({
 			{previous && (
 				<>
 					<div className="okrHeading">
-						<h2>{tr("最近一次总结")}</h2>
-						{source(previous.turn, "summary", tr("最近一次总结"))}
+						<h2 tabIndex={-1}>{tr("最近一次总结")}</h2>
+						{source(previous.turn, "legacy", tr("最近一次总结"))}
 					</div>
 					<p>{previous.text}</p>
 				</>
@@ -165,7 +165,7 @@ export function OkrBoard({
 			{summary && (
 				<>
 					<div className="okrHeading">
-						<h2>{summaryTitle}</h2>
+						<h2 tabIndex={-1}>{summaryTitle}</h2>
 						{board.summaryNeedsReview && <span>{tr("关键结果有更新")}</span>}
 						{source(summary.turn, "summary", summaryTitle)}
 					</div>

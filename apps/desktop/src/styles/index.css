@@ -346,6 +346,8 @@ h3 {
 	background: currentColor;
 }
 .layout {
+	/* Use the actual column space even when WebKit delays viewport changes on resize. */
+	container: workspace / inline-size;
 	--project-width: clamp(200px, 15vw, 224px);
 	--right-width: clamp(304px, 24vw, 384px);
 	height: 100dvh;
@@ -480,7 +482,7 @@ header small {
 	pointer-events: none;
 	transition-duration: var(--duration-base);
 }
-@media (min-width: 940px) {
+@container workspace (min-width: 940px) {
 	.projects ~ :is(.first, .navigator, .detail) {
 		transition: transform var(--duration-slow) var(--ease-drawer);
 	}
@@ -3317,7 +3319,7 @@ footer {
 	pointer-events: auto;
 	transition-duration: var(--duration-slow);
 }
-@media (max-width: 939px) {
+@container workspace (max-width: 939px) {
 	.openSide .scrim {
 		visibility: visible;
 		opacity: 1;
@@ -3344,7 +3346,7 @@ footer {
 		width: var(--sidebar-width);
 	}
 }
-@media (max-width: 680px) {
+@container workspace (max-width: 680px) {
 	.overlayPane .rightPane {
 		width: 100%;
 	}
@@ -3384,22 +3386,22 @@ footer {
 [data-macos] .collapsed :is(.first, .navigator) > header {
 	padding-left: var(--window-controls);
 }
-@media (max-width: 939px) {
+@container workspace (max-width: 939px) {
 	[data-macos] :is(.first, .navigator) > header {
 		padding-left: var(--window-controls);
 	}
 }
-@media (min-width: 681px) {
+@container workspace (min-width: 681px) {
 	[data-macos] .collapsed .navigator {
 		min-width: var(--pane-width);
 	}
 }
-@media (min-width: 681px) and (max-width: 939px) {
+@container workspace (min-width: 681px) and (max-width: 939px) {
 	[data-macos] .navigator {
 		width: var(--pane-width);
 	}
 }
-@media (max-width: 680px) {
+@container workspace (max-width: 680px) {
 	[data-macos] .detail > header .mobile {
 		margin-left: calc(var(--window-controls) - var(--space-3));
 	}
@@ -3407,7 +3409,7 @@ footer {
 		padding-left: max(var(--space-4), var(--window-controls) + 100% - 100vw);
 	}
 }
-@media (max-width: 460px) {
+@container workspace (max-width: 460px) {
 	/* Keep the name and state inside the existing toolbar beside the window controls. */
 	[data-macos] .detail > header:has(.goalHeadingTitle) {
 		gap: 2px;
@@ -3432,6 +3434,8 @@ footer {
 		padding-inline: 0;
 		gap: var(--space-1);
 	}
+}
+@media (max-width: 460px) {
 	.settingsHeading {
 		padding-top: var(--space-5);
 	}
@@ -4567,12 +4571,12 @@ footer {
 	.sheet:is([data-starting-style], [data-ending-style]) {
 		opacity: 0;
 	}
-	@media (min-width: 940px) {
+	@container workspace (min-width: 940px) {
 		.collapsed .projects {
 			opacity: 0;
 		}
 	}
-	@media (max-width: 939px) {
+	@container workspace (max-width: 939px) {
 		.layout:not(.openSide) .projects {
 			opacity: 0;
 		}

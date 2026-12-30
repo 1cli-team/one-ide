@@ -62,6 +62,8 @@ struct GoalPage: View {
   @State private var detachedDraft: String?
   @State private var scrollTarget: String?
   @State private var sourceAnchor: String?
+  @State private var readingAnchor: String?
+  @State private var historyPosition: String?
   @State private var replying = ""
   @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
@@ -237,6 +239,7 @@ struct GoalPage: View {
         .padding(.horizontal, Deernova.pageMargin)
         .padding(.bottom, Deernova.space6)
       }
+      .scrollPosition(id: $historyPosition, anchor: .top)
       .task {
         // A result can change rank or source while its original turn is open.
         guard let sourceAnchor else { return }
@@ -246,14 +249,20 @@ struct GoalPage: View {
         let movedSummary =
           sourceAnchor == OKRBoard.summaryAnchor && goal.okr?.summaryNeedsReview == true
         proxy.scrollTo(sourceAnchor, anchor: movedSummary ? .top : nil)
+        readingAnchor = sourceAnchor
         self.sourceAnchor = nil
       }
       .task(id: scrollTarget) {
         guard let target = scrollTarget else { return }
         await Task.yield()
-        proxy.scrollTo(target, anchor: .center)
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(target, anchor: target == OKRBoard.summaryAnchor ? .top : .center)
+        if section == .turns { readingAnchor = target }
         scrollTarget = nil
       }
+    }
+    .onChange(of: section) { _, section in
+      if section == .comments { readingAnchor = nil }
     }
     .scrollDismissesKeyboard(.interactively)
     .background(.surface)
@@ -451,7 +460,9 @@ struct GoalPage: View {
     if section == .turns {
       OKRBoard(
         goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft,
+        readingAnchor: readingAnchor, restore: { scrollTarget = $0 },
         openSource: { turnID, anchor in
+          readingAnchor = nil
           sourceAnchor = anchor
           openTurn(turnID)
         }
@@ -480,7 +491,7 @@ struct GoalPage: View {
       } else {
         commentsList(goalTurns: goalTurns, index: index)
       }
-    }
+    }.scrollTargetLayout(isEnabled: section == .turns)
   }
 
   private func goalSummary(hasTurns: Bool) -> some View {

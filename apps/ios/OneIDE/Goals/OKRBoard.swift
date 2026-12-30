@@ -25,6 +25,8 @@ struct OKRBoard: View {
   let goal: Goal
   let turns: [ExecutionTurn]
   let hasDraft: (OKRTarget) -> Bool
+  let readingAnchor: String?
+  let restore: (String) -> Void
   let openSource: (String, String?) -> Void
   let comment: (OKRTarget) -> Void
 
@@ -68,6 +70,7 @@ struct OKRBoard: View {
           if needsReview && typeSize.isAccessibilitySize { review }
         }
       }.id(Self.summaryAnchor)
+        .background { readingPosition(Self.summaryAnchor) }
       Grid(
         alignment: .leadingFirstTextBaseline, horizontalSpacing: Deernova.space2, verticalSpacing: 0
       ) {
@@ -87,6 +90,27 @@ struct OKRBoard: View {
       }
     }
     if !needsReview { resultList }
+  }
+
+  private struct Position: Equatable {
+    let width: CGFloat
+    let visible: Bool
+  }
+
+  // A width change can move a result into history. Restore it only if the
+  // reader was still looking at that item before the change.
+  @ViewBuilder private func readingPosition(_ id: String) -> some View {
+    if readingAnchor == id {
+      GeometryReader { geometry in
+        if let viewport = geometry.bounds(of: .scrollView) {
+          let row = CGRect(origin: .zero, size: geometry.size)
+          let visible = row.intersection(viewport).height >= min(row.height, viewport.height) / 2
+          Color.clear.onChange(of: Position(width: viewport.width, visible: visible)) { old, new in
+            if old.visible && old.width != new.width { restore(id) }
+          }
+        }
+      }.allowsHitTesting(false)
+    }
   }
 
   // Scroll to the whole row when it fits. For taller rows, keep the status and
@@ -145,6 +169,7 @@ struct OKRBoard: View {
               measurement
             }
           }.padding(.vertical, Deernova.space2).coordinateSpace(name: target.id)
+            .background { readingPosition(target.id) }
         }
       }
     }
@@ -186,6 +211,7 @@ struct OKRBoard: View {
         discuss(target)
       }
     }.frame(minHeight: Deernova.hitMin).id(target.id)
+      .background { readingPosition(target.id) }
   }
 
   private func fullWidthProgress(_ summary: GoalOKR.Summary) -> some View {
@@ -203,6 +229,7 @@ struct OKRBoard: View {
       }
       Text(summary.progress)
     }.id(target.id)
+      .background { readingPosition(target.id) }
   }
 
   private func withSource(

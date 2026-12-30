@@ -142,7 +142,6 @@ struct OKRBoard: View {
           Text("\(label)  \(summary.progress)")
             .font(.subheadline).foregroundStyle(.ink)
             .fixedSize(horizontal: false, vertical: true)
-            .id(progressTarget.id)
         } else {
           HStack(spacing: Deernova.space2) {
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
@@ -175,7 +174,6 @@ struct OKRBoard: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           if !wide && !summary.progress.isEmpty { discuss(progressTarget, compactTop: true) }
         }
-        .id(progressTarget.id)
       }
       if wide {
         HStack {

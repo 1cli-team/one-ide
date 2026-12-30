@@ -823,7 +823,9 @@ struct GoalPage: View {
       reveal: { target in
         if target.kind == "keyResult" { expandedOKRKeys.insert(target.key) }
         section = .overview
-        scrollTarget = target.id
+        // Include the summary heading and any warning about newer results.
+        let progress = target.kind == "summary" && target.key == "progress"
+        scrollTarget = progress ? OKRBoard.summaryAnchor : target.id
       },
       reply: {
         okrDraft = nil

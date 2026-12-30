@@ -26,7 +26,7 @@ struct EntryTime: View {
   var body: some View {
     Text(formatTimestamp(Date(timeIntervalSince1970: created), today: today))
       .monospacedDigit()
-      .lineLimit(1)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -127,7 +127,8 @@ struct AuthorMark: View {
     Group {
       if isPerson {
         Image(systemName: "person")
-          .font(.caption2.weight(.medium))
+          .resizable().scaledToFit().fontWeight(.medium)
+          .frame(width: 14, height: 14)
           .foregroundStyle(.ink)
           .frame(width: Deernova.iconSizeLg, height: Deernova.iconSizeLg)
           .background(.fillSelected, in: Circle())
@@ -372,6 +373,45 @@ struct CommentThread: View {
   private func change(_ action: String, _ item: Entry) {
     board.action("/comments/" + action, ["id": goal.id, "comment": item.id])
   }
+
+  private func messageHeader(_ item: Entry) -> some View {
+    let author = Text(agentDisplayName(item.author))
+      .font(.footnote.weight(.medium)).foregroundStyle(.ink)
+    let time = EntryTime(created: item.created).font(.caption).foregroundStyle(.inkTertiary)
+    let action = Group {
+      if item.id == root.id && !goal.isArchived {
+        Button {
+          change(closed ? "reopen" : "resolve", root)
+        } label: {
+          Image(systemName: closed ? "arrow.uturn.backward" : "checkmark")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.inkTertiary)
+            .frame(minWidth: 32, minHeight: 22)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(closed ? tr("重新打开讨论") : tr("解决讨论"))
+        .disabled(board.working)
+      }
+    }
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        author
+        time
+        Spacer(minLength: 0)
+        action
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 6) {
+          author
+          Spacer(minLength: 0)
+          action
+        }
+        time
+      }
+    }
+    .frame(minHeight: 22)
+  }
+
   private func attachedRuns(for messages: [Entry]) -> [String: ExecutionTurn] {
     var result: [String: ExecutionTurn] = [:]
     for i in messages.indices {
@@ -423,26 +463,7 @@ struct CommentThread: View {
             AuthorMark(name: item.author)
               .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 6) {
-                Text(agentDisplayName(item.author))
-                  .font(.footnote.weight(.medium)).foregroundStyle(.ink)
-                EntryTime(created: item.created).font(.caption).foregroundStyle(.inkTertiary)
-                Spacer(minLength: 0)
-                if item.id == root.id && !goal.isArchived {
-                  Button {
-                    change(closed ? "reopen" : "resolve", root)
-                  } label: {
-                    Image(systemName: closed ? "arrow.uturn.backward" : "checkmark")
-                      .font(.caption.weight(.medium))
-                      .foregroundStyle(.inkTertiary)
-                      .frame(width: 32, height: 22)
-                      .contentShape(.rect)
-                  }
-                  .accessibilityLabel(closed ? tr("重新打开讨论") : tr("解决讨论"))
-                  .disabled(board.working)
-                }
-              }
-              .frame(minHeight: 22)
+              messageHeader(item)
               if !item.body.isEmpty {
                 CollapsibleContent(lineLimit: 5) {
                   ReportText(bodyText: item.body).font(.callout).textSelection(.enabled)

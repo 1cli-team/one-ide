@@ -466,7 +466,16 @@ struct GoalPage: View {
   }
 
   private func goalHeader(visibleCount: Int, openCommentsCount: Int) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
+    // The tabs share one scroll view. Only manual switches start at the top.
+    let selection = Binding(
+      get: { section },
+      set: { next in
+        guard next != section else { return }
+        section = next
+        scrollTarget = "goal-top"
+      }
+    )
+    return VStack(alignment: .leading, spacing: 0) {
       if !compactHeader {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: Deernova.space2) {
@@ -489,11 +498,11 @@ struct GoalPage: View {
         UnderlineTab(.comments, title: tr("评论"), count: openCommentsCount),
       ]
       ViewThatFits(in: .horizontal) {
-        UnderlineTabBar(items: items, selection: $section)
+        UnderlineTabBar(items: items, selection: selection)
           .fixedSize(horizontal: true, vertical: false)
         // Keep the pinned header to one row when three full labels would obscure the board.
         Menu {
-          Picker(tr("概览"), selection: $section) {
+          Picker(tr("概览"), selection: selection) {
             ForEach(items) { item in
               if let count = item.count, count > 0 {
                 Text("\(item.title) \(count)").tag(item.value)

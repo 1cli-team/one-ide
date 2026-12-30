@@ -12,16 +12,37 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import org.json.JSONException;
 import org.json.JSONObject;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** One paired desktop. Neither the token nor the certificate pin enters WebView storage. */
 final class PairingStore {
     private static final String ALIAS = "one-ide-pairing";
+    private static PairingStore instance;
     private final SharedPreferences preferences;
 
-    PairingStore(Context context) {
+    // Serialize updates even when an old activity is finishing a request.
+    static synchronized PairingStore get(Context context) {
+        if (instance == null) instance = new PairingStore(context.getApplicationContext());
+        return instance;
+    }
+
+    private PairingStore(Context context) {
         preferences = context.getSharedPreferences(ALIAS, Context.MODE_PRIVATE);
+    }
+
+    // This is also the complete record kept after revocation.
+    static JSONObject details(JSONObject saved) throws JSONException {
+        return new JSONObject().put("address", saved.getString("address"))
+                .put("pairingRef", saved.opt("pairingRef"))
+                .put("revoked", saved.optBoolean("revoked"));
+    }
+
+    synchronized void revoke(Desktop source) throws Exception {
+        JSONObject saved = load();
+        if (saved == null || !source.matches(saved)) return;
+        save(details(saved).put("revoked", true));
     }
 
     synchronized JSONObject load() throws Exception {

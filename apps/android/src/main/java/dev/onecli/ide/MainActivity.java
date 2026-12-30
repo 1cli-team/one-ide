@@ -92,7 +92,7 @@ public final class MainActivity extends ComponentActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new PairingStore(this);
+        store = PairingStore.get(this);
         web = new WebView(this);
         FrameLayout container = new FrameLayout(this);
         container.addView(web);
@@ -182,9 +182,8 @@ public final class MainActivity extends ComponentActivity {
     // Expose only the fields the phone can compare with the desktop while offline.
     private JSONObject connect(JSONObject saved) throws Exception {
         if (saved == null) return null;
-        desktop = new Desktop(saved);
-        return new JSONObject().put("address", saved.getString("address"))
-                .put("pairingRef", saved.opt("pairingRef"));
+        desktop = saved.optBoolean("revoked") ? null : new Desktop(saved);
+        return PairingStore.details(saved);
     }
 
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
@@ -256,6 +255,13 @@ public final class MainActivity extends ComponentActivity {
                             }
                         } else {
                             result = source.request(path, input.optString("body", null));
+                        }
+                        if (result.getInt("status") == 401) {
+                            try {
+                                store.revoke(source);
+                            } catch (Exception ignored) {
+                                // Even if storage fails, deliver the revocation to the current UI.
+                            }
                         }
                         if (source != desktop) throw new IllegalStateException();
                         reply.send(result, null);

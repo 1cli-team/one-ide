@@ -482,11 +482,21 @@ func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Req
 // applying a phone action. Desktop and MCP credentials never grant phone access.
 func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAccess {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil
+	}
 	digest := sha256.Sum256([]byte(token))
 	var phone mobileAccess
 	const query = "SELECT " + mobileAccessColumns + " FROM mobile_devices WHERE digest=?"
-	if !ok || a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.PairingRef, &phone.Root, &phone.Commands) != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	err := a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.PairingRef, &phone.Root, &phone.Commands)
+	if err != nil {
+		// Phones treat a 401 as permanent revocation. A failed lookup is retryable.
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		} else {
+			http.Error(w, "device lookup unavailable", http.StatusServiceUnavailable)
+		}
 		return nil
 	}
 	switch r.Method + " " + r.URL.Path {

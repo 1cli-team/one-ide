@@ -537,6 +537,7 @@
     "配对信息已失效，请在电脑上重新生成。": "Pairing details expired. Generate a new code on your computer.",
     "配对信息已失效，请使用电脑上的最新配对码或重新生成。": "This code is no longer valid. Use the latest code on your computer or generate a new one.",
     "访问已撤销，请移除此电脑并重新配对。": "Access revoked. Remove this computer and pair again.",
+    "电脑暂时无法核对设备授权，请稍后重试。": "Your computer couldn’t check device access. Try again shortly.",
     "电脑已撤销访问。移除本机保存的连接后即可重新配对。": "Access has already been revoked. Remove the saved connection from this phone to pair again.",
     "请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。": "Check access in Settings → Phone on your computer and update the desktop app.",
     "电脑未接受请求，请检查连接和权限。": "Request declined. Check the connection and permissions.",

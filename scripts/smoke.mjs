@@ -419,6 +419,13 @@ async function pairFromCamera(exchange, lanAddress) {
       (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
     );
   }
+  async function checkSavedComputer(device, address) {
+    await checkPairingID(device);
+    await waitForControl(
+      "saved desktop address",
+      (node) => node.includes('package="' + pkg + '"') && node.includes("https://" + address),
+    );
+  }
   async function openPhoneAccess(device) {
     tap(await control("设置"));
     await appText(appName() + " " + hostedVersion());
@@ -674,11 +681,7 @@ async function pairFromCamera(exchange, lanAddress) {
       start();
       await control("已配对的电脑");
       await appText(appName() + " " + hostedVersion());
-      await checkPairingID(preview);
-      await waitForControl(
-        "saved desktop address",
-        (node) => node.includes('package="' + pkg + '"') && node.includes("https://" + address),
-      );
+      await checkSavedComputer(preview, address);
       await control("重试连接");
       tap(await control("移除此电脑", true));
       await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
@@ -759,6 +762,14 @@ async function pairFromCamera(exchange, lanAddress) {
     await request("/mobile/revoke", { id: debug.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     await checkPairingID(debug);
+    // A confirmed revocation must survive a cold start even when the desktop
+    // cannot reply. An ordinary offline restart above still offers Retry.
+    shell("am", "force-stop", pkg);
+    await request("/mobile/stop", {});
+    start();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkSavedComputer(debug, address);
+    console.log("Android retained the revocation, address and pairing ID after an offline restart");
     tap(await control("移除此电脑", true));
     await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     back();
@@ -769,6 +780,7 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("移除此电脑", true));
     await control("扫码连接电脑");
     shell("am", "force-stop", pkg);
+    await request("/mobile/start", { path: address });
     start();
     const replacement = await pairDebugApp(preview);
     assert.notEqual(replacement.id, debug.id);
@@ -777,11 +789,28 @@ async function pairFromCamera(exchange, lanAddress) {
 
     shell("am", "force-stop", pkg);
     pkg = previewId;
-    start();
+    // Make only this temporary device's permission unreadable. The desktop
+    // must withhold access without telling the preview to discard its pairing.
+    const store = new DatabaseSync(join(home, "one-ide.db"));
+    try {
+      const changed = store.prepare("UPDATE mobile_devices SET commands=2 WHERE id=? AND commands=1");
+      assert.equal(changed.run(preview.id).changes, 1);
+    } finally {
+      store.close();
+    }
+    try {
+      start();
+      await control("电脑暂时无法核对设备授权，请稍后重试。");
+      await checkSavedComputer(preview, address);
+      await control("重试连接");
+    } finally {
+      await request("/mobile/access", { id: preview.id, commands: true });
+    }
     await checkWelcomeFolder(preview, nextRoot);
     await openPhoneAccess(preview);
     await checkGrantedFolder(nextRoot);
     back();
+    console.log("Android recovered the same pairing after the desktop returned 503 for unreadable access");
     console.log("Android preview retained its own share and command access after the other phone re-paired");
 
     tap(await control("新建项目"));

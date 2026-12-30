@@ -8,12 +8,12 @@ import mark from "../one.svg";
 import { send } from "./bridge";
 import "./phone.css";
 
-type Computer = { address: string; pairingRef?: string };
+type Computer = { address: string; pairingRef?: string; revoked?: boolean };
 const ComputerContext = createContext<Computer | null>(null);
 // Pairing identity survives a failed workspace refresh. Its grants need a live snapshot.
 export const PhoneAccessIssue = createContext<string | undefined>(undefined);
 
-function ComputerDetails({ address, pairingRef, revoked }: Computer & { revoked?: boolean }) {
+function ComputerDetails({ address, pairingRef, revoked }: Computer) {
 	return (
 		<div className="pairedComputer">
 			{!revoked && <h3>{tr("已配对的电脑")}</h3>}
@@ -81,7 +81,6 @@ export function PhoneAccess({
 export function PhoneSession({ children }: { children: ReactNode }) {
 	useLanguage();
 	const [computer, setComputer] = useState<Computer | null>();
-	const [revoked, setRevoked] = useState(false);
 	const [name, setName] = useState("Android");
 	const [paste, setPaste] = useState(false);
 	const [code, setCode] = useState("");
@@ -97,8 +96,8 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 		function reset(event: Event) {
 			client.clear();
 			localStorage.removeItem("project");
-			setRevoked(event.type === "revoked");
 			if (event.type === "forgotten") setComputer(null);
+			else setComputer((current) => current && { ...current, revoked: true });
 		}
 		window.addEventListener("forgotten", reset);
 		window.addEventListener("revoked", reset);
@@ -150,7 +149,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				<Loader />
 			</div>
 		);
-	if (computer && !revoked)
+	if (computer && !computer.revoked)
 		return <ComputerContext.Provider value={computer}>{children}</ComputerContext.Provider>;
 	return (
 		<main className="phonePair scroll">
@@ -165,7 +164,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				<AppBuild heading />
 				{computer ? (
 					<>
-						<ComputerDetails {...computer} revoked />
+						<ComputerDetails {...computer} />
 						<p>{tr("访问已撤销，请移除此电脑并重新配对。")}</p>
 						<ForgetComputer revoked />
 					</>

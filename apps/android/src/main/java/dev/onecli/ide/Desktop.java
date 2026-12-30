@@ -56,6 +56,11 @@ final class Desktop implements AutoCloseable {
         writes = reads.newBuilder().retryOnConnectionFailure(false).build();
     }
 
+    // A late 401 must never invalidate a newer pairing at the same address.
+    boolean matches(JSONObject saved) {
+        return !token.isEmpty() && token.equals(saved.optString("token"));
+    }
+
     static final class PairingUnavailable extends IOException {
         final String address;
 

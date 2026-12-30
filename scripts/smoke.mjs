@@ -874,14 +874,17 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       if ($child) { $folder = [PropertyCondition]::new([AutomationElement]::NameProperty, $child) }
       $selected = $false
+      $pending = [IntPtr]::Zero
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
         Start-Sleep -Milliseconds 200
+        if ($pending -ne [IntPtr]::Zero -and ![Smoke.FolderPicker]::IsWindowVisible($pending)) { return }
         $dialog = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $match)
         if (!$dialog) { $dialog = $owner.FindFirst([TreeScope]::Descendants, $match) }
         if (!$dialog) { continue }
         $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
         if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
+        if ($pending -ne [IntPtr]::Zero -and $handle -ne $pending) { throw 'Folder picker changed' }
         $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
         if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) { continue }
         if ([AutomationElement]::FromHandle($ok).Current.Name -ne 'Select Folder') {
@@ -903,11 +906,18 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
           throw 'Windows did not accept the folder confirmation'
         }
+        # The initial path entry may leave the picker open. Recheck the
+        # same dialog, button and full path before one more confirmation.
+        $retry = $path -and $pending -eq [IntPtr]::Zero
+        $pending = $handle
+        $settled = [DateTime]::UtcNow.AddSeconds(2)
         while ([Smoke.FolderPicker]::IsWindowVisible($handle)) {
           if ([DateTime]::UtcNow -ge $deadline) { throw "$action folder dialog stayed open after confirmation" }
+          if ($retry -and [DateTime]::UtcNow -ge $settled) { break }
           Start-Sleep -Milliseconds 100
         }
-        return
+        if (![Smoke.FolderPicker]::IsWindowVisible($handle)) { return }
+        Write-Output 'Windows kept the first folder picker open, rechecking the path'
       } while ([DateTime]::UtcNow -lt $deadline)
       if (!$dialog) { throw 'Missing Windows folder picker for the paired phone' }
       if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) {

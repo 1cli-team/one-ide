@@ -23,14 +23,12 @@ struct OKRBoard: View {
     let pending = unfinished?.turn != lastSummary?.0 ? unfinished : nil
     if let failures = goal.okr?.recentFailures {
       notice(
-        Text(failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count))
-          .fontWeight(.medium).monospacedDigit().foregroundStyle(.ink),
-        turn: failures.turn, preview: pending?.turn == failures.turn ? pending : nil)
+        failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count),
+        turn: failures.turn, failure: true, preview: pending?.turn == failures.turn ? pending : nil)
     }
     if let pending, pending.turn != goal.okr?.recentFailures?.turn {
       notice(
-        Text(pending.status == "interrupted" ? tr("中断前的记录") : tr("失败前的记录"))
-          .foregroundStyle(.inkSecondary),
+        pending.status == "interrupted" ? tr("中断前的记录") : tr("失败前的记录"),
         turn: pending.turn, preview: pending)
     }
     if let summary = goal.okr?.summary {
@@ -87,12 +85,15 @@ struct OKRBoard: View {
     }
   }
 
-  @ViewBuilder private func notice(_ title: Text, turn: Int, preview: GoalOKR.UnfinishedTurn?)
-    -> some View
-  {
+  @ViewBuilder private func notice(
+    _ title: String, turn: Int, failure: Bool = false, preview: GoalOKR.UnfinishedTurn?
+  ) -> some View {
     let heading = HStack(spacing: Deernova.space2) {
-      title.font(.footnote)
+      Text(title).font(.footnote.weight(failure ? .medium : .regular))
+        .monospacedDigit().foregroundStyle(failure ? Color.ink : Color.inkSecondary)
+        .accessibilityHidden(turns.contains { $0.turn == turn })
       source(turn).fixedSize()
+        .accessibilityLabel(tr("%@，来源第 %@ 轮", title, turn))
     }
     if let last = preview?.events.last {
       let detail = Text(last.text).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)

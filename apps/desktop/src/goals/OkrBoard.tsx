@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { Entry, ExecutionTurn, Goal, KeyResult, OkrTarget } from "../api";
 import { language, tr } from "../i18n";
 import { Action } from "../ui";
@@ -77,7 +78,9 @@ export function OkrBoard({
 	const results = board?.keyResults ?? [];
 	const risk = results.filter((r) => r.status === "at_risk").length;
 	const met = results.filter((r) => r.status === "achieved").length;
-	const source = (number: number, key = "summary") => {
+	const summaryTitle = board?.summaryNeedsReview ? tr("上次摘要") : tr("当前现状");
+	const source = (number: number, key: string, subject?: string) => {
+		const label = subject ? tr("%@，来源第 %@ 轮", subject, number) : tr("第 %@ 轮", number);
 		const t = turns.find((t) => t.turn === number);
 		const id = "okr-source-" + key;
 		return (
@@ -86,8 +89,8 @@ export function OkrBoard({
 					id={id}
 					type="button"
 					className="okrSource"
-					title={tr("第 %@ 轮", number)}
-					aria-label={tr("第 %@ 轮", number)}
+					title={label}
+					aria-label={label}
 					onClick={() => view(t.id, id)}
 				>
 					#{number}
@@ -107,47 +110,83 @@ export function OkrBoard({
 			/>
 		);
 	};
+	const resultList = results.length > 0 && (
+		<Fragment key="results">
+			<div className="okrHeading">
+				<h2 tabIndex={-1}>{tr("关键结果")}</h2>
+				<span>{tr("%@ 项有风险", risk)}</span>
+				<span>{tr("%@ 项已达标", met)}</span>
+			</div>
+			{results.map((r, index) => {
+				const repeated = results.some(
+					(other) =>
+						other.turn === r.turn && other.description === r.description && other.key !== r.key,
+				);
+				const subject = repeated ? tr("关键结果 %@，%@", index + 1, r.description) : r.description;
+				const target = resultTarget(r);
+				return (
+					<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
+						<span className="okrStatus" data-result={r.status}>
+							{tr(statuses[r.status])}
+						</span>
+						<span className="okrDescription">{r.description}</span>
+						<span className="okrMeasure">{measurement(r)}</span>
+						{source(r.turn, "result-" + r.key, subject)}
+						{discuss(target)}
+					</div>
+				);
+			})}
+		</Fragment>
+	);
 	const previous = !summary && !results.length ? latestSummary(turns) : undefined;
 	const unfinished = board?.unfinishedTurn;
 	const pending = unfinished?.turn !== previous?.turn ? unfinished : undefined;
 	if (!summary && !results.length && !previous && !failures && !pending) return null;
+	const notice = (turn: number, key: "failure" | "unfinished", title: string, preview?: string) => {
+		const link = source(turn, key, title);
+		return (
+			<div className="okrHeading">
+				<span className={key === "failure" ? "okrFailure" : undefined} aria-hidden={!!link}>
+					{title}
+				</span>
+				{link}
+				{preview && <span className="clip">{preview}</span>}
+			</div>
+		);
+	};
 	return (
 		<section className="okrBoard">
-			{failures && (
-				<div className="okrHeading">
-					<span className="okrFailure">
-						{failures.count === 1
-							? tr("最近一次推进失败")
-							: tr("连续 %@ 轮推进失败", failures.count)}
-					</span>
-					{source(failures.turn, "failure")}
-					{pending?.turn === failures.turn && (
-						<span className="clip">{pending.events.at(-1)?.text}</span>
-					)}
-				</div>
-			)}
-			{pending && pending.turn !== failures?.turn && (
-				<div className="okrHeading">
-					<span>{pending.status === "interrupted" ? tr("中断前的记录") : tr("失败前的记录")}</span>
-					{source(pending.turn, "unfinished")}
-					<span className="clip">{pending.events.at(-1)?.text}</span>
-				</div>
-			)}
+			{failures &&
+				notice(
+					failures.turn,
+					"failure",
+					failures.count === 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count),
+					pending?.turn === failures.turn ? pending.events.at(-1)?.text : undefined,
+				)}
+			{pending &&
+				pending.turn !== failures?.turn &&
+				notice(
+					pending.turn,
+					"unfinished",
+					pending.status === "interrupted" ? tr("中断前的记录") : tr("失败前的记录"),
+					pending.events.at(-1)?.text,
+				)}
 			{previous && (
 				<>
 					<div className="okrHeading">
-						<h2>{tr("最近一次总结")}</h2>
-						{source(previous.turn)}
+						<h2 tabIndex={-1}>{tr("最近一次总结")}</h2>
+						{source(previous.turn, "legacy", tr("最近一次总结"))}
 					</div>
 					<p>{previous.text}</p>
 				</>
 			)}
+			{board?.summaryNeedsReview && resultList}
 			{summary && (
 				<>
 					<div className="okrHeading">
-						<h2>{board.summaryNeedsReview ? tr("上次摘要") : tr("当前现状")}</h2>
+						<h2 tabIndex={-1}>{summaryTitle}</h2>
 						{board.summaryNeedsReview && <span>{tr("关键结果有更新")}</span>}
-						{source(summary.turn)}
+						{source(summary.turn, "summary", summaryTitle)}
 					</div>
 					{(["progress", "decision", "nextFocus"] as const).map((key) => {
 						const text = summary[key];
@@ -166,29 +205,7 @@ export function OkrBoard({
 					})}
 				</>
 			)}
-			{!!results.length && (
-				<>
-					<div className="okrHeading">
-						<h2>{tr("关键结果")}</h2>
-						<span>{tr("%@ 项有风险", risk)}</span>
-						<span>{tr("%@ 项已达标", met)}</span>
-					</div>
-					{results.map((r) => {
-						const target = resultTarget(r);
-						return (
-							<div key={r.key} id={anchorId(target)} className="okrResult" tabIndex={-1}>
-								<span className="okrStatus" data-result={r.status}>
-									{tr(statuses[r.status])}
-								</span>
-								<span className="okrDescription">{r.description}</span>
-								<span className="okrMeasure">{measurement(r)}</span>
-								{source(r.turn, "result-" + r.key)}
-								{discuss(target)}
-							</div>
-						);
-					})}
-				</>
-			)}
+			{!board?.summaryNeedsReview && resultList}
 		</section>
 	);
 }

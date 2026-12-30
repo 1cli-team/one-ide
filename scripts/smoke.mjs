@@ -829,13 +829,28 @@ async function openPhoneSettings(device, secondRoot, port) {
             $selection.Select()
             break
           }
-          foreach ($button in $dialog.FindAll([TreeScope]::Descendants, $confirm)) {
-            $invoke = $null
-            if ($button.Current.IsEnabled -and $button.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
-              $invoke.Invoke()
-              return
-            }
+          $button = $dialog.FindFirst([TreeScope]::Descendants, $confirm)
+          if (!$button -or !$button.Current.IsEnabled) { continue }
+          $invoke = $null
+          if ($button.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
+            $invoke.Invoke()
+            return
           }
+          # The hosted shell also exposes Select Folder as a pane with no
+          # InvokePattern. Send IDOK to this dialog only, independent of focus.
+          Add-Type -Namespace Smoke -Name FolderPicker -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+[DllImport("user32.dll")]
+public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr command, IntPtr control);
+'@
+          $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
+          if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
+          $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
+          if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
+            throw 'Windows did not accept the folder confirmation'
+          }
+          return
         }
       } while ([DateTime]::UtcNow -lt $deadline)
       # Only report control types and supported actions, never dialog contents.

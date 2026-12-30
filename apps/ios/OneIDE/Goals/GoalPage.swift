@@ -306,7 +306,9 @@ struct GoalPage: View {
         let current = LocalDay()
         if today != current { today = current }
         do {
-          try await Task.sleep(for: .seconds(max(0, current.end.timeIntervalSinceNow)))
+          // Keep the midnight refresh prompt even after a long foreground session.
+          let remaining = max(0, current.end.timeIntervalSinceNow)
+          try await Task.sleep(for: .seconds(remaining), tolerance: .seconds(1))
         } catch { return }
       }
     }

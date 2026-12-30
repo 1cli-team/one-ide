@@ -403,6 +403,14 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
+  async function backgroundApp() {
+    shell("input", "keyevent", "KEYCODE_HOME");
+    await waitForControl("Android home", (node, tree) =>
+      node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
+    );
+  }
+  const resumeApp = () =>
+    shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
   async function showInvitation(png) {
     png ??= (await request("/mobile/invite", {})).png;
     assert.equal(await exchange("frame:" + png), "ready");
@@ -466,7 +474,6 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.equal(offline.address, lanAddress);
       assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
-      await control("连接中断，正在重连…");
       await check();
     } finally {
       updatePhoneAddress("add");
@@ -497,10 +504,10 @@ async function pairFromCamera(exchange, lanAddress) {
       ([item]) => item.includes('="' + label + '"') && item.includes('enabled="' + enabled + '"'),
     );
   }
+  const checkingAccess = english.messages["正在核对目录和命令权限…"];
+  const offlineAccess = english.messages["连接中断，重连后将重新核对目录和命令权限。"];
   async function checkPendingAccess(root, { checking = false, draft } = {}) {
-    const notice = english.messages[
-      checking ? "正在核对目录和命令权限…" : "连接中断，重连后将重新核对目录和命令权限。"
-    ];
+    const notice = checking ? checkingAccess : offlineAccess;
     await waitForControl(
       checking ? "checking folder and command access" : "offline folder and command access",
       (node, tree) =>
@@ -686,6 +693,7 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android matched the desktop pairing ID and showed live folder and command grants");
     await request("/mobile/invite", {});
     const online = await whileDisconnected(async () => {
+      await control("连接中断，正在重连…");
       await checkPendingAccess(root);
       await checkPairingID(preview);
       await openPhoneAccess(preview);
@@ -850,13 +858,10 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android kept the draft through a disconnect and confirmed folder removal on reconnect");
     await request("/mobile/access", { id: preview.id, root: nextRoot });
     await appText(join(nextRoot, folder));
-    shell("input", "keyevent", "KEYCODE_HOME");
-    await waitForControl("Android home", (node, tree) =>
-      node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
-    );
+    await backgroundApp();
     await request("/mobile/access", { id: preview.id, root });
     await delaySnapshot(async () => {
-      shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
+      resumeApp();
       await checkPendingAccess(nextRoot, { checking: true, draft });
     });
     await control("电脑已更换共享目录，请重新选择");
@@ -943,26 +948,30 @@ async function pairFromCamera(exchange, lanAddress) {
 
     // An open project has its own workspace picker. Creating a folder in it
     // must not also submit the filled-in goal behind the picker.
-    tap(await control("新建目标", true));
-    tap(await waitForControl("goal name", textInput, { stable: true }));
-    shell("input", "text", "draftgoal");
-    shell("input", "keyevent", "KEYCODE_TAB");
-    shell("input", "text", "draftprompt");
+    async function enterGoalDraft() {
+      tap(await control("新建目标", true));
+      tap(await waitForControl("goal name", textInput, { stable: true }));
+      shell("input", "text", "draftgoal");
+      shell("input", "keyevent", "KEYCODE_TAB");
+      shell("input", "text", "draftprompt");
+    }
     const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
-    const draftWorkspace = (path, ready = true) =>
+    const draftWorkspace = (path, notice) =>
       waitForControl(
-        ready ? "workspace with unsaved goal and prompt" : "paused goal draft",
+        notice || "workspace with unsaved goal and prompt",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes('="' + workspaceLabel(path) + '"') &&
-          node.includes('enabled="' + ready + '"') &&
-          controlEnabled(tree, english.messages["保存目标"], ready) &&
-          (ready || tree.includes(english.messages["可继续编辑，草稿不会自动提交。"])) &&
+          node.includes('enabled="' + !notice + '"') &&
+          controlEnabled(tree, english.messages["保存目标"], !notice) &&
+          (!notice || (tree.includes(notice) &&
+            tree.includes(english.messages["可继续编辑，草稿不会自动提交。"]))) &&
           tree.includes("draftgoal") &&
           tree.includes("draftprompt") &&
           !tree.includes("draftgoaldraftprompt"),
-        { stable: true },
+        { stable: !notice },
       );
+    await enterGoalDraft();
     tap(await draftWorkspace(created));
     tap(await control("新建文件夹", true));
     tap(await waitForControl("folder name", textInput, { stable: true }));
@@ -986,32 +995,50 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android reopened the selected workspace and kept the folder and goal draft on Back");
 
     await request("/mobile/stop", {});
-    await draftWorkspace(selected, false);
+    await draftWorkspace(selected, offlineAccess);
     await request("/mobile/start", { path: address });
     await draftWorkspace(selected);
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Reconnect submitted the draft");
     console.log("Android paused goal submission and workspace selection until reconnect without auto-saving");
+    await backgroundApp();
+    await delaySnapshot(async () => {
+      resumeApp();
+      await draftWorkspace(selected, checkingAccess);
+    });
+    await draftWorkspace(selected);
+    assert.equal((await request("/state?overview=1")).goals.length, 0, "Resume submitted the draft");
+    console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
     back();
     await control("这个项目还没有目标");
     tap(await control("目录与命令", true));
     await appText(notes, true);
     console.log("Android created and selected a workspace folder without saving the goal draft");
+    back();
+    await control("这个项目还没有目标");
+    await enterGoalDraft();
+    await draftWorkspace(created);
+    await backgroundApp();
     const remaining = await whileDisconnected(async () => {
       await request("/mobile/revoke", { id: preview.id });
-      await control("连接中断，正在重连…");
+      resumeApp();
+      await draftWorkspace(created, offlineAccess);
     });
     assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
     await waitForControl(
-      "revoked preview with no cached project",
+      "revoked preview with no cached project or goal draft",
       (node, tree) =>
         node.includes('package="' + pkg + '"') &&
         node.includes('="' + english.messages["访问已撤销，请移除此电脑并重新配对。"] + '"') &&
+        !tree.includes("draftgoal") &&
+        !tree.includes("draftprompt") &&
+        !tree.includes(english.messages["保存目标"]) &&
         !tree.includes(created) &&
         !tree.includes("one.manifest.toml") &&
         !tree.includes(notes),
     );
     await checkSavedComputer(preview, address);
-    console.log("Android preview cleared the workspace after reconnecting to an offline revocation");
+    assert.equal((await request("/state?overview=1")).goals.length, 0, "Revoked draft was submitted");
+    console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");

@@ -736,7 +736,7 @@ header small {
 	flex: 0 1 auto;
 	font: inherit;
 	color: var(--ink);
-	padding-inline: var(--space-1);
+	padding-inline: var(--gap-inline) var(--space-2);
 }
 .navigator > header,
 .first > header {
@@ -861,6 +861,13 @@ header small {
 	padding: 0;
 	color: var(--ink-secondary);
 	font: var(--type-caption);
+	--button-feedback: transparent;
+}
+@media (hover: hover) {
+	.goalInfoToggle:enabled:hover {
+		--button-feedback: transparent;
+		color: var(--ink);
+	}
 }
 .goalInfoToggle[aria-expanded="false"] .glyph,
 .turnDay:not([open]) > summary .glyph {
@@ -1309,10 +1316,12 @@ header small {
 	font-variant-numeric: tabular-nums;
 	color: var(--ink-tertiary);
 	height: var(--hit-min);
-	padding: 0 var(--space-1);
+	padding: 0 var(--gap-inline);
+	border-radius: var(--button-radius-sm);
 }
 .okrDiscuss {
 	height: var(--hit-min);
+	border-radius: var(--button-radius-sm);
 	color: var(--ink-tertiary);
 }
 .okrDiscuss.icon {
@@ -1320,7 +1329,7 @@ header small {
 	padding: 0;
 }
 .okrDiscuss.linked {
-	padding: 0 var(--space-1);
+	padding: 0 var(--gap-inline);
 	gap: var(--space-1);
 	font: var(--type-caption);
 	font-variant-numeric: tabular-nums;
@@ -1444,7 +1453,8 @@ header small {
 }
 .recordsFilter {
 	height: var(--hit-min);
-	padding: 0 var(--gap-inline);
+	padding: 0 var(--space-2) 0 var(--gap-inline);
+	border-radius: var(--button-radius-sm);
 	gap: var(--space-1);
 	font: var(--type-caption);
 	font-variant-numeric: tabular-nums;
@@ -1565,9 +1575,6 @@ header small {
 	.turnRow:hover + .turnRow::after {
 		border-color: transparent;
 	}
-}
-.turnRow:focus-visible {
-	background: var(--fill-hover);
 }
 .turnRow:active {
 	background: var(--fill-selected);
@@ -1967,6 +1974,12 @@ pre {
 	--button-feedback: transparent;
 	overflow-anchor: none;
 }
+@media (hover: hover) {
+	.commentFold:enabled:hover {
+		--button-feedback: transparent;
+		color: var(--ink);
+	}
+}
 .commentFold .glyph,
 .commentFold .glyph svg {
 	width: var(--icon-size-sm);
@@ -2044,7 +2057,8 @@ pre {
 }
 .delivery button {
 	height: var(--hit-min);
-	padding-inline: var(--gap-inline);
+	padding-inline: var(--button-padding-x-sm);
+	border-radius: var(--button-radius-sm);
 	font: var(--type-caption);
 }
 .replyHere {
@@ -2625,7 +2639,8 @@ footer {
 }
 .sessionBar button {
 	height: var(--button-height-sm);
-	padding-inline: var(--space-1);
+	padding-inline: var(--button-padding-x-sm);
+	border-radius: var(--button-radius-sm);
 	max-width: 100%;
 	font: var(--type-footnote);
 	gap: var(--space-1);
@@ -3608,7 +3623,7 @@ footer {
 }
 .folderLine {
 	height: 26px;
-	padding-inline: var(--space-1);
+	padding-inline: var(--space-1) var(--space-2);
 	margin: 0;
 	font: var(--type-footnote);
 	user-select: none;

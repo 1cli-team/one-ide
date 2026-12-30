@@ -34,6 +34,8 @@ struct OKRBoard: View {
   let comment: (OKRTarget) -> Void
 
   @Environment(\.dynamicTypeSize) private var typeSize
+  @Environment(\.verticalSizeClass) private var verticalSize
+  private var compactLargeText: Bool { typeSize.isAccessibilitySize && verticalSize == .compact }
   private var results: [GoalOKR.Result] { goal.okr?.keyResults ?? [] }
   private var needsReview: Bool {
     goal.okr?.summary != nil && goal.okr?.summaryNeedsReview == true
@@ -131,16 +133,26 @@ struct OKRBoard: View {
 
     let title = needsReview ? tr("上次摘要") : tr("当前现状")
     let wide = typeSize.isAccessibilitySize
+    // Keep the review warning on its own line, even on a short screen.
+    let inlineProgress = compactLargeText && !needsReview && !summary.progress.isEmpty
     return VStack(alignment: .leading, spacing: Deernova.space2) {
       VStack(alignment: .leading, spacing: Deernova.space1) {
-        HStack(spacing: Deernova.space2) {
-          Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
-          if needsReview && !wide {
-            tag(tr("关键结果有更新"), tone: .inkSecondary, background: .fillSelected, showsDot: false)
-          }
-          Spacer(minLength: 0)
-          if !wide {
-            source(summary.turn, subject: title, anchor: Self.summaryAnchor, compact: true)
+        if inlineProgress {
+          let label = Text(progressTarget.label).font(.caption.weight(.semibold))
+          Text("\(label)  \(summary.progress)")
+            .font(.subheadline).foregroundStyle(.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .id(progressTarget.id)
+        } else {
+          HStack(spacing: Deernova.space2) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
+            if needsReview && !wide {
+              tag(tr("关键结果有更新"), tone: .inkSecondary, background: .fillSelected, showsDot: false)
+            }
+            Spacer(minLength: 0)
+            if !wide {
+              source(summary.turn, subject: title, anchor: Self.summaryAnchor, compact: true)
+            }
           }
         }
         if needsReview && wide {
@@ -149,7 +161,7 @@ struct OKRBoard: View {
       }.id(Self.summaryAnchor)
         .background { readingPosition(Self.summaryAnchor) }
 
-      if showProgress {
+      if showProgress && !inlineProgress {
         HStack(alignment: .top, spacing: Deernova.space2) {
           VStack(alignment: .leading, spacing: Deernova.space1) {
             Text(summary.progress.isEmpty ? "—" : summary.progress)
@@ -394,12 +406,7 @@ struct OKRBoard: View {
                   .foregroundStyle(.inkSecondary)
                   .fixedSize(horizontal: false, vertical: true)
               } else {
-                VStack(alignment: .leading, spacing: Deernova.space1) {
-                  if !result.progress.isEmpty {
-                    metricLine(label: tr("当前"), value: result.progress)
-                  }
-                  metricLine(label: tr("目标值"), value: result.target)
-                }
+                measurementComparison(result)
               }
             }
 
@@ -498,15 +505,40 @@ struct OKRBoard: View {
     }
   }
 
+  private func measurementComparison(_ result: GoalOKR.Result) -> some View {
+    let current = metricLine(label: tr("当前"), value: result.progress)
+    let target = metricLine(label: tr("目标值"), value: result.target)
+    return ViewThatFits(in: .horizontal) {
+      if compactLargeText && !result.progress.isEmpty {
+        HStack(spacing: Deernova.space5) {
+          current
+          target
+        }
+      }
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        if !result.progress.isEmpty { current }
+        target
+      }
+    }
+  }
+
   private func metricLine(label: String, value: String) -> some View {
-    let layout =
-      typeSize.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: Deernova.space1))
-      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Deernova.gapInline))
-    return layout {
-      Text(label).font(.caption).foregroundStyle(.inkTertiary).fixedSize()
-      Text(value).font(.footnote).monospacedDigit().foregroundStyle(.inkSecondary)
-        .fixedSize(horizontal: false, vertical: true)
+    let title = Text(label).font(.caption).foregroundStyle(.inkTertiary).fixedSize()
+    let measurement = Text(value).font(.footnote).monospacedDigit().foregroundStyle(.inkSecondary)
+      .fixedSize(horizontal: false, vertical: true)
+    return ViewThatFits(in: .horizontal) {
+      if compactLargeText || !typeSize.isAccessibilitySize {
+        HStack(alignment: .firstTextBaseline, spacing: Deernova.gapInline) {
+          title
+          measurement
+        }
+      }
+      if typeSize.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: Deernova.space1) {
+          title
+          measurement
+        }
+      }
     }
   }
 

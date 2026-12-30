@@ -48,6 +48,8 @@
 
 POST /mobile/access 按设备 id 独立更新 root 或 commands，省略的项保持原值。新增设备默认为空目录和关闭命令。手机 GET /state 返回当前设备的 mobile 权限。GET /projects/folders 和 POST /projects/{create,open} 的 path 相对 root，拒绝越界和符号链接。创建前校验模板 ID。commands 控制已打开项目的 tasks、run、stop 和 runs 接口，输出在内存中每条命令保留最后 32 KiB。这两项权限不限制 Agent 自身的工作区权限。
 
+POST /projects/folders/create 在指定的父目录内新建一级文件夹。未传 project 时，服务端会核对手机的共享目录，读取请求期间更换授权会拒绝本次创建。传入 project 时，父目录相对于已打开的项目，独立于共享目录。两种操作都会在读取请求后重新核对设备访问权限。
+
 工作区状态通过 GET /state 查询，GET /events 只发送变更通知。写操作使用带 Bearer 认证的 POST 请求。没有独立的任务队列或运行历史表。Agent 安装状态从应用私有目录读取。
 
 目标暂停时，服务立即解除目标与会话的绑定，继续跟踪适配器进程直到退出。卸载或更新 Agent 前会等待该 Agent 的适配器及选项探测进程退出，超过两秒则保留原安装并提示稍后重试，避免 Windows 上删除仍在使用的文件。桌面退出时也会回收已暂停的适配器。

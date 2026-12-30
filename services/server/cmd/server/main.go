@@ -583,17 +583,20 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 			if current == nil {
 				return
 			}
-			if r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create" {
-				// Even older clients without expectedRoot must not switch
-				// directories in the middle of an open or create request.
-				if phone.Root != current.Root {
-					err = errMobileRootChanged
-				} else {
-					req.Path, err = current.projectPath(req.Path, req.ExpectedRoot)
-				}
+			// An older phone may omit expectedRoot. Don't redirect a pending
+			// write into a new share. An open project's own tree is independent.
+			projectWrite := r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create"
+			sharedFolder := r.URL.Path == "/projects/folders/create" && req.Project == ""
+			if (projectWrite || sharedFolder) && phone.Root != current.Root {
+				err = errMobileRootChanged
+			} else if projectWrite {
+				req.Path, err = current.projectPath(req.Path, req.ExpectedRoot)
 			}
+			phone = current
 		}
-		if err == nil {
+		if err == nil && r.URL.Path == "/projects/folders/create" {
+			data, err = a.createFolder(phone, req.input)
+		} else if err == nil {
 			data, err = a.change(r.Context(), r.URL.Path, req.input)
 			if err == nil && r.URL.Path != "/agents/options" {
 				a.notify()
@@ -609,20 +612,20 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 }
 
 type input struct {
-	OKRTarget                                                                                  *okrTarget
-	Thread, Comment                                                                            string
-	Quote                                                                                      string
-	QuoteStart                                                                                 *int
-	Commands                                                                                   *bool
-	ReplaceAddress                                                                             string
-	ExpectedRoot                                                                               string
-	Root                                                                                       *string
-	Execution                                                                                  *execution
-	Attachments                                                                                []fileUpload
-	KeepAttachments                                                                            *[]string
-	ID, Project, Path, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
-	Minutes                                                                                    int
-	Send                                                                                       bool
+	OKRTarget                                                                                        *okrTarget
+	Thread, Comment                                                                                  string
+	Quote                                                                                            string
+	QuoteStart                                                                                       *int
+	Commands                                                                                         *bool
+	ReplaceAddress                                                                                   string
+	ExpectedRoot                                                                                     string
+	Root                                                                                             *string
+	Execution                                                                                        *execution
+	Attachments                                                                                      []fileUpload
+	KeepAttachments                                                                                  *[]string
+	ID, Project, Path, Name, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
+	Minutes                                                                                          int
+	Send                                                                                             bool
 }
 
 func one(ctx context.Context, dir string, args ...string) (any, error) {

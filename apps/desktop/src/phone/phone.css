@@ -37,6 +37,13 @@
 .phoneFolders .scroll {
 	max-height: 48dvh;
 }
+.phoneNewFolder {
+	display: grid;
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	margin-top: var(--space-2);
+	border-top: var(--edge);
+}
 .phoneStatus {
 	height: 100dvh;
 	justify-content: safe center;

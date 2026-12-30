@@ -6,9 +6,14 @@ struct ProjectStructure: View {
   let allowed: Bool
   @State private var files: [FileItem]?
   @State private var fileError: String?
+  @State private var creatingFolder = false
+  @State private var newFolderName = ""
+  @State private var creating = false
+  @State private var createError: String?
   @State private var terminal = Commands()
   @State private var log: Command?
   @Environment(\.scenePhase) private var phase
+  private struct CreatedFolder: Decodable { let name, path: String }
   var body: some View {
     List {
       if allowed {
@@ -40,7 +45,10 @@ struct ProjectStructure: View {
           Text(tr("运行命令需在电脑端「手机连接」中授权。")).font(.footnote).foregroundStyle(.inkSecondary)
         }
       }
-      Section(tr("项目目录")) {
+      Section {
+        if let createError {
+          Text(createError).font(.footnote).foregroundStyle(.danger)
+        }
         if let fileError {
           RetryRow(message: fileError) { await loadFiles() }
         } else if let files {
@@ -63,6 +71,22 @@ struct ProjectStructure: View {
           }.workRow()
         } else {
           LoadingRows()
+        }
+      } header: {
+        HStack {
+          Text(tr("项目目录"))
+          Spacer(minLength: 0)
+          Button {
+            newFolderName = ""
+            createError = nil
+            creatingFolder = true
+          } label: {
+            Image(systemName: "folder.badge.plus").font(.footnote)
+              .foregroundStyle(.inkSecondary)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(tr("新建文件夹"))
+          .disabled(files == nil || fileError != nil || creating)
         }
       }
     }.workspaceList()
@@ -95,6 +119,29 @@ struct ProjectStructure: View {
             }
         }
       }
+      .alert(tr("新建文件夹"), isPresented: $creatingFolder) {
+        TextField(tr("文件夹名称"), text: $newFolderName)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        Button(tr("取消"), role: .cancel) {}
+        Button(tr("创建")) { createFolder() }
+      }
+  }
+  func createFolder() {
+    let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    creating = true
+    createError = nil
+    Task {
+      defer { creating = false }
+      do {
+        let _: CreatedFolder = try await board.api.post(
+          "/projects/folders/create", body: ["project": project.id, "path": "", "name": trimmed])
+        await loadFiles()
+      } catch {
+        if !Task.isCancelled { createError = error.localizedDescription }
+      }
+    }
   }
   func loadCommands() async { await terminal.load(board.api, project.id) }
   func loadFiles() async {

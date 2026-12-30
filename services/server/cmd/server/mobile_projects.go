@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // The pairing receipt and both settings screens use the same display ID.
@@ -95,4 +96,59 @@ func (access mobileAccess) folders(relative, expectedRoot string) ([]string, err
 	}
 	slices.Sort(result)
 	return result, nil
+}
+
+func (a *app) createFolder(phone *mobileAccess, p input) (any, error) {
+	name := strings.TrimSpace(p.Name)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\") || strings.ContainsRune(name, 0) || !filepath.IsLocal(name) || filepath.Base(name) != name {
+		return nil, errors.New("文件夹名无效")
+	}
+	var baseDir, rel string
+	if p.Project != "" {
+		dir, err := a.projectDir(p.Project)
+		if err != nil {
+			return nil, err
+		}
+		baseDir = dir
+		if p.Path == "" {
+			rel = "."
+		} else {
+			rel = filepath.Clean(filepath.FromSlash(p.Path))
+			if !filepath.IsLocal(rel) {
+				return nil, errors.New("无效目录")
+			}
+		}
+	} else {
+		if phone == nil {
+			return nil, errors.New("仅用于手机选择项目目录")
+		}
+		if _, err := phone.projectPath(p.Path, p.ExpectedRoot); err != nil {
+			return nil, err
+		}
+		baseDir = phone.Root
+		rel = filepath.Clean(filepath.FromSlash(p.Path))
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return nil, errors.New("目录不可用")
+	}
+	defer root.Close()
+	info, err := root.Lstat(rel)
+	if err != nil || !info.IsDir() {
+		return nil, errors.New("目录不可用")
+	}
+	target := name
+	if rel != "." {
+		target = filepath.Join(rel, name)
+	}
+	if _, err := root.Lstat(target); err == nil {
+		return nil, errors.New("目标目录已存在，请换一个名称")
+	}
+	if err := root.Mkdir(target, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, errors.New("目标目录已存在，请换一个名称")
+		}
+		return nil, errors.New("无法创建文件夹")
+	}
+	return object{"name": name, "path": filepath.ToSlash(target)}, nil
 }

@@ -35,7 +35,12 @@ export function turnDayKey(turn: ExecutionTurn, at = new Date(turn.started)) {
 	return turn.goal + "/" + day;
 }
 
-function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, locale: string) {
+function groupByDay(
+	turns: ExecutionTurn[],
+	dayOpen: Record<string, boolean>,
+	locale: string,
+	today: Date,
+) {
 	const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium", hourCycle: "h23" });
 	const records = turns.map((turn) => ({ turn, at: new Date(turn.started) }));
 	records.sort((a, b) => {
@@ -48,7 +53,7 @@ function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, lo
 		const key = turnDayKey(record.turn, record.at);
 		const group = days.get(key);
 		if (group) group.rows.push(record);
-		else days.set(key, { key, label: dayHeading(record.at), rows: [record] });
+		else days.set(key, { key, label: dayHeading(record.at, today), rows: [record] });
 	}
 	return Array.from(days.values(), ({ key, label, rows }, index) => {
 		const expanded = dayOpen[key] ?? index === 0;
@@ -108,6 +113,7 @@ export function Details({
 	comments,
 	comment,
 	turns,
+	today,
 	dayOpen,
 	onDayChange,
 	showComments,
@@ -125,6 +131,7 @@ export function Details({
 	comments: Entry[];
 	comment: (target: CommentTarget) => void;
 	turns: ExecutionTurn[];
+	today: number;
 	dayOpen: Record<string, boolean>;
 	onDayChange: (key: string, open: boolean) => void;
 	showComments: boolean;
@@ -177,8 +184,8 @@ export function Details({
 		[turns, showComments],
 	);
 	const groupedDays = useMemo(
-		() => groupByDay(visibleTurns, dayOpen, lang),
-		[visibleTurns, dayOpen, lang],
+		() => groupByDay(visibleTurns, dayOpen, lang, new Date(today)),
+		[visibleTurns, dayOpen, lang, today],
 	);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),

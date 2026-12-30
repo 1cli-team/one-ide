@@ -476,9 +476,32 @@ export function isoTime(seconds: number) {
 	return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
 }
 
-export function dayHeading(at: Date) {
+// A quiet goal can stay open overnight without receiving a new snapshot.
+export function useLocalDay() {
+	const [today, setToday] = useState(() => new Date().setHours(0, 0, 0, 0));
+	useEffect(() => {
+		let timer: number;
+		function sync() {
+			window.clearTimeout(timer);
+			const now = new Date();
+			setToday(now.setHours(0, 0, 0, 0));
+			const midnight = now.setHours(24, 0, 0, 0);
+			timer = window.setTimeout(sync, Math.max(0, midnight - Date.now()));
+		}
+		sync();
+		window.addEventListener("focus", sync);
+		document.addEventListener("visibilitychange", sync);
+		return () => {
+			window.clearTimeout(timer);
+			window.removeEventListener("focus", sync);
+			document.removeEventListener("visibilitychange", sync);
+		};
+	}, []);
+	return today;
+}
+
+export function dayHeading(at: Date, now: Date) {
 	if (!Number.isFinite(at.getTime())) return "";
-	const now = new Date();
 	if (isSameDay(at, now)) return tr("今天");
 	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
 	if (isSameDay(at, yesterday)) return tr("昨天");

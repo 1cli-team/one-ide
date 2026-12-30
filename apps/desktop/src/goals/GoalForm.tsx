@@ -85,13 +85,15 @@ export function GoalForm({
 			),
 	});
 
-	const canSubmit = !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
+	const canSubmit =
+		!config.accessIssue && !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
 
 	const form = (
 		<form
 			className="fields"
 			onSubmit={(e) => {
 				e.preventDefault();
+				if (config.accessIssue || save.isPending) return;
 				if (!prompt.trim()) {
 					attachments.setError(Error(tr("请输入提示词")));
 					promptEditor.current?.focus();
@@ -137,7 +139,7 @@ export function GoalForm({
 						))}
 					</div>
 				)}
-				{!installed && (
+				{!installed && !config.accessIssue && (
 					<div className="actions setup">
 						<small>
 							{selected?.loggingIn

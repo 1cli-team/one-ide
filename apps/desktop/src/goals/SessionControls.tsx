@@ -1,9 +1,10 @@
 import { tr, language } from "../i18n";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { open } from "@tauri-apps/plugin-dialog";
 import { phone } from "../phone/bridge";
 import { FolderPicker } from "../phone/FolderPicker";
+import { PhoneAccessIssue } from "../phone/Session";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, client, type Project } from "../api";
 import { Icon, Loader, Problem, Tip } from "../ui";
@@ -15,10 +16,12 @@ type Field = { id: string; name: string; category: string; current: string; valu
 type Result = { options?: Field[]; preview?: boolean };
 
 export function useSessionOptions(params: Params, version: string, chosen: Values) {
+	const accessIssue = useContext(PhoneAccessIssue);
+	const enabled = !!version && !accessIssue;
 	const key = ["agentOptions", params, version];
 	const query = useQuery({
 		queryKey: key,
-		enabled: !!version,
+		enabled,
 		queryFn: ({ signal }) =>
 			api<Result>("/agents/options?" + new URLSearchParams(params), undefined, signal),
 	});
@@ -50,7 +53,8 @@ export function useSessionOptions(params: Params, version: string, chosen: Value
 		fields,
 		values,
 		invalid,
-		enabled: !!version,
+		enabled,
+		accessIssue,
 		loading: query.isFetching || preview.isPending,
 		error: query.error || preview.error,
 		preview: query.data?.preview,
@@ -272,7 +276,7 @@ export function SessionControls({
 					className="workspacePath"
 					title={locked ? tr("%@（会话已绑定）", path) : path}
 					aria-label={tr("工作区 %@", path)}
-					disabled={locked}
+					disabled={locked || !!config.accessIssue}
 					onClick={select}
 				>
 					<Icon name="folder" />
@@ -303,8 +307,15 @@ export function SessionControls({
 						<small>{tr("使用 Agent 默认配置")}</small>
 					))}
 			</div>
-			{config.preview && <small>{tr("需建立空会话读取配置，不会发送提示词。")}</small>}
-			{config.invalid && !busy && (
+			{config.accessIssue && (
+				<small role="status">
+					{config.accessIssue} {tr("可继续编辑，草稿不会自动提交。")}
+				</small>
+			)}
+			{config.enabled && config.preview && (
+				<small>{tr("需建立空会话读取配置，不会发送提示词。")}</small>
+			)}
+			{config.enabled && config.invalid && !busy && (
 				<div className="actions setup">
 					<small>{tr("已保存的配置不可用。")}</small>
 					<button type="button" onClick={() => setOptions({})}>
@@ -313,7 +324,7 @@ export function SessionControls({
 				</div>
 			)}
 			<Problem error={error} />
-			{config.error && (
+			{config.enabled && config.error && (
 				<div className="actions setup">
 					<Problem error={config.error} />
 					<button type="button" onClick={manage}>

@@ -456,6 +456,28 @@ async function pairFromCamera(exchange, lanAddress) {
       (node) => node.includes('package="' + pkg + '"') && node.includes(root),
     );
   }
+  // Isolate only the disposable emulator and the runner's temporary adapter.
+  async function whileDisconnected(check) {
+    shell("cmd", "connectivity", "airplane-mode", "enable");
+    updatePhoneAddress("del");
+    try {
+      await assert.rejects(request("/mobile/invite", {}));
+      const offline = await request("/mobile");
+      assert.equal(offline.address, lanAddress);
+      assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
+      assert.ok(offline.retrying && !offline.running && !offline.inviting);
+      await control("连接中断，正在重连…");
+      await check();
+    } finally {
+      updatePhoneAddress("add");
+      shell("cmd", "connectivity", "airplane-mode", "disable");
+    }
+    const online = await waitFor((s) => s.running, "/mobile");
+    assert.equal(online.address, lanAddress);
+    assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
+    assert.ok(!online.inviting && !online.retrying);
+    return online;
+  }
   // Only pause the temporary service on the hosted emulator runner. This
   // keeps the view observable between a user action and its fresh snapshot.
   async function delaySnapshot(check) {
@@ -470,20 +492,23 @@ async function pairFromCamera(exchange, lanAddress) {
       resume();
     }
   }
+  function controlEnabled(tree, label, enabled) {
+    return [...tree.matchAll(/<node\b[^>]+>/g)].some(
+      ([item]) => item.includes('="' + label + '"') && item.includes('enabled="' + enabled + '"'),
+    );
+  }
   async function checkPendingAccess(root, { checking = false, draft } = {}) {
     const notice = english.messages[
       checking ? "正在核对目录和命令权限…" : "连接中断，重连后将重新核对目录和命令权限。"
     ];
-    const disabled = (tree, label) =>
-      [...tree.matchAll(/<node\b[^>]+>/g)].some(
-        ([item]) => item.includes('="' + english.messages[label] + '"') && item.includes('enabled="false"'),
-      );
     await waitForControl(
       checking ? "checking folder and command access" : "offline folder and command access",
       (node, tree) =>
         node.includes('package="' + pkg + '"') &&
         node.includes('="' + notice + '"') &&
-        (!draft || (tree.includes(draft) && disabled(tree, "创建项目") && disabled(tree, "选择目录"))) &&
+        (!draft || (tree.includes(draft) &&
+          controlEnabled(tree, english.messages["创建项目"], false) &&
+          controlEnabled(tree, english.messages["选择目录"], false))) &&
         !tree.includes(root) &&
         !tree.includes('="' + english.messages["已允许运行命令和查看日志"] + '"') &&
         !tree.includes('="' + english.messages["打开项目"] + '"'),
@@ -659,18 +684,8 @@ async function pairFromCamera(exchange, lanAddress) {
     back();
     await control("打开项目");
     console.log("Android matched the desktop pairing ID and showed live folder and command grants");
-    // Only change connectivity inside this disposable emulator. The foreground
-    // workspace should report an outage even when WebView reports offline.
     await request("/mobile/invite", {});
-    shell("cmd", "connectivity", "airplane-mode", "enable");
-    updatePhoneAddress("del");
-    try {
-      await assert.rejects(request("/mobile/invite", {}));
-      const offline = await request("/mobile");
-      assert.equal(offline.address, address);
-      assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
-      assert.ok(offline.retrying && !offline.running && !offline.inviting);
-      await control("连接中断，正在重连…");
+    const online = await whileDisconnected(async () => {
       await checkPendingAccess(root);
       await checkPairingID(preview);
       await openPhoneAccess(preview);
@@ -691,14 +706,7 @@ async function pairFromCamera(exchange, lanAddress) {
       back();
       await control("重试连接");
       console.log("Android matched the build, address and pairing ID offline and kept the dialog across retries");
-    } finally {
-      updatePhoneAddress("add");
-      shell("cmd", "connectivity", "airplane-mode", "disable");
-    }
-    const online = await waitFor((s) => s.running, "/mobile");
-    assert.equal(online.address, address);
-    assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
-    assert.ok(!online.inviting && !online.retrying);
+    });
     assert.equal(online.devices[0].id, preview.id);
     assert.equal(online.devices[0].commands, 0);
     assert.equal(online.devices[0].root, root);
@@ -941,18 +949,22 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("input", "keyevent", "KEYCODE_TAB");
     shell("input", "text", "draftprompt");
     const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
-    const draftWorkspace = (path) =>
+    const draftWorkspace = (path, ready = true) =>
       waitForControl(
-        "workspace with unsaved goal and prompt",
+        ready ? "workspace with unsaved goal and prompt" : "paused goal draft",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes('="' + workspaceLabel(path) + '"') &&
-          node.includes('clickable="true"') &&
+          node.includes('enabled="' + ready + '"') &&
+          controlEnabled(tree, english.messages["保存目标"], ready) &&
+          (ready || tree.includes(english.messages["可继续编辑，草稿不会自动提交。"])) &&
           tree.includes("draftgoal") &&
           tree.includes("draftprompt") &&
           !tree.includes("draftgoaldraftprompt"),
         { stable: true },
       );
+    // Keep the workspace and Save visible together.
+    tap(await control("定时提醒", true));
     tap(await draftWorkspace(created));
     tap(await control("新建文件夹", true));
     tap(await waitForControl("folder name", textInput, { stable: true }));
@@ -974,17 +986,34 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(existsSync(selected), "Missing new workspace folder");
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Folder saved the goal");
     console.log("Android reopened the selected workspace and kept the folder and goal draft on Back");
+
+    await request("/mobile/stop", {});
+    await draftWorkspace(selected, false);
+    await request("/mobile/start", { path: address });
+    await draftWorkspace(selected);
+    assert.equal((await request("/state?overview=1")).goals.length, 0, "Reconnect submitted the draft");
+    console.log("Android paused goal submission and workspace selection until reconnect without auto-saving");
     back();
     await control("这个项目还没有目标");
     tap(await control("目录与命令", true));
     await appText(notes, true);
     console.log("Android created and selected a workspace folder without saving the goal draft");
-    await request("/mobile/revoke", { id: preview.id });
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    await checkPairingID(preview);
-    const remaining = await request("/mobile");
+    const remaining = await whileDisconnected(async () => {
+      await request("/mobile/revoke", { id: preview.id });
+      await control("连接中断，正在重连…");
+    });
     assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
-    console.log("Android preview lost workspace access only after independent revocation");
+    await waitForControl(
+      "revoked preview with no cached project",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + english.messages["访问已撤销，请移除此电脑并重新配对。"] + '"') &&
+        !tree.includes(created) &&
+        !tree.includes("one.manifest.toml") &&
+        !tree.includes(notes),
+    );
+    await checkSavedComputer(preview, address);
+    console.log("Android preview cleared the workspace after reconnecting to an offline revocation");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");

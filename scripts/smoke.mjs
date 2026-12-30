@@ -956,7 +956,7 @@ async function pairFromCamera(exchange, lanAddress) {
       shell("input", "text", "draftprompt");
     }
     const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
-    const draftWorkspace = (path, notice) =>
+    const draftWorkspace = (path, { notice, title = "draftgoal", prompt = "draftprompt" } = {}) =>
       waitForControl(
         notice || "workspace with unsaved goal and prompt",
         (node, tree) =>
@@ -966,9 +966,9 @@ async function pairFromCamera(exchange, lanAddress) {
           controlEnabled(tree, english.messages["保存目标"], !notice) &&
           (!notice || (tree.includes(notice) &&
             tree.includes(english.messages["可继续编辑，草稿不会自动提交。"]))) &&
-          tree.includes("draftgoal") &&
-          tree.includes("draftprompt") &&
-          !tree.includes("draftgoaldraftprompt"),
+          tree.includes(title) &&
+          tree.includes(prompt) &&
+          !tree.includes(title + prompt),
         { stable: !notice },
       );
     await enterGoalDraft();
@@ -995,33 +995,56 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android reopened the selected workspace and kept the folder and goal draft on Back");
 
     await request("/mobile/stop", {});
-    await draftWorkspace(selected, offlineAccess);
+    await draftWorkspace(selected, { notice: offlineAccess });
+    // Edit both fields while writes are paused. The prompt is a contenteditable
+    // editor, so follow the same keyboard path as on initial entry.
+    tap(await waitForControl("draft title", (node) => textInput(node) && node.includes("draftgoal")));
+    shell("input", "keyevent", "KEYCODE_MOVE_END");
+    shell("input", "text", "offline");
+    shell("input", "keyevent", "KEYCODE_TAB");
+    shell("input", "keyevent", "KEYCODE_MOVE_END");
+    shell("input", "text", "edited");
+    const revised = { title: "draftgoaloffline", prompt: "draftpromptedited" };
+    await draftWorkspace(selected, { ...revised, notice: offlineAccess });
     await request("/mobile/start", { path: address });
-    await draftWorkspace(selected);
+    await draftWorkspace(selected, revised);
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Reconnect submitted the draft");
     console.log("Android paused goal submission and workspace selection until reconnect without auto-saving");
     await backgroundApp();
     await delaySnapshot(async () => {
       resumeApp();
-      await draftWorkspace(selected, checkingAccess);
+      await draftWorkspace(selected, { ...revised, notice: checkingAccess });
     });
-    await draftWorkspace(selected);
+    await draftWorkspace(selected, revised);
     assert.equal((await request("/state?overview=1")).goals.length, 0, "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
-    back();
-    await control("这个项目还没有目标");
+    tap(await control("保存目标", true));
+    tap(await control("返回列表", true));
+    // The desktop last opened the other same-name project. Read the one
+    // selected on the phone, and count submissions across both projects.
+    const overview = await request("/state?overview=1");
+    const project = overview.projects.find((p) => p.path === created);
+    assert.ok(project, "Missing phone-created project");
+    assert.deepEqual(overview.goals.map((g) => g.project), [project.id]);
+    const saved = await request("/state?project=" + project.id);
+    const [goal] = saved.goals;
+    assert.equal(goal.title, revised.title);
+    assert.equal(goal.prompt, revised.prompt);
+    assert.equal(goal.execution.cwd, selected);
+    assert.equal(goal.status, "resting");
+    assert.equal(goal.next, 0);
+    assert.deepEqual(saved.turns, []);
+    console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
     tap(await control("目录与命令", true));
     await appText(notes, true);
-    console.log("Android created and selected a workspace folder without saving the goal draft");
     back();
-    await control("这个项目还没有目标");
     await enterGoalDraft();
     await draftWorkspace(created);
     await backgroundApp();
     const remaining = await whileDisconnected(async () => {
       await request("/mobile/revoke", { id: preview.id });
       resumeApp();
-      await draftWorkspace(created, offlineAccess);
+      await draftWorkspace(created, { notice: offlineAccess });
     });
     assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
     await waitForControl(
@@ -1037,7 +1060,7 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(notes),
     );
     await checkSavedComputer(preview, address);
-    assert.equal((await request("/state?overview=1")).goals.length, 0, "Revoked draft was submitted");
+    assert.deepEqual((await request("/state?overview=1")).goals.map((g) => g.id), [goal.id]);
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {

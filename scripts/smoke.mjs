@@ -845,6 +845,7 @@ async function pairFromCamera(exchange, lanAddress) {
     // The desktop opens a different project with the same name. Select by
     // its full path, then verify the project that actually opened.
     mkdirSync(other);
+    writeFileSync(join(other, "desktop-only.txt"), "Desktop project\n");
     await request("/projects/open", { path: other });
     const projectRow = (path) =>
       waitForControl(
@@ -859,7 +860,17 @@ async function pairFromCamera(exchange, lanAddress) {
     await projectRow(created);
     tap(await projectRow(other));
     tap(await control("目录与命令", true));
-    await appText(other);
+    // WebView can group adjacent text nodes. Match the complete path inside
+    // the files panel and verify a file that only this project contains.
+    await waitForControl(
+      "desktop project's path and file",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes(other) &&
+        tree.includes('="' + english.messages["项目目录"] + '"') &&
+        tree.includes("desktop-only.txt") &&
+        !tree.includes("one.manifest.toml"),
+    );
     back();
     console.log("Android selected the other same-name project by its full path");
 

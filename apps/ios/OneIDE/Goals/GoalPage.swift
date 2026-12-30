@@ -56,6 +56,7 @@ struct GoalPage: View {
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
   @State private var expandedOKRKeys: Set<String> = []
+  @State private var decisionExpanded = false
   @State private var infoOverride: Bool?
   @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
@@ -391,33 +392,32 @@ struct GoalPage: View {
   }
 
   private func goalHeader(visibleCount: Int, openCommentsCount: Int) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: Deernova.space2) {
-          summaryAgentMeta
-          Spacer(minLength: Deernova.space2)
-          summaryReminder
-        }
-        VStack(alignment: .leading, spacing: Deernova.space1) {
-          summaryAgentMeta
-          summaryReminder
-        }
-      }
-      .padding(.horizontal, Deernova.pageMargin)
-      .padding(.top, Deernova.space2)
-      .padding(.bottom, Deernova.space1)
-
-      UnderlineTabBar(
-        items: [
-          UnderlineTab(.overview, title: tr("概览")),
-          UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
-          UnderlineTab(.comments, title: tr("评论"), count: openCommentsCount),
-        ],
-        selection: $section
-      )
-      .padding(.horizontal, Deernova.pageMargin)
-    }
+    UnderlineTabBar(
+      items: [
+        UnderlineTab(.overview, title: tr("概览")),
+        UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
+        UnderlineTab(.comments, title: tr("评论"), count: openCommentsCount),
+      ],
+      selection: $section
+    )
+    .padding(.horizontal, Deernova.pageMargin)
     .background(.surface)
+  }
+
+  private var overviewStatusStrip: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Deernova.space2) {
+        summaryAgentMeta
+        Spacer(minLength: Deernova.space2)
+        summaryReminder
+      }
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        summaryAgentMeta
+        summaryReminder
+      }
+    }
+    .padding(.top, Deernova.space3)
+    .padding(.bottom, Deernova.space1)
   }
 
   @ViewBuilder private func goalRoot(
@@ -457,6 +457,7 @@ struct GoalPage: View {
 
     switch section {
     case .overview:
+      overviewStatusStrip
       let okrCommentCounts = Dictionary(
         grouping: index.open.compactMap { $0.okrTarget?.id },
         by: { $0 }
@@ -466,6 +467,7 @@ struct GoalPage: View {
         turns: goalTurns,
         commentCounts: okrCommentCounts,
         expandedKeys: $expandedOKRKeys,
+        decisionExpanded: $decisionExpanded,
         hasDraft: commentDrafts.hasDraft
       ) { target in
         let draft = commentDrafts.draft(for: target)
@@ -662,6 +664,8 @@ struct GoalPage: View {
       reveal: { target in
         if target.kind == "keyResult" {
           expandedOKRKeys.insert(target.key)
+        } else if target.kind == "summary" && target.key == "decision" {
+          decisionExpanded = true
         }
         section = .overview
         scrollTarget = target.id

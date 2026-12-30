@@ -5,6 +5,7 @@ struct OKRBoard: View {
   let turns: [ExecutionTurn]
   let commentCounts: [String: Int]
   @Binding var expandedKeys: Set<String>
+  @Binding var decisionExpanded: Bool
   let hasDraft: (OKRTarget) -> Bool
   let comment: (OKRTarget) -> Void
 
@@ -30,12 +31,12 @@ struct OKRBoard: View {
 
   var body: some View {
     if hasContent {
-      VStack(alignment: .leading, spacing: Deernova.space4) {
+      VStack(alignment: .leading, spacing: Deernova.space5) {
         if let failures = goal.okr?.recentFailures {
           failureBanner(failures)
         }
         if let summary = goal.okr?.summary {
-          summaryCard(summary, needsReview: goal.okr?.summaryNeedsReview == true)
+          briefingCard(summary, needsReview: goal.okr?.summaryNeedsReview == true)
         } else if results.isEmpty, let (number, text) = previous {
           previousSummaryCard(turn: number, text: text)
         }
@@ -43,16 +44,16 @@ struct OKRBoard: View {
           keyResultsSection
         }
       }
-      .padding(.top, Deernova.space3)
-      .padding(.bottom, Deernova.space3)
+      .padding(.top, Deernova.space2)
+      .padding(.bottom, Deernova.space4)
     }
   }
 
   private func failureBanner(_ failures: GoalOKR.RecentFailures) -> some View {
     HStack(spacing: Deernova.space2) {
-      Image(systemName: "exclamationmark.circle").font(.deernovaFootnote)
+      Image(systemName: "exclamationmark.circle").font(.footnote)
       Text(failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count))
-        .font(.deernovaFootnote.weight(.medium)).monospacedDigit()
+        .font(.footnote.weight(.medium)).monospacedDigit()
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
       source(failures.turn, tint: .danger, compact: true)
@@ -66,15 +67,18 @@ struct OKRBoard: View {
   private func previousSummaryCard(turn: Int, text: String) -> some View {
     VStack(alignment: .leading, spacing: Deernova.space2) {
       HStack(spacing: Deernova.space2) {
-        Text(tr("最近一次总结")).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
+        Text(tr("最近一次总结")).font(.footnote.weight(.medium)).foregroundStyle(.inkSecondary)
         Spacer(minLength: 0)
         source(turn, compact: true)
       }
-      Text(text).font(.subheadline).foregroundStyle(.ink)
+      Text(text)
+        .font(.subheadline)
+        .lineSpacing(4)
+        .foregroundStyle(.ink)
         .fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 15)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .overlay(
@@ -83,7 +87,7 @@ struct OKRBoard: View {
     )
   }
 
-  private func summaryCard(_ summary: GoalOKR.Summary, needsReview: Bool) -> some View {
+  private func briefingCard(_ summary: GoalOKR.Summary, needsReview: Bool) -> some View {
     let progressTarget = OKRTarget(
       kind: "summary", key: "progress", version: summary.version, text: summary.progress)
     let nextFocusTarget = OKRTarget(
@@ -93,61 +97,191 @@ struct OKRBoard: View {
     let showNextFocus = keepSlot(nextFocusTarget)
     let showDecision = keepSlot(decisionTarget)
     let showProgress = keepSlot(progressTarget) || (!showNextFocus && !showDecision)
+    let decisionForceOpen =
+      (commentCounts[decisionTarget.id] ?? 0) > 0
+      || (!goal.isArchived && hasDraft(decisionTarget))
+      || summary.decision.isEmpty
+    let isDecisionOpen = decisionExpanded || decisionForceOpen
+    let progressComments = commentCounts[progressTarget.id] ?? 0
+    let nextComments = commentCounts[nextFocusTarget.id] ?? 0
+    let decisionComments = commentCounts[decisionTarget.id] ?? 0
+    let canCommentAny =
+      !goal.isArchived
+      && (!summary.progress.isEmpty || !summary.nextFocus.isEmpty || !summary.decision.isEmpty)
 
-    return VStack(alignment: .leading, spacing: Deernova.space2) {
+    return VStack(alignment: .leading, spacing: Deernova.space3) {
       HStack(spacing: Deernova.space2) {
         Text(needsReview ? tr("上次摘要") : tr("当前现状"))
-          .font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
+          .font(.footnote.weight(.medium)).foregroundStyle(.inkSecondary)
         if needsReview {
-          tag(tr("关键结果有更新"), tone: .inkSecondary, background: .fillSelected, showsDot: false)
+          Text(tr("关键结果有更新"))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.inkSecondary)
+            .padding(.horizontal, 6)
+            .frame(height: 18)
+            .background(.fillSelected, in: Capsule())
         }
         Spacer(minLength: 0)
         source(summary.turn, compact: true)
+        if canCommentAny {
+          Menu {
+            if !summary.progress.isEmpty {
+              Button {
+                comment(progressTarget)
+              } label: {
+                Label(tr("评论进展"), systemImage: "text.bubble")
+              }
+            }
+            if !summary.nextFocus.isEmpty {
+              Button {
+                comment(nextFocusTarget)
+              } label: {
+                Label(tr("评论下一步"), systemImage: "arrow.right")
+              }
+            }
+            if !summary.decision.isEmpty {
+              Button {
+                comment(decisionTarget)
+              } label: {
+                Label(tr("评论取舍"), systemImage: "text.bubble")
+              }
+            }
+          } label: {
+            Image(systemName: "text.bubble")
+              .font(.caption)
+              .foregroundStyle(.inkTertiary)
+              .frame(width: Deernova.hitMin, height: Deernova.hitMin, alignment: .trailing)
+              .contentShape(.rect)
+          }
+          .padding(.vertical, -10)
+          .accessibilityLabel(tr("评论"))
+        }
       }
 
       if showProgress {
-        HStack(alignment: .top, spacing: Deernova.space2) {
-          VStack(alignment: .leading, spacing: Deernova.space1) {
-            Text(summary.progress.isEmpty ? "—" : summary.progress)
-              .font(.subheadline)
-              .foregroundStyle(summary.progress.isEmpty ? .inkTertiary : .ink)
-              .fixedSize(horizontal: false, vertical: true)
-            if summary.progress.isEmpty && !goal.isArchived && hasDraft(progressTarget) {
-              resumeDraftButton(progressTarget)
-            }
+        VStack(alignment: .leading, spacing: Deernova.space1) {
+          Text(summary.progress.isEmpty ? "—" : summary.progress)
+            .font(.subheadline)
+            .lineSpacing(4)
+            .foregroundStyle(summary.progress.isEmpty ? .inkTertiary : .ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+          if progressComments > 0 && !goal.isArchived {
+            inlineCommentBadge(count: progressComments, target: progressTarget)
+          } else if summary.progress.isEmpty && !goal.isArchived && hasDraft(progressTarget) {
+            resumeDraftButton(progressTarget)
           }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          if !summary.progress.isEmpty {
-            discuss(progressTarget, compactTop: true)
+        }
+        .contextMenu {
+          if !goal.isArchived && !summary.progress.isEmpty {
+            Button {
+              comment(progressTarget)
+            } label: {
+              Label(tr("评论进展"), systemImage: "text.bubble")
+            }
           }
         }
         .id(progressTarget.id)
       }
 
-      if showNextFocus || showDecision {
-        Divider().padding(.vertical, 2)
-        VStack(alignment: .leading, spacing: Deernova.space2) {
-          if showNextFocus {
-            summaryRow(
-              target: nextFocusTarget,
-              icon: "arrow.right",
-              labelTone: .inkSecondary,
-              valueTone: .ink
-            )
+      if showNextFocus {
+        Divider()
+        VStack(alignment: .leading, spacing: 4) {
+          HStack(spacing: 5) {
+            Image(systemName: "arrow.right").font(.caption2)
+            Text(tr("下一步")).font(.caption.weight(.medium))
+            Spacer(minLength: 0)
+            if nextComments > 0 && !goal.isArchived {
+              inlineCommentBadge(count: nextComments, target: nextFocusTarget)
+            }
           }
-          if showDecision {
-            summaryRow(
-              target: decisionTarget,
-              icon: nil,
-              labelTone: .inkTertiary,
-              valueTone: .inkSecondary
-            )
+          .foregroundStyle(.inkSecondary)
+
+          Text(summary.nextFocus.isEmpty ? "—" : summary.nextFocus)
+            .font(.footnote)
+            .lineSpacing(3)
+            .foregroundStyle(summary.nextFocus.isEmpty ? .inkTertiary : .ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+
+          if summary.nextFocus.isEmpty && !goal.isArchived && hasDraft(nextFocusTarget) {
+            resumeDraftButton(nextFocusTarget)
           }
         }
+        .contextMenu {
+          if !goal.isArchived && !summary.nextFocus.isEmpty {
+            Button {
+              comment(nextFocusTarget)
+            } label: {
+              Label(tr("评论下一步"), systemImage: "text.bubble")
+            }
+          }
+        }
+        .id(nextFocusTarget.id)
+      }
+
+      if showDecision {
+        Divider()
+        VStack(alignment: .leading, spacing: Deernova.space1) {
+          Button {
+            toggleDecision()
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: isDecisionOpen ? "chevron.down" : "chevron.right")
+                .font(.caption2)
+              Text(tr("取舍")).font(.caption)
+              if !isDecisionOpen {
+                Text(summary.decision)
+                  .font(.caption)
+                  .lineLimit(1)
+              }
+              Spacer(minLength: 0)
+              if decisionComments > 0 && !goal.isArchived && !isDecisionOpen {
+                HStack(spacing: 3) {
+                  Image(systemName: "text.bubble")
+                  Text("\(decisionComments)").monospacedDigit()
+                }
+                .font(.caption2)
+                .foregroundStyle(.inkSecondary)
+              }
+            }
+            .foregroundStyle(.inkTertiary)
+            .frame(minHeight: 28, alignment: .leading)
+            .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityValue(tr(isDecisionOpen ? "已展开" : "已收起"))
+
+          if isDecisionOpen {
+            Text(summary.decision.isEmpty ? "—" : summary.decision)
+              .font(.footnote)
+              .lineSpacing(3)
+              .foregroundStyle(summary.decision.isEmpty ? .inkTertiary : .inkSecondary)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .fixedSize(horizontal: false, vertical: true)
+            if !goal.isArchived {
+              if !summary.decision.isEmpty {
+                inlineCommentBadge(count: decisionComments, target: decisionTarget, showLabel: true)
+              } else if hasDraft(decisionTarget) {
+                resumeDraftButton(decisionTarget)
+              }
+            }
+          }
+        }
+        .contextMenu {
+          if !goal.isArchived && !summary.decision.isEmpty {
+            Button {
+              comment(decisionTarget)
+            } label: {
+              Label(tr("评论取舍"), systemImage: "text.bubble")
+            }
+          }
+        }
+        .id(decisionTarget.id)
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 12)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 15)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .overlay(
@@ -162,63 +296,51 @@ struct OKRBoard: View {
       || (commentCounts[target.id] ?? 0) > 0
   }
 
-  private func summaryRow(
-    target: OKRTarget, icon: String?, labelTone: Color, valueTone: Color
-  ) -> some View {
-    HStack(alignment: .top, spacing: Deernova.space2) {
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 4) {
-          if let icon {
-            Image(systemName: icon).font(.caption2)
-          }
-          Text(target.label).font(.caption)
-        }
-        .foregroundStyle(labelTone)
-
-        Text(target.text.isEmpty ? "—" : target.text)
-          .font(.footnote)
-          .foregroundStyle(target.text.isEmpty ? .inkTertiary : valueTone)
-          .fixedSize(horizontal: false, vertical: true)
-
-        if target.text.isEmpty && !goal.isArchived && hasDraft(target) {
-          resumeDraftButton(target)
-        }
-      }
-      .frame(maxWidth: .infinity, alignment: .leading)
-
-      if !target.text.isEmpty {
-        discuss(target, compactTop: true)
-      }
-    }
-    .id(target.id)
-  }
-
   private var keyResultsSection: some View {
     let risk = results.filter { $0.status == "at_risk" }.count
     let met = results.filter { $0.status == "achieved" }.count
+    let allMet = met == results.count
+    let fraction = results.isEmpty ? 0 : CGFloat(met) / CGFloat(results.count)
+
     return VStack(alignment: .leading, spacing: Deernova.space2) {
-      HStack(spacing: Deernova.space3) {
-        Text(tr("关键结果")).font(.subheadline.weight(.semibold)).foregroundStyle(.ink)
+      HStack(spacing: Deernova.space2) {
+        Text(tr("关键结果")).font(.footnote.weight(.medium)).foregroundStyle(.inkSecondary)
         Spacer(minLength: 0)
         if risk > 0 {
-          HStack(spacing: Deernova.space1) {
-            Circle().fill(.warning).frame(width: 5, height: 5)
+          HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.triangle").font(.caption2)
             Text(tr("%@ 项有风险", risk))
           }
           .font(.caption.weight(.medium)).monospacedDigit()
           .foregroundStyle(.warning)
         }
-        Text(tr("%@/%@ 已达标", met, results.count))
-          .font(.caption.weight(met == results.count ? .medium : .regular))
-          .monospacedDigit()
-          .foregroundStyle(met == results.count ? .success : .inkTertiary)
+        Text("\(met) / \(results.count)")
+          .font(.caption.weight(allMet ? .medium : .regular)).monospacedDigit()
+          .foregroundStyle(allMet ? .success : .inkSecondary)
+        ZStack(alignment: .leading) {
+          Capsule().fill(.line)
+          Capsule()
+            .fill(allMet ? Color.success : Color.inkSecondary)
+            .frame(width: 44 * fraction)
+        }
+        .frame(width: 44, height: 3)
+        .accessibilityHidden(true)
       }
+      .padding(.horizontal, 2)
 
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(results) { result in
+        ForEach(Array(results.enumerated()), id: \.element.id) { index, result in
+          if index > 0 {
+            Divider().padding(.leading, 42)
+          }
           keyResultRow(result)
         }
       }
+      .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
+      .overlay(
+        RoundedRectangle(cornerRadius: Deernova.cardRadius)
+          .strokeBorder(.line, lineWidth: Deernova.strokeLine)
+      )
     }
   }
 
@@ -229,138 +351,151 @@ struct OKRBoard: View {
     let turn = turns.first(where: { $0.turn == result.turn })
 
     return VStack(alignment: .leading, spacing: 0) {
-      Divider()
-      VStack(alignment: .leading, spacing: Deernova.space2) {
-        Button {
-          toggle(result.key)
-        } label: {
-          HStack(alignment: .top, spacing: Deernova.space2) {
-            Circle()
-              .fill(statusDotColor(result.status))
-              .frame(width: 7, height: 7)
-              .padding(.top, 6)
+      Button {
+        toggle(result.key)
+      } label: {
+        HStack(alignment: .top, spacing: 10) {
+          resultGlyph(result.status)
+            .frame(width: 18, height: 18)
+            .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 3) {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
               Text(result.description)
-                .font(.subheadline)
+                .font(.subheadline.weight(result.status == "achieved" ? .regular : .medium))
                 .foregroundStyle(result.status == "achieved" ? .inkSecondary : .ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 4)
+              Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                .font(.caption2)
+                .foregroundStyle(.inkTertiary)
+            }
+
+            if result.status == "at_risk" {
+              Text(tr("有风险"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.warning)
+                .padding(.horizontal, 6)
+                .frame(height: 18)
+                .background(.warningSoft, in: RoundedRectangle(cornerRadius: 4))
+            }
+
+            if !result.progress.isEmpty {
+              Text(result.progress)
+                .font(.footnote).monospacedDigit()
+                .lineSpacing(2)
+                .foregroundStyle(result.status == "achieved" ? .inkTertiary : .inkSecondary)
                 .lineLimit(expanded ? nil : 2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-
-              if !expanded {
-                HStack(spacing: Deernova.space2) {
-                  Text(target.label)
-                    .font(.caption.weight(result.status == "at_risk" ? .medium : .regular))
-                    .foregroundStyle(statusTextColor(result.status))
-                    .fixedSize()
-                  if !result.progress.isEmpty {
-                    Text(result.progress)
-                      .font(.caption).monospacedDigit()
-                      .foregroundStyle(.inkTertiary)
-                      .lineLimit(1)
-                  }
-                  Spacer(minLength: 0)
-                  if count > 0 {
-                    HStack(spacing: 3) {
-                      Image(systemName: "text.bubble")
-                      Text("\(count)")
-                    }
-                    .font(.caption2).monospacedDigit()
-                    .foregroundStyle(.inkSecondary)
-                  }
-                }
-              }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
+            if !expanded && count > 0 {
+              HStack(spacing: 4) {
+                Image(systemName: "text.bubble")
+                Text("\(count)").monospacedDigit()
+              }
               .font(.caption2)
               .foregroundStyle(.inkTertiary)
-              .padding(.top, 5)
-          }
-          .padding(.vertical, 10)
-          .frame(minHeight: Deernova.hitMin, alignment: .leading)
-          .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(tr(expanded ? "已展开" : "已收起"))
-
-        if expanded {
-          VStack(alignment: .leading, spacing: Deernova.space2) {
-            statusTag(result.status, label: target.label)
-            if !result.progress.isEmpty || !result.target.isEmpty {
-              if result.target.isEmpty {
-                Text(result.progress)
-                  .font(.footnote).monospacedDigit()
-                  .foregroundStyle(.inkSecondary)
-                  .fixedSize(horizontal: false, vertical: true)
-              } else {
-                VStack(alignment: .leading, spacing: Deernova.space1) {
-                  if !result.progress.isEmpty {
-                    metricLine(label: tr("当前"), value: result.progress)
-                  }
-                  metricLine(label: tr("目标值"), value: result.target)
-                }
-              }
-            }
-
-            if turn != nil || !goal.isArchived {
-              HStack(spacing: Deernova.space4) {
-                if let turn {
-                  NavigationLink(
-                    value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)
-                  ) {
-                    HStack(spacing: 4) {
-                      Text(tr("第 %@ 轮", result.turn))
-                      Image(systemName: "arrow.up.right").font(.caption2)
-                    }
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.inkSecondary)
-                    .frame(minHeight: Deernova.hitMin, alignment: .leading)
-                    .contentShape(.rect)
-                  }
-                  .buttonStyle(.plain)
-                }
-                if !goal.isArchived {
-                  Button {
-                    comment(target)
-                  } label: {
-                    HStack(spacing: 4) {
-                      Image(systemName: "text.bubble").font(.caption2)
-                      Text(tr("评论"))
-                      if count > 0 {
-                        Text("\(count)").monospacedDigit()
-                      }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.inkSecondary)
-                    .frame(minHeight: Deernova.hitMin, alignment: .leading)
-                    .contentShape(.rect)
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel(tr("评论 %@", target.text))
-                }
-                Spacer(minLength: 0)
-              }
-              .padding(.vertical, -6)
+              .padding(.top, 2)
             }
           }
-          .padding(.leading, 15)
-          .padding(.bottom, Deernova.space3)
+          .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(.rect)
       }
-      .contextMenu {
-        if !goal.isArchived {
-          Button {
-            comment(target)
-          } label: {
-            Label(tr("评论"), systemImage: "text.bubble")
+      .buttonStyle(.plain)
+      .accessibilityValue(tr(expanded ? "已展开" : "已收起"))
+
+      if expanded {
+        VStack(alignment: .leading, spacing: Deernova.space2) {
+          if !result.target.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: Deernova.gapInline) {
+              Text(tr("目标值")).font(.caption).foregroundStyle(.inkTertiary).fixedSize()
+              Text(result.target)
+                .font(.caption).monospacedDigit()
+                .foregroundStyle(.inkTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
           }
+
+          if turn != nil || !goal.isArchived {
+            HStack(spacing: Deernova.space4) {
+              if let turn {
+                NavigationLink(
+                  value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)
+                ) {
+                  HStack(spacing: 4) {
+                    Text(tr("第 %@ 轮", result.turn))
+                    Image(systemName: "arrow.up.right").font(.caption2)
+                  }
+                  .font(.caption.monospacedDigit())
+                  .foregroundStyle(.inkSecondary)
+                  .frame(minHeight: Deernova.hitMin, alignment: .leading)
+                  .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+              }
+              if !goal.isArchived {
+                Button {
+                  comment(target)
+                } label: {
+                  HStack(spacing: 4) {
+                    Image(systemName: "text.bubble").font(.caption2)
+                    Text(tr("评论"))
+                    if count > 0 {
+                      Text("\(count)").monospacedDigit()
+                    }
+                  }
+                  .font(.caption)
+                  .foregroundStyle(.inkSecondary)
+                  .frame(minHeight: Deernova.hitMin, alignment: .leading)
+                  .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tr("评论 %@", target.text))
+              }
+              Spacer(minLength: 0)
+            }
+            .padding(.vertical, -8)
+          }
+        }
+        .padding(.leading, 42)
+        .padding(.trailing, 14)
+        .padding(.bottom, 12)
+      }
+    }
+    .contextMenu {
+      if !goal.isArchived {
+        Button {
+          comment(target)
+        } label: {
+          Label(tr("评论"), systemImage: "text.bubble")
         }
       }
     }
     .id(target.id)
+  }
+
+  @ViewBuilder private func resultGlyph(_ status: String) -> some View {
+    switch status {
+    case "achieved":
+      Image(systemName: "checkmark.circle")
+        .font(.system(size: 16, weight: .regular))
+        .foregroundStyle(.success)
+    case "at_risk":
+      Image(systemName: "exclamationmark.triangle")
+        .font(.system(size: 15, weight: .regular))
+        .foregroundStyle(.warning)
+    default:
+      ZStack {
+        Circle().strokeBorder(.lineControl, lineWidth: 1.5).frame(width: 14, height: 14)
+        Circle().fill(.inkSecondary).frame(width: 4, height: 4)
+      }
+    }
   }
 
   private func toggle(_ key: String) {
@@ -378,52 +513,33 @@ struct OKRBoard: View {
     }
   }
 
-  private func statusDotColor(_ status: String) -> Color {
-    switch status {
-    case "at_risk": .warning
-    case "achieved": .success
-    default: .inkTertiary
+  private func toggleDecision() {
+    let apply = { decisionExpanded.toggle() }
+    if reduceMotion {
+      apply()
+    } else {
+      withAnimation(.easeOut(duration: Deernova.durationBase), apply)
     }
   }
 
-  private func statusTextColor(_ status: String) -> Color {
-    switch status {
-    case "at_risk": .warning
-    case "achieved": .success
-    default: .inkSecondary
+  private func inlineCommentBadge(
+    count: Int, target: OKRTarget, showLabel: Bool = false
+  ) -> some View {
+    Button {
+      comment(target)
+    } label: {
+      HStack(spacing: 4) {
+        Image(systemName: "text.bubble").font(.caption2)
+        if showLabel { Text(tr("评论")) }
+        if count > 0 { Text("\(count)").monospacedDigit() }
+      }
+      .font(.caption)
+      .foregroundStyle(.inkSecondary)
+      .padding(.vertical, 4)
+      .contentShape(.rect)
     }
-  }
-
-  private func metricLine(label: String, value: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: Deernova.gapInline) {
-      Text(label).font(.caption).foregroundStyle(.inkTertiary).fixedSize()
-      Text(value).font(.footnote).monospacedDigit().foregroundStyle(.inkSecondary)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-  }
-
-  private func statusTag(_ status: String, label: String) -> some View {
-    switch status {
-    case "at_risk":
-      tag(label, tone: .warning, background: .warningSoft, showsDot: true)
-    case "achieved":
-      tag(label, tone: .success, background: .successSoft, showsDot: true)
-    default:
-      tag(label, tone: .inkSecondary, background: .fillSelected, showsDot: true)
-    }
-  }
-
-  private func tag(_ text: String, tone: Color, background: Color, showsDot: Bool) -> some View {
-    HStack(spacing: Deernova.space1) {
-      if showsDot { Circle().frame(width: 5, height: 5) }
-      Text(text)
-    }
-    .font(.system(size: Deernova.tagFontSize, weight: .medium))
-    .foregroundStyle(tone)
-    .padding(.horizontal, Deernova.tagPaddingX)
-    .frame(height: Deernova.tagHeight)
-    .background(
-      background, in: .rect(cornerRadius: min(Deernova.tagRadius, Deernova.tagHeight / 2)))
+    .buttonStyle(.plain)
+    .accessibilityLabel(tr("评论 %@", target.text))
   }
 
   private func resumeDraftButton(_ target: OKRTarget) -> some View {
@@ -434,28 +550,6 @@ struct OKRBoard: View {
         .frame(minHeight: Deernova.hitMin, alignment: .leading).contentShape(.rect)
     }
     .buttonStyle(.plain)
-  }
-
-  @ViewBuilder private func discuss(_ target: OKRTarget, compactTop: Bool = false) -> some View {
-    if !goal.isArchived {
-      let count = commentCounts[target.id] ?? 0
-      Button {
-        comment(target)
-      } label: {
-        HStack(spacing: 4) {
-          Image(systemName: "text.bubble").font(.caption)
-          if count > 0 {
-            Text("\(count)").font(.caption2).monospacedDigit()
-          }
-        }
-        .foregroundStyle(count > 0 ? .inkSecondary : .inkTertiary)
-        .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin, alignment: .trailing)
-        .contentShape(.rect)
-      }
-      .buttonStyle(.plain)
-      .padding(.vertical, compactTop ? -10 : 0)
-      .accessibilityLabel(tr("评论 %@", target.text))
-    }
   }
 
   @ViewBuilder private func source(

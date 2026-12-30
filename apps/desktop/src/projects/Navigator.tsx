@@ -4,6 +4,57 @@ import type { Goal, Project } from "../api";
 import { goalStateOf } from "../goals/goalState";
 import { Action, AgentMark, Icon, Loader, agentName, date, isoTime } from "../ui";
 
+export function ProjectList({
+	projects,
+	current,
+	select,
+}: {
+	projects: Project[];
+	current: string;
+	select: (id: string) => void;
+}) {
+	const counts = new Map<string, number>();
+	for (const p of projects) counts.set(p.name, (counts.get(p.name) ?? 0) + 1);
+	return (
+		<nav className="scroll padded" aria-label={tr("项目")}>
+			{projects.map((p) => {
+				const showPath = (counts.get(p.name) ?? 0) > 1;
+				const totals = p.total ? tr("%@ 个活跃，共 %@ 个目标", p.active, p.total) : undefined;
+				return (
+					<button
+						key={p.id}
+						title={p.path}
+						className={showPath ? "nav projectWithPath" : "nav"}
+						aria-label={showPath ? [p.name, p.path, totals].filter(Boolean).join(", ") : undefined}
+						aria-current={p.id === current}
+						onClick={() => select(p.id)}
+					>
+						<Icon name="folder" />
+						<span className="projectLabel">
+							<bdi className="clip">{p.name}</bdi>
+							{showPath && (
+								<bdi className="projectLocation" dir="ltr">
+									{p.path}
+								</bdi>
+							)}
+						</span>
+						{p.running && (
+							<span title={tr("命令运行中")}>
+								<Loader />
+							</span>
+						)}
+						{totals && (
+							<small className="push" title={totals}>
+								{p.active}/{p.total}
+							</small>
+						)}
+					</button>
+				);
+			})}
+		</nav>
+	);
+}
+
 export function Navigator({
 	goals,
 	project,

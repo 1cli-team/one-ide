@@ -446,16 +446,30 @@ async function pairFromCamera(exchange, lanAddress) {
       (node) => node.includes('package="' + pkg + '"') && node.includes(root),
     );
   }
-  async function checkPendingAccess(root, draft) {
+  // Only pause the temporary service on the hosted emulator runner. This
+  // keeps the view observable between a user action and its fresh snapshot.
+  async function delaySnapshot(check) {
+    const desktop = server;
+    assert.ok(desktop.kill("SIGSTOP"));
+    const resume = () => desktop.kill("SIGCONT");
+    const safety = setTimeout(resume, 12_000);
+    try {
+      await check();
+    } finally {
+      clearTimeout(safety);
+      resume();
+    }
+  }
+  async function checkPendingAccess(root, { checking = false, draft } = {}) {
     const notice = english.messages[
-      draft ? "正在核对目录和命令权限…" : "连接中断，重连后将重新核对目录和命令权限。"
+      checking ? "正在核对目录和命令权限…" : "连接中断，重连后将重新核对目录和命令权限。"
     ];
     const disabled = (tree, label) =>
       [...tree.matchAll(/<node\b[^>]+>/g)].some(
         ([item]) => item.includes('="' + english.messages[label] + '"') && item.includes('enabled="false"'),
       );
     await waitForControl(
-      draft ? "checking folder access on resume" : "offline folder and command access",
+      checking ? "checking folder and command access" : "offline folder and command access",
       (node, tree) =>
         node.includes('package="' + pkg + '"') &&
         node.includes('="' + notice + '"') &&
@@ -801,19 +815,10 @@ async function pairFromCamera(exchange, lanAddress) {
       node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
     );
     await request("/mobile/access", { id: preview.id, root });
-    // Delay only the disposable service's reply, so the old path would still
-    // be visible here if the app trusted its cached grant after resuming.
-    const desktop = server;
-    assert.ok(desktop.kill("SIGSTOP"));
-    const resume = () => desktop.kill("SIGCONT");
-    const safety = setTimeout(resume, 12_000);
-    try {
+    await delaySnapshot(async () => {
       shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
-      await checkPendingAccess(nextRoot, draft);
-    } finally {
-      clearTimeout(safety);
-      resume();
-    }
+      await checkPendingAccess(nextRoot, { checking: true, draft });
+    });
     await control("电脑已更换共享目录，请重新选择");
     await draftVisible();
     console.log("Android blocked stale folder actions on resume and kept the draft for reselection");
@@ -833,16 +838,52 @@ async function pairFromCamera(exchange, lanAddress) {
     await control("这个项目还没有目标");
     const created = join(root, folder, draft);
     await checkPhoneProject(created);
-    assert.ok(!existsSync(join(nextRoot, folder, draft)), "Project also created in the old share");
+    const other = join(nextRoot, folder, draft);
+    assert.ok(!existsSync(other), "Project also created in the old share");
     console.log("Android kept the draft on Back and created the project in the reselected subfolder");
 
-    // Removing a grant prevents new opens, but the existing workspace stays available.
+    // The desktop opens a different project with the same name. Select by
+    // its full path, then verify the project that actually opened.
+    mkdirSync(other);
+    await request("/projects/open", { path: other });
+    const projectRow = (path) =>
+      waitForControl(
+        "project with matching name and path",
+        (node) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + draft + ", " + path + '"') &&
+          node.includes('clickable="true"'),
+        { stable: true },
+      );
+    tap(await control("展开项目列表", true));
+    await projectRow(created);
+    tap(await projectRow(other));
+    tap(await control("目录与命令", true));
+    await appText(other);
+    back();
+    console.log("Android selected the other same-name project by its full path");
+
+    // The first project is cached with a folder grant. Returning to it
+    // must not bring back the old grant while waiting for the desktop.
     await request("/mobile/access", { id: preview.id, root: "" });
     tap(await control("展开项目列表", true));
     await openPhoneAccess(preview);
     await control("未授权项目目录");
     await control("已允许运行命令和查看日志");
     back();
+    tap(await control("展开项目列表", true));
+    const original = await projectRow(created);
+    await delaySnapshot(async () => {
+      tap(original);
+      tap(await control("展开项目列表", true));
+      tap(await control("设置"));
+      await checkPendingAccess(root, { checking: true });
+    });
+    await checkPairingID(preview);
+    await control("未授权项目目录");
+    await control("已允许运行命令和查看日志");
+    back();
+    console.log("Android rechecked the cached project without restoring its former folder grant");
     tap(await control("目录与命令", true));
     await appText(created);
     await appText("one.manifest.toml");
@@ -867,7 +908,7 @@ async function pairFromCamera(exchange, lanAddress) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-async function openPhoneSettings(device, secondRoot, port) {
+async function openPhoneSettings(device, secondRoot, port, existing, created) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -1184,6 +1225,15 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       (Wait-Control 'Keep current settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       (Wait-Control 'Turn on').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
+      (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $settings = Wait-Control 'Settings'
+      foreach ($path in @([Console]::ReadLine(), [Console]::ReadLine())) {
+        $row = Wait-Control "phoneDraft, $path"
+        if ($row.Current.BoundingRectangle.Height -le $settings.Current.BoundingRectangle.Height) {
+          throw 'Missing wrapped project path in the Windows sidebar'
+        }
+      }
+      Write-Output 'Windows showed the existing and phone-created projects with distinct paths under the same name'
       Close-Preview
       if ($regular.HasExited -or !$regular.CloseMainWindow() -or !$regular.WaitForExit(15000) -or $regular.ExitCode -ne 0) {
         throw 'One IDE did not stay open independently of the preview'
@@ -1208,7 +1258,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
   });
   const exited = once(desktopUI, "close");
   desktopUI.stdin.end(
-    [hostedVersion(), device.pairingRef, device.root, port, secondRoot, ""].join("\n"),
+    [hostedVersion(), device.pairingRef, device.root, port, secondRoot, existing, created, ""].join("\n"),
   );
   assert.equal((await exited)[0], 0, "Windows phone settings failed");
   console.log(
@@ -1269,9 +1319,9 @@ async function request(path, input) {
   if (!response.ok) throw Error(await response.text());
   return response.json();
 }
-async function checkPhoneProject(path) {
+async function checkPhoneProject(path, ...existing) {
   const { projects } = await request("/state");
-  assert.deepEqual(projects.map((p) => p.path), [path]);
+  assert.deepEqual(projects.map((p) => p.path), [path, ...existing]);
   assert.ok(existsSync(join(path, "one.manifest.toml")), "Missing phone-created workspace");
 }
 async function waitFor(predicate, path = "/state") {
@@ -1466,11 +1516,15 @@ try {
     }
     await request("/mobile/access", { id: deviceID, root: prepareFolder("A") });
     const first = (await request("/mobile")).devices.find((d) => d.id === deviceID);
+    const existing = join(first.root, "Project A", "Phone files", "phoneDraft");
+    mkdirSync(existing);
+    await request("/projects/open", { path: existing });
     await stopServer();
     const secondRoot = prepareFolder("B");
-    await openPhoneSettings(first, secondRoot, port);
+    const created = join(secondRoot, "Project B", "Phone files", "phoneDraft");
+    await openPhoneSettings(first, secondRoot, port, existing, created);
     await boot();
-    await checkPhoneProject(join(secondRoot, "Project B", "Phone files", "phoneDraft"));
+    await checkPhoneProject(created, existing);
     assert.equal((await request("/mobile")).devices.length, 2);
     const kept = await androidRequest("/state");
     assert.equal(kept.status, 200);

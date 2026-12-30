@@ -568,6 +568,22 @@ header small {
 .nav small {
 	font-variant-numeric: tabular-nums;
 }
+.projectLabel {
+	display: grid;
+	min-width: 0;
+	gap: var(--gap-tight);
+}
+.projectWithPath {
+	height: auto;
+	align-items: flex-start;
+	padding-block: var(--space-2);
+}
+.projectLocation {
+	color: var(--ink-secondary);
+	font: var(--type-caption);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 .tabs {
 	display: flex;
 	align-items: center;

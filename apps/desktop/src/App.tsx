@@ -12,7 +12,7 @@ import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip }
 import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
 import { Structure } from "./projects/Structure";
-import { Navigator } from "./projects/Navigator";
+import { Navigator, ProjectList } from "./projects/Navigator";
 import { Details, turnDayKey } from "./goals/Details";
 import { TurnDetail, type CommentTarget } from "./goals/Turn";
 import { Comments } from "./goals/Comments";
@@ -384,33 +384,7 @@ export default function App() {
 								)}
 							</span>
 						</div>
-						<nav className="scroll padded">
-							{d.projects.map((p) => (
-								<button
-									key={p.id}
-									title={p.path}
-									className="nav"
-									aria-current={p.id === current.id}
-									onClick={() => selectProject(p.id)}
-								>
-									<Icon name="folder" />
-									<span className="clip">{p.name}</span>
-									{p.running && (
-										<span title={tr("命令运行中")}>
-											<Loader />
-										</span>
-									)}
-									{p.total > 0 && (
-										<small
-											className="push"
-											title={tr("%@ 个活跃，共 %@ 个目标", p.active, p.total)}
-										>
-											{p.active}/{p.total}
-										</small>
-									)}
-								</button>
-							))}
-						</nav>
+						<ProjectList projects={d.projects} current={current.id} select={selectProject} />
 						<div className="padded settingsLink">{settingsButton}</div>
 					</aside>
 				)}

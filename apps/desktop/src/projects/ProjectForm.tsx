@@ -3,7 +3,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
-import { FolderPicker, remotePath, sharedFolderIssue } from "../phone/FolderPicker";
+import { FolderPicker, remotePath, useSharedFolder } from "../phone/FolderPicker";
 import { Choice, Button, Problem, Sheet } from "../ui";
 
 export function ProjectForm({
@@ -17,7 +17,7 @@ export function ProjectForm({
 }) {
 	const [title, setTitle] = useState("");
 	const [destination, setDestination] = useState({ expectedRoot: root, path: "" });
-	const issue = sharedFolderIssue(root, destination.expectedRoot);
+	const { issue, canBrowse } = useSharedFolder(root, destination.expectedRoot);
 	const [choosing, setChoosing] = useState(false);
 	const [template, choose] = useState("");
 	const [pickError, setPickError] = useState<unknown>();
@@ -38,7 +38,7 @@ export function ProjectForm({
 		<button
 			type="button"
 			className="secondary"
-			disabled={root === "" || save.isPending}
+			disabled={!canBrowse || save.isPending}
 			onClick={async () => {
 				setPickError(undefined);
 				if (root !== undefined) return setChoosing(true);

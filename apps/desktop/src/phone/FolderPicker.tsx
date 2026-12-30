@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, type Project } from "../api";
 import { tr } from "../i18n";
 import { Icon, Loader, Problem, Sheet } from "../ui";
+import { usePhoneAccessIssue } from "./Session";
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Props = {
@@ -19,14 +20,22 @@ export function remotePath(root: string, relative: string) {
 	return root.replace(/\/$/, "") + "/" + relative;
 }
 
-export function sharedFolderIssue(root: string | undefined, expectedRoot: string | undefined) {
-	if (root === "") return tr("电脑已停止共享目录，请在电脑上重新授权。");
-	if (root !== expectedRoot) return tr("电脑已更换共享目录，请重新选择");
+export function useSharedFolder(root: string | undefined, expectedRoot: string | undefined) {
+	const accessIssue = usePhoneAccessIssue();
+	if (accessIssue) return { issue: accessIssue, canBrowse: false };
+	if (root === "")
+		return { issue: tr("电脑已停止共享目录，请在电脑上重新授权。"), canBrowse: false };
+	// A changed share allows browsing, but the previous selection cannot be submitted.
+	return {
+		issue: root !== expectedRoot ? tr("电脑已更换共享目录，请重新选择") : undefined,
+		canBrowse: true,
+	};
 }
 
 export function FolderPicker({ root, initialPath, project, close, choose }: Props) {
 	const [openedRoot, setOpenedRoot] = useState(root);
-	const issue = project ? undefined : sharedFolderIssue(root, openedRoot);
+	const share = useSharedFolder(root, openedRoot);
+	const issue = project ? undefined : share.issue;
 	const [parts, setParts] = useState(() => (initialPath ? initialPath.split("/") : []));
 	const path = parts.join("/");
 	const folders = useQuery({
@@ -47,7 +56,7 @@ export function FolderPicker({ root, initialPath, project, close, choose }: Prop
 		return (
 			<Sheet title={tr("选择目录")} close={close}>
 				<Problem error={issue} />
-				{root && (
+				{share.canBrowse && (
 					<footer>
 						<button
 							type="button"

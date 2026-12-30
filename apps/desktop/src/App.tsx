@@ -6,7 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, workspaceState } from "./api";
 import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
-import { ForgetComputer, PhoneAccess, PhoneReconnect } from "./phone/Session";
+import { ForgetComputer, PhoneAccess, PhoneOffline, PhoneReconnect } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
@@ -126,9 +126,10 @@ export default function App() {
 		setEditingGoalId("");
 	};
 	const d = state.data;
+	const offline = phone && state.isError;
 	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
 	const root = phone ? (d?.mobile?.root ?? "") : undefined;
-	const mayAdd = !phone || !!root;
+	const mayAdd = !phone || (!offline && !!root);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -296,7 +297,7 @@ export default function App() {
 		</span>
 	);
 	return (
-		<>
+		<PhoneOffline.Provider value={offline}>
 			<Reveal open={settings} className="settingsLayer">
 				<Settings
 					agents={d.agents}
@@ -531,7 +532,7 @@ export default function App() {
 							key={current.id}
 							project={current}
 							close={closePanel}
-							allowCommands={!phone || !!d.mobile?.commands}
+							allowCommands={!phone || (!offline && !!d.mobile?.commands)}
 						/>
 					</Reveal>
 				)}
@@ -567,6 +568,6 @@ export default function App() {
 					</Button>
 				</Reveal>
 			</main>
-		</>
+		</PhoneOffline.Provider>
 	);
 }

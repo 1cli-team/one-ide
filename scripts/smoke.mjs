@@ -355,7 +355,7 @@ async function pairFromCamera(exchange, lanAddress) {
       );
       let current;
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
-        if (!matches(node)) continue;
+        if (!matches(node, tree)) continue;
         const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
         if (!bounds) continue;
         const [, x, y, right, bottom] = bounds.map(Number);
@@ -444,6 +444,18 @@ async function pairFromCamera(exchange, lanAddress) {
     await waitForControl(
       "granted project folder",
       (node) => node.includes('package="' + pkg + '"') && node.includes(root),
+    );
+  }
+  async function checkOfflineAccess(root) {
+    const notice = english.messages["连接中断，重连后将重新核对目录和命令权限。"];
+    await waitForControl(
+      "offline folder and command access",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + notice + '"') &&
+        !tree.includes(root) &&
+        !tree.includes('="' + english.messages["已允许运行命令和查看日志"] + '"') &&
+        !tree.includes('="' + english.messages["打开项目"] + '"'),
     );
   }
 
@@ -628,6 +640,12 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
       await control("连接中断，正在重连…");
+      await checkOfflineAccess(root);
+      await checkPairingID(preview);
+      await openPhoneAccess(preview);
+      await checkOfflineAccess(root);
+      await request("/mobile/access", { id: preview.id, commands: false });
+      console.log("Android kept the pairing ID and hid stale grants on the welcome and connection screens");
       shell("am", "force-stop", pkg);
       start();
       await control("已配对的电脑");
@@ -655,9 +673,15 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
     assert.ok(!online.inviting && !online.retrying);
     assert.equal(online.devices[0].id, preview.id);
-    assert.equal(online.devices[0].commands, 1);
+    assert.equal(online.devices[0].commands, 0);
     assert.equal(online.devices[0].root, root);
-    await control("设置");
+    await checkWelcomeFolder(preview, root);
+    await openPhoneAccess(preview);
+    await control("未授权运行命令和查看日志");
+    await request("/mobile/access", { id: preview.id, commands: true });
+    await checkGrantedFolder(root);
+    back();
+    console.log("Android refreshed command access changed during the outage and retained the folder");
     tap(await control("打开项目"));
     // The bottom sheet slides in while the listing loads. Tap the row only
     // once its bounds agree across two consecutive accessibility snapshots.
@@ -753,8 +777,16 @@ async function pairFromCamera(exchange, lanAddress) {
     }
     await draftVisible();
     await chooseDestination(nextRoot);
+    // While the draft is open, the desktop can stop listening and withdraw
+    // the folder. A failed refresh is distinct from confirmed removal.
+    await request("/mobile/stop", {});
+    await checkOfflineAccess(nextRoot);
+    await draftVisible();
     await request("/mobile/access", { id: preview.id, root: "" });
+    await request("/mobile/start", { path: address });
     await control("电脑已停止共享目录，请在电脑上重新授权。");
+    await draftVisible();
+    console.log("Android kept the draft through a disconnect and confirmed folder removal on reconnect");
     await request("/mobile/access", { id: preview.id, root });
     await control("电脑已更换共享目录，请重新选择");
     await draftVisible();

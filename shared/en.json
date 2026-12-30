@@ -89,6 +89,7 @@
     "归档会停止执行和提醒，保留全部历史记录供只读查阅。": "Archiving stops runs and reminders while keeping all history read-only.",
     "删除后将永久清除该目标的全部执行记录和评论，无法恢复。": "Deleting permanently removes all turns, tool calls, and comments for this goal.",
     "已归档目标为只读，取消归档后可继续讨论": "Archived goals are read-only. Unarchive to continue discussing.",
+    "只读": "Read-only",
     "目标已归档，请先取消归档": "This goal is archived. Unarchive it first.",
     "目标未处于归档状态": "This goal is not archived.",
     "目标已归档，提醒已停止": "Goal archived. Reminders stopped.",

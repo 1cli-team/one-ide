@@ -444,14 +444,21 @@ struct GoalPage: View {
           focusTick: focusTick
         )
       } else if showArchivedBanner {
+        let notice = tr("已归档目标为只读，取消归档后可继续讨论")
         HStack(spacing: Deernova.space2) {
-          Text(tr("已归档目标为只读，取消归档后可继续讨论"))
-            .font(.caption).foregroundStyle(.inkTertiary)
+          ViewThatFits(in: .horizontal) {
+            Text(notice)
+            Text(tr("只读"))
+            Image(systemName: "lock")
+          }
+          .font(.caption).foregroundStyle(.inkTertiary)
+          .accessibilityLabel(notice)
           Spacer(minLength: 0)
           Button(tr("取消归档")) {
             board.action("/goals/unarchive", ["id": goal.id])
           }
           .font(.caption.weight(.medium)).foregroundStyle(Color.link)
+          .fixedSize()
           .disabled(board.working)
         }
         .padding(.horizontal, Deernova.pageMargin).padding(.vertical, Deernova.space3)

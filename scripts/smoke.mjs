@@ -566,7 +566,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkNewPairing(preview);
     back();
     await waitingForFolder();
-    const root = join(work, "Phone projects");
+    const root = join(work, "手机项目 + #1");
     const prefix = "Demo workspace with a long shared folder name";
     const folder = prefix + " B";
     function prepareShare(share) {
@@ -646,7 +646,7 @@ async function pairFromCamera(exchange, lanAddress) {
     }
     await enterWorkspace(root);
     // The desktop can switch shares while a phone is still inside a folder.
-    const nextRoot = join(work, "Shared again");
+    const nextRoot = join(work, "手机项目 + #2");
     prepareShare(nextRoot);
     await request("/mobile/access", { id: preview.id, root: nextRoot });
     await control("电脑已更换共享目录，请重新选择");
@@ -663,20 +663,35 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("input", "text", draft);
     const draftVisible = () =>
       waitForControl("project draft", (node) => titleInput(node) && node.includes(draft));
+    async function chooseDestination(share) {
+      tap(await control("选择目录", true));
+      await enterWorkspace(share);
+      tap(await control("选择此目录", true));
+      await draftVisible();
+      await appText(join(share, folder));
+    }
     await draftVisible();
+    await chooseDestination(nextRoot);
     await request("/mobile/access", { id: preview.id, root: "" });
     await control("电脑已停止共享目录，请在电脑上重新授权。");
     await request("/mobile/access", { id: preview.id, root });
     await control("电脑已更换共享目录，请重新选择");
     await draftVisible();
+    // Both shares have identically named children. A changed grant must
+    // start at its root, while reopening the same selection should resume.
+    await chooseDestination(root);
     tap(await control("选择目录", true));
+    await control("没有子目录");
+    await appText(join(root, folder));
+    back();
     await workspace();
-    tap(await control("选择此目录", true));
+    back();
     await draftVisible();
+    await appText(join(root, folder));
     tap(await control("关闭", true));
     await control("打开项目");
     assert.equal((await request("/state")).projects.length, 0);
-    console.log("Android reconnected, reselected a changed share and retained its project draft");
+    console.log("Android reselected a changed share, reopened the chosen subfolder and kept the draft on Back");
 
     // Keep the preview paired while the same phone joins from the debug app.
     // Both devices have the same display name, but different grants.
@@ -744,6 +759,8 @@ async function openPhoneSettings(device, secondRoot, port) {
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+    # Node and the Android transport both write UTF-8, independent of the host code page.
+    [Console]::SetIn([IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8))
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
     function Wait-Control([string]$name) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
@@ -942,6 +959,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $phone.StartInfo.CreateNoWindow = $true
       $phone.StartInfo.RedirectStandardInput = $true
       $phone.StartInfo.RedirectStandardOutput = $true
+      $phone.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
       $null = $phone.Start()
       try {
         $id = Read-PhoneReply $phone
@@ -966,7 +984,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PhoneReply $phone) -cne $secondRoot.Replace('\\', '/')) {
           throw 'Android and Windows displayed different shared folders'
         }
-        Write-Output 'Android browsed its own shared folder after the Windows preview restarted'
+        Write-Output 'Android browsed the Windows share with Chinese text, spaces, + and # after restart'
         Select-PhoneFolder $label -child 'Project B'
         $selected = Join-Path $secondRoot 'Project B'
         $null = Wait-Control $selected
@@ -1306,7 +1324,7 @@ try {
     // Only the original phone starts with a grant. The new phone must receive
     // the other folder by its newly issued pairing ID.
     function prepareFolder(suffix) {
-      const root = join(work, "Shared projects with a long common folder name for Android " + suffix);
+      const root = join(work, "手机项目 + #2 Shared projects with a long common folder name for Android " + suffix);
       mkdirSync(join(root, "Project " + suffix, "Phone files"), { recursive: true });
       return realpathSync.native(root);
     }

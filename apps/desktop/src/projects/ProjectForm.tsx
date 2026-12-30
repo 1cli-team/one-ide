@@ -34,6 +34,25 @@ export function ProjectForm({
 		setDestination({ expectedRoot: root, path });
 		if (save.isError) save.reset();
 	}
+	const folderButton = (
+		<button
+			type="button"
+			className="secondary"
+			disabled={root === "" || save.isPending}
+			onClick={async () => {
+				setPickError(undefined);
+				if (root !== undefined) return setChoosing(true);
+				try {
+					const dir = await open({ directory: true });
+					if (dir) setPath(dir);
+				} catch (err) {
+					setPickError(err);
+				}
+			}}
+		>
+			{tr("选择目录")}
+		</button>
+	);
 	return (
 		<Sheet
 			title={tr("新建项目")}
@@ -64,35 +83,32 @@ export function ProjectForm({
 					/>
 					<small>{tr("项目名称只能以字母或数字开头，且仅支持字母、数字、连字符和下划线")}</small>
 				</label>
-				<label>
-					{tr("保存位置")}
-					<div className="line">
-						<input
-							value={issue ? "" : root ? remotePath(root, destination.path) : destination.path}
-							readOnly={root !== undefined}
-							required
-							placeholder={tr("父目录")}
-							onChange={(e) => setPath(e.target.value)}
-						/>
-						<button
-							type="button"
-							className="secondary"
-							disabled={root === "" || save.isPending}
-							onClick={async () => {
-								setPickError(undefined);
-								if (root !== undefined) return setChoosing(true);
-								try {
-									const v = await open({ directory: true });
-									if (v) setPath(v);
-								} catch (err) {
-									setPickError(err);
-								}
-							}}
-						>
-							{tr("选择目录")}
-						</button>
+				{root === undefined ? (
+					<label>
+						{tr("保存位置")}
+						<div className="line">
+							<input
+								value={destination.path}
+								required
+								placeholder={tr("父目录")}
+								onChange={(e) => setPath(e.target.value)}
+							/>
+							{folderButton}
+						</div>
+					</label>
+				) : (
+					<div className="control">
+						<div className="line">
+							{tr("保存位置")}
+							{folderButton}
+						</div>
+						{!issue && (
+							<bdi className="phoneDestination" dir="ltr">
+								{remotePath(root, destination.path)}
+							</bdi>
+						)}
 					</div>
-				</label>
+				)}
 				<div className="control">
 					{tr("One CLI 模板")}
 					<Choice
@@ -118,7 +134,12 @@ export function ProjectForm({
 				</footer>
 			</form>
 			{root !== undefined && choosing && (
-				<FolderPicker root={root} close={() => setChoosing(false)} choose={setPath} />
+				<FolderPicker
+					root={root}
+					initialPath={issue ? undefined : destination.path}
+					close={() => setChoosing(false)}
+					choose={setPath}
+				/>
 			)}
 		</Sheet>
 	);

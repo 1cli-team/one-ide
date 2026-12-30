@@ -7,6 +7,7 @@ import { Icon, Loader, Problem, Sheet } from "../ui";
 type Item = { name: string; folder: boolean; link: boolean };
 type Props = {
 	root: string;
+	initialPath?: string;
 	project?: Project;
 	close: () => void;
 	choose: (path: string) => void;
@@ -23,10 +24,10 @@ export function sharedFolderIssue(root: string | undefined, expectedRoot: string
 	if (root !== expectedRoot) return tr("电脑已更换共享目录，请重新选择");
 }
 
-export function FolderPicker({ root, project, close, choose }: Props) {
+export function FolderPicker({ root, initialPath, project, close, choose }: Props) {
 	const [openedRoot, setOpenedRoot] = useState(root);
 	const issue = project ? undefined : sharedFolderIssue(root, openedRoot);
-	const [parts, setParts] = useState<string[]>([]);
+	const [parts, setParts] = useState(() => (initialPath ? initialPath.split("/") : []));
 	const path = parts.join("/");
 	const folders = useQuery({
 		enabled: !issue,

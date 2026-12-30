@@ -763,7 +763,9 @@ function openPhoneSettings(device, secondRoot, port) {
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      $edits = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit)
+      $fields = [OrCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Edit),
+        [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::ComboBox))
       $select = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
@@ -771,19 +773,26 @@ function openPhoneSettings(device, secondRoot, port) {
         $dialog = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $match)
         if (!$dialog) { $dialog = $window.FindFirst([TreeScope]::Descendants, $match) }
         if (!$dialog) { continue }
-        $field = $dialog.FindAll([TreeScope]::Descendants, $edits) |
-          Where-Object { $_.Current.IsEnabled -and ($_.Current.Name -in 'Folder:', 'Folder' -or $_.Current.AutomationId -eq '1001') } |
-          Select-Object -First 1
         $button = $dialog.FindFirst([TreeScope]::Descendants, $select)
-        if ($field -and $button) {
-          $field.SetFocus()
-          $field.GetCurrentPattern([ValuePattern]::Pattern).SetValue($path)
+        if (!$button) { continue }
+        # The folder field can be an edit or the editable part of a combo box.
+        # Exclude the search and address bars in the top half of the picker.
+        $bounds = $dialog.Current.BoundingRectangle
+        $candidates = $dialog.FindAll([TreeScope]::Descendants, $fields)
+        foreach ($field in $candidates) {
+          $box = $field.Current.BoundingRectangle
+          if (!$field.Current.IsEnabled -or $box.IsEmpty -or $box.Top -lt $bounds.Top + $bounds.Height / 2) { continue }
+          $value = $null
+          if (!$field.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) { continue }
+          if ($field.Current.IsKeyboardFocusable) { $field.SetFocus() }
+          $value.SetValue($path)
+          if ($value.Current.Value -ne $path) { throw 'Folder picker did not accept the temporary directory' }
           $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
           return
         }
       } while ([DateTime]::UtcNow -lt $deadline)
       if (!$dialog) { throw 'Missing native folder dialog for the scanned pairing ID' }
-      throw "Missing Windows folder controls: field=$([bool]$field), select=$([bool]$button)"
+      throw "Missing Windows folder controls: candidates=$($candidates.Count), select=$([bool]$button)"
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()

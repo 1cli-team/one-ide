@@ -711,6 +711,13 @@ function openPhoneSettings(device, secondRoot, port) {
       } while ([DateTime]::UtcNow -lt $deadline)
       throw "Missing enabled control in One IDE: $name"
     }
+    function Open-PhoneTab([string]$build) {
+      $settings = Wait-Control 'Settings'
+      $settings.SetFocus()
+      $settings.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $null = Wait-Control $build
+    }
     function Wait-PairingTime([int]$below) {
       $text = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Text)
       $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -775,24 +782,32 @@ function openPhoneSettings(device, secondRoot, port) {
         if (!$dialog) { continue }
         $button = $dialog.FindFirst([TreeScope]::Descendants, $select)
         if (!$button) { continue }
-        # The folder field can be an edit or the editable part of a combo box.
-        # Exclude the search and address bars in the top half of the picker.
+        # Visit the edit inside a combo box before its parent. The parent can
+        # report the previous selection while the edit contains the new path.
         $bounds = $dialog.Current.BoundingRectangle
         $candidates = $dialog.FindAll([TreeScope]::Descendants, $fields)
-        foreach ($field in $candidates) {
+        $controls = @()
+        for ($i = $candidates.Count - 1; $i -ge 0; $i--) {
+          $field = $candidates[$i]
           $box = $field.Current.BoundingRectangle
+          # Exclude the search and address bars.
           if (!$field.Current.IsEnabled -or $box.IsEmpty -or $box.Top -lt $bounds.Top + $bounds.Height / 2) { continue }
           $value = $null
           if (!$field.TryGetCurrentPattern([ValuePattern]::Pattern, [ref]$value) -or $value.Current.IsReadOnly) { continue }
-          if ($field.Current.IsKeyboardFocusable) { $field.SetFocus() }
-          $value.SetValue($path)
-          if ($value.Current.Value -ne $path) { throw 'Folder picker did not accept the temporary directory' }
+          $controls += "$($field.Current.ClassName)#$($field.Current.AutomationId)"
+          if ($value.Current.Value -ne $path) {
+            if ($field.Current.IsKeyboardFocusable) { $field.SetFocus() }
+            $value.SetValue($path)
+            # Read back on the next UI Automation snapshot, after the picker
+            # has processed the edit. Never submit a different directory.
+            break
+          }
           $button.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
           return
         }
       } while ([DateTime]::UtcNow -lt $deadline)
       if (!$dialog) { throw 'Missing native folder dialog for the scanned pairing ID' }
-      throw "Missing Windows folder controls: candidates=$($candidates.Count), select=$([bool]$button)"
+      throw "Folder picker did not confirm the path: writable=$controls, select=$([bool]$button)"
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()
@@ -848,18 +863,14 @@ function openPhoneSettings(device, secondRoot, port) {
       # Keep the regular app running while opening the paired preview.
       $app = $regular
       $version = [Console]::ReadLine()
-      (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
-      $null = Wait-Control "One IDE $version"
+      Open-PhoneTab "One IDE $version"
       $null = Wait-Control 'Turn on and pair'
       if (!(Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.one-ide\\one-ide.db'))) {
         throw 'Regular desktop did not open its own database'
       }
       $app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide-preview.exe') -PassThru
-      (Wait-Control 'Settings').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      Open-PhoneTab "One IDE Preview $version"
       if ($app.MainWindowTitle -ne 'One IDE Preview') { throw 'Missing preview window title' }
-      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
-      $null = Wait-Control "One IDE Preview $version"
       Write-Output 'Windows showed both installed app names, versions and checkout revisions'
       $null = Wait-Control 'Android'
       $null = Wait-Control 'iPhone'

@@ -118,6 +118,21 @@ function prepareAndroid() {
         return new JSONObject(desktop.request("/state", null).getString("data")).getJSONObject("mobile");
       }
 
+      static String listing(String root) {
+        return "/projects/folders?expectedRoot=" + URLEncoder.encode(root, UTF_8);
+      }
+
+      static String browseShare(Desktop desktop, String child) throws Exception {
+        var shared = access(desktop);
+        if (shared.getBoolean("commands")) throw new AssertionError("Phone inherited command access");
+        String root = shared.getString("root");
+        if (root.isEmpty()) throw new AssertionError("Phone did not receive the shared folder");
+        var folders = new JSONArray(desktop.request(listing(root), null).getString("data"));
+        if (folders.length() != 1 || !child.equals(folders.getString(0)))
+          throw new AssertionError("Phone could not browse the chosen Windows folder");
+        return root;
+      }
+
       // Keep this client alive across the desktop restart. Report the pairing
       // ID and temporary directory, never the pixels, invitation or token.
       static void scanWindow(String[] args, BufferedReader in, PrintWriter out) throws Exception {
@@ -132,17 +147,14 @@ function prepareAndroid() {
             throw new AssertionError("New phone inherited an existing grant");
           out.println(initial.getString("pairingRef"));
           if (in.readLine() == null) throw new EOFException("Windows did not confirm the shared folder");
-          var shared = access(desktop);
-          if (shared.getBoolean("commands")) throw new AssertionError("Phone inherited command access");
-          String root = shared.getString("root");
-          if (root.isEmpty()) throw new AssertionError("Phone did not receive the shared folder");
-          String path = "/projects/folders?expectedRoot=" + URLEncoder.encode(root, UTF_8);
-          var folders = new JSONArray(desktop.request(path, null).getString("data"));
-          if (folders.length() != 1 || !"Project B".equals(folders.getString(0)))
-            throw new AssertionError("Phone could not browse the chosen Windows folder");
+          String root = browseShare(desktop, "Project B");
           out.println(root);
+          if (in.readLine() == null || desktop.request(listing(root), null).getInt("status") != 400)
+            throw new AssertionError("Previous selection still worked after the Windows folder change");
+          String selected = browseShare(desktop, "Phone files");
+          out.println(selected);
           if (in.readLine() == null || !access(desktop).getString("root").isEmpty()
-              || desktop.request(path, null).getInt("status") != 400)
+              || desktop.request(listing(selected), null).getInt("status") != 400)
             throw new AssertionError("Folder removal did not take effect on the paired phone");
           out.println("removed");
           for (int i = 0; i < 60; i++) {
@@ -793,6 +805,48 @@ async function openPhoneSettings(device, secondRoot, port) {
         throw 'One IDE Preview did not close normally'
       }
     }
+    function Select-SharedSubfolder([string]$label, [string]$child) {
+      # Change folder starts in the existing share. Use the native list and
+      # confirm button in this phone's dialog, without typing or pasting paths.
+      $owner = [AutomationElement]::FromHandle($app.MainWindowHandle)
+      (Wait-Control "Change folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $title = "Allow $label to open and create projects in this folder"
+      $match = [AndCondition]::new(
+        [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
+        [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
+      $folder = [PropertyCondition]::new([AutomationElement]::NameProperty, $child)
+      $confirm = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
+      $deadline = [DateTime]::UtcNow.AddSeconds(15)
+      do {
+        Start-Sleep -Milliseconds 200
+        $dialog = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $match)
+        if (!$dialog) { $dialog = $owner.FindFirst([TreeScope]::Descendants, $match) }
+        if (!$dialog) { continue }
+        foreach ($item in $dialog.FindAll([TreeScope]::Descendants, $folder)) {
+          $selection = $null
+          if (!$item.TryGetCurrentPattern([SelectionItemPattern]::Pattern, [ref]$selection)) { continue }
+          if (!$selection.Current.IsSelected) {
+            $selection.Select()
+            break
+          }
+          foreach ($button in $dialog.FindAll([TreeScope]::Descendants, $confirm)) {
+            $invoke = $null
+            if ($button.Current.IsEnabled -and $button.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
+              $invoke.Invoke()
+              return
+            }
+          }
+        }
+      } while ([DateTime]::UtcNow -lt $deadline)
+      # Only report control types and supported actions, never dialog contents.
+      foreach ($control in @($dialog, $item, $button)) {
+        if ($control) {
+          $patterns = $control.GetSupportedPatterns().ProgrammaticName -join ', '
+          Write-Output "Picker $($control.Current.ControlType.ProgrammaticName): $patterns"
+        }
+      }
+      throw "Windows folder picker timed out: dialog=$([bool]$dialog), selected=$($selection.Current.IsSelected), confirm=$([bool]$button)"
+    }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()
       if (!$reply.Wait(20000) -or !$reply.Result) { throw 'Missing response from the Android client' }
@@ -835,7 +889,15 @@ async function openPhoneSettings(device, secondRoot, port) {
           throw 'Android and Windows displayed different shared folders'
         }
         Write-Output 'Android browsed its own shared folder after the Windows preview restarted'
-        $remove.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        Select-SharedSubfolder $label 'Project B'
+        $selected = Join-Path $secondRoot 'Project B'
+        $null = Wait-Control $selected
+        $phone.StandardInput.WriteLine()
+        if ((Read-PhoneReply $phone) -cne $selected.Replace('\\', '/')) {
+          throw 'Android did not receive the folder selected in Windows'
+        }
+        Write-Output 'Windows selected a child in the native picker and Android browsed it after rejecting the old path'
+        (Wait-Control "Remove folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Choose folder for $label"
         $phone.StandardInput.WriteLine()
         if ((Read-PhoneReply $phone) -ne 'removed') { throw 'Android still had folder access' }
@@ -1189,7 +1251,7 @@ try {
     // the other folder by its newly issued pairing ID.
     function prepareFolder(suffix) {
       const root = join(work, "Shared projects with a long common folder name for Android " + suffix);
-      mkdirSync(join(root, "Project " + suffix), { recursive: true });
+      mkdirSync(join(root, "Project " + suffix, "Phone files"), { recursive: true });
       return realpathSync.native(root);
     }
     await request("/mobile/access", { id: deviceID, root: prepareFolder("A") });

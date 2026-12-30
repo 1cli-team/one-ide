@@ -147,6 +147,7 @@ struct AuthorMark: View {
 
 struct TurnBody: View {
   let item: ExecutionTurn
+  let waiting: Bool
   var onOpenTools: (() -> Void)? = nil
   var onRetry: (() -> Void)? = nil
   var retrying = false
@@ -195,19 +196,7 @@ struct TurnBody: View {
               if ev.id != events.last?.id { Divider() }
             }
             if item.status == "in_progress" {
-              HStack(spacing: Deernova.space2) {
-                WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-                Text(tr("正在继续推进…")).font(.footnote).foregroundStyle(.brand)
-                if let onOpenTools {
-                  Button(
-                    item.callCount > 0
-                      ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
-                    action: onOpenTools
-                  )
-                  .font(.footnote).foregroundStyle(Color.link)
-                }
-              }
-              .padding(.top, Deernova.space2)
+              activity(tr("正在继续推进…"), tools: onOpenTools).padding(.top, Deernova.space2)
             }
             if item.error.isEmpty, let onRetry {
               Button(action: onRetry) {
@@ -225,29 +214,12 @@ struct TurnBody: View {
           if !item.body.isEmpty {
             ReportText(bodyText: item.body).font(.callout).textSelection(.enabled)
           } else if item.error.isEmpty && item.status == "in_progress" {
-            HStack(spacing: Deernova.space2) {
-              WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-              Text(tr("等待回复…")).font(.footnote).foregroundStyle(.brand)
-            }
+            activity(tr("等待回复…"))
           } else if item.error.isEmpty {
             Text(tr("本轮无文字回复")).font(.footnote).foregroundStyle(.inkTertiary)
           }
         } else if item.status == "in_progress" {
-          VStack(alignment: .leading, spacing: Deernova.space2) {
-            HStack(spacing: Deernova.space2) {
-              WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-              Text(tr("正在推进，关键记录将实时同步"))
-                .font(.footnote).foregroundStyle(.brand)
-            }
-            if let onOpenTools {
-              Button(
-                item.callCount > 0
-                  ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
-                action: onOpenTools
-              )
-              .font(.footnote).foregroundStyle(Color.link)
-            }
-          }
+          activity(tr("正在推进，关键记录将实时同步"), tools: onOpenTools)
         } else {
           VStack(alignment: .leading, spacing: Deernova.space2) {
             if item.error.isEmpty {
@@ -286,6 +258,29 @@ struct TurnBody: View {
       }
     }
   }
+
+  @ViewBuilder private func activity(_ running: String, tools open: (() -> Void)? = nil)
+    -> some View
+  {
+    let status = HStack(spacing: Deernova.space2) {
+      if waiting {
+        Text(tr("等待授权")).foregroundStyle(.warning)
+      } else {
+        WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
+        Text(running).foregroundStyle(.brand)
+      }
+    }.font(.footnote)
+    if let open {
+      let tools = Button(
+        item.callCount > 0 ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
+        action: open
+      ).font(.footnote).foregroundStyle(Color.link)
+      GoalInfoRow(leading: status, trailing: tools)
+    } else {
+      status
+    }
+  }
+
   private func eventRow(_ event: TurnEvent) -> some View {
     let clock = Text(event.clockText)
       .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)

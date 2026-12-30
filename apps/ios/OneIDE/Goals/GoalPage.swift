@@ -208,13 +208,16 @@ struct GoalPage: View {
     let index = buildDiscussionIndex(goalTurns)
     let activeReply = activeReplying(in: index.open)
     let currentTurn = thread.flatMap { id in goalTurns.first { $0.id == id } }
+    let approval = thread == nil || currentTurn?.status == "in_progress" ? goal.approval : nil
     ScrollViewReader { proxy in
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
-          if let approval = goal.approval { authorization(approval) }
+          if let approval {
+            GoalApproval(board: board, goalID: goal.id, approval: approval).id(approval.id)
+          }
           if thread != nil {
             if let entry = currentTurn {
-              turnDetail(entry, goalTurns: goalTurns, index: index)
+              turnDetail(entry, goalTurns: goalTurns, index: index, waiting: approval != nil)
             } else {
               Text(tr("暂无执行记录"))
                 .font(.subheadline).foregroundStyle(.inkTertiary)
@@ -462,9 +465,12 @@ struct GoalPage: View {
       set: { infoOverride = $0 }
     )
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let waiting = goal.stateKind == .waiting
+    let showsSchedule =
+      goal.stateKind == .running || (goal.stateKind == .active && nextReminderTime != nil)
     let compact =
-      section == .turns && typeSize >= .accessibility3 && goal.okr?.summary != nil
-      && (goal.stateKind == .running || (goal.stateKind == .active && nextReminderTime != nil))
+      section == .turns && typeSize >= .accessibility3
+      && (waiting || (goal.okr?.summary != nil && showsSchedule))
     return VStack(alignment: .leading, spacing: Deernova.space2) {
       if !compact {
         ViewThatFits(in: .horizontal) {
@@ -494,7 +500,9 @@ struct GoalPage: View {
           SavedAttachmentStrip(api: board.api, items: atts)
         }
       } label: {
-        if compact, let compactTime = nextReminderTime {
+        if compact && waiting {
+          Text(tr("目标信息")).font(.caption).foregroundStyle(.inkSecondary)
+        } else if compact, let compactTime = nextReminderTime {
           let time = HStack(spacing: Deernova.space1) {
             Image(systemName: "bell").font(.caption2)
             Text(compactTime).font(.caption).monospacedDigit()
@@ -678,12 +686,13 @@ struct GoalPage: View {
   }
 
   @ViewBuilder private func turnDetail(
-    _ entry: ExecutionTurn, goalTurns: [ExecutionTurn], index: DiscussionIndex
+    _ entry: ExecutionTurn, goalTurns: [ExecutionTurn], index: DiscussionIndex, waiting: Bool
   )
     -> some View
   {
     let origin = Text(entry.sourceLabel)
-    let outcome = Text(entry.outcome).foregroundStyle(entry.tone)
+    let outcome = Text(waiting ? tr("等待授权") : entry.outcome)
+      .foregroundStyle(waiting ? .warning : entry.tone)
     let timestamp = Text(formatTimestamp(Date(timeIntervalSince1970: entry.timestamp)))
     ViewThatFits(in: .horizontal) {
       HStack(spacing: Deernova.space3) {
@@ -725,6 +734,7 @@ struct GoalPage: View {
         && !goal.isArchived && goal.busy != true && ready
       TurnBody(
         item: entry,
+        waiting: waiting,
         onOpenTools: { turnSection = .tools },
         onRetry: canRetry
           ? {
@@ -740,38 +750,99 @@ struct GoalPage: View {
       commentsList(goalTurns: goalTurns, index: index)
     }
   }
+}
 
-  private func authorization(_ approval: Approval) -> some View {
-    VStack(alignment: .leading, spacing: Deernova.space2) {
-      HStack(spacing: 6) {
-        Circle().fill(.warning).frame(width: 7, height: 7)
-        Text(tr("请求授权")).font(.subheadline.weight(.semibold))
+private struct GoalApproval: View {
+  let board: Board
+  let goalID: String
+  let approval: Approval
+
+  @State private var reading = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    // Keep the options with the full request. A preview can only open the reader.
+    ViewThatFits {
+      VStack(alignment: .leading, spacing: Deernova.space2) {
+        heading
+        request
+        HStack(spacing: Deernova.space2) { options }
       }
-      Text(approval.title).font(.footnote).textSelection(.enabled)
-        .padding(Deernova.space2)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
-      HStack(spacing: Deernova.space2) {
-        ForEach(approval.options, id: \.optionId) { opt in
-          let primary = opt.kind == "allow_once"
-          Button {
-            board.action(
-              "/permission", ["id": goal.id, "request": approval.id, "option": opt.optionId])
-          } label: {
-            Text(
-              primary ? tr("仅允许这次") : opt.kind == "reject_once" ? tr("拒绝这次") : opt.name
-            )
-            .font(.subheadline.weight(.medium))
-            .frame(maxWidth: .infinity, minHeight: 36)
-            .foregroundStyle(primary ? .onAccent : .ink)
-            .background(primary ? Color.ink : Color.surfaceRaised, in: Capsule())
-          }.buttonStyle(.plain).disabled(board.working)
-        }
+      Button {
+        reading = true
+      } label: {
+        HStack(spacing: Deernova.space2) {
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            heading.fixedSize(horizontal: false, vertical: true)
+            if typeSize < .accessibility3 {
+              Text(approval.title).font(.caption).lineLimit(1).foregroundStyle(.inkSecondary)
+            }
+          }
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right").font(.caption).foregroundStyle(.inkSecondary)
+        }.frame(minHeight: Deernova.hitMin).contentShape(.rect)
       }
+      .buttonStyle(.plain)
+      .accessibilityLabel(tr("请求授权"))
+      .accessibilityValue(String(approval.title.prefix { !$0.isNewline }.prefix(60)))
     }
+    .frame(maxWidth: .infinity, maxHeight: Deernova.approvalCodeMaxHeight, alignment: .leading)
     .padding(Deernova.space3)
     .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .padding(.top, Deernova.space2)
+    .sheet(isPresented: $reading) {
+      GoalDetailReader(title: tr("授权请求内容")) {
+        VStack(alignment: .leading, spacing: Deernova.space3) {
+          request
+          VStack(spacing: Deernova.space2) { options }
+        }
+      }
+    }
+  }
+
+  private var heading: some View {
+    HStack(spacing: 6) {
+      Circle().fill(.warning).frame(width: 7, height: 7)
+      Text(tr("请求授权")).font(.footnote.weight(.semibold))
+    }
+  }
+
+  private var request: some View {
+    Text(approval.title).font(.footnote).textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(Deernova.space2)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(tr("授权请求内容"))
+      .accessibilityValue(approval.title)
+      .accessibilityAddTraits(.isStaticText)
+  }
+
+  private var options: some View {
+    ForEach(approval.options, id: \.optionId) { opt in
+      let primary = opt.kind == "allow_once"
+      Button {
+        reading = false
+        board.action(
+          "/permission", ["id": goalID, "request": approval.id, "option": opt.optionId])
+      } label: {
+        Text(primary ? tr("仅允许这次") : opt.kind == "reject_once" ? tr("拒绝这次") : opt.name)
+          .font(.subheadline.weight(.medium))
+          .multilineTextAlignment(.center)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.horizontal, Deernova.space3)
+          .padding(.vertical, Deernova.space1)
+          .frame(maxWidth: .infinity, minHeight: Deernova.buttonHeightMd)
+          .foregroundStyle(primary ? .onAccent : .ink)
+          .background(
+            primary ? Color.ink : Color.surfaceRaised,
+            in: RoundedRectangle(cornerRadius: Deernova.cardRadius)
+          )
+          .frame(minHeight: Deernova.hitMin)
+          .contentShape(.rect)
+      }.buttonStyle(.plain).disabled(board.working)
+    }
   }
 }
 

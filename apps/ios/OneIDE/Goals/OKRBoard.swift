@@ -20,6 +20,7 @@ struct OKRResultCounts: View {
 }
 
 struct OKRBoard: View {
+  static let overviewAnchor = "okr-overview"
   static let summaryAnchor = "okr-summary-heading"
 
   let goal: Goal
@@ -83,11 +84,14 @@ struct OKRBoard: View {
       HStack {
         Text(tr("最近一次总结")).font(.headline)
         Spacer()
-        if !typeSize.isAccessibilitySize { source(number, subject: tr("最近一次总结")) }
+        if !typeSize.isAccessibilitySize {
+          source(number, subject: tr("最近一次总结"), anchor: Self.overviewAnchor)
+        }
       }
       Text(text).padding(.bottom, Deernova.space2)
       if typeSize.isAccessibilitySize {
-        source(number, subject: tr("最近一次总结")).frame(maxWidth: .infinity, alignment: .trailing)
+        source(number, subject: tr("最近一次总结"), anchor: Self.overviewAnchor)
+          .frame(maxWidth: .infinity, alignment: .trailing)
       }
     }
     if !needsReview { resultList }

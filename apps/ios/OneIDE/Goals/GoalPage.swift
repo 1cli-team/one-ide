@@ -238,6 +238,7 @@ struct GoalPage: View {
         }
         .padding(.horizontal, Deernova.pageMargin)
         .padding(.bottom, Deernova.space6)
+        .id(OKRBoard.overviewAnchor)
       }
       .scrollPosition(id: $historyPosition, anchor: .top)
       .task {
@@ -245,12 +246,19 @@ struct GoalPage: View {
         guard let sourceAnchor else { return }
         await Task.yield()
         guard !Task.isCancelled else { return }
+        self.sourceAnchor = nil
+        // A legacy summary disappears when the first results or summary arrive.
+        if sourceAnchor == OKRBoard.overviewAnchor {
+          if goal.okr?.summary != nil || goal.okr?.keyResults.isEmpty == false {
+            proxy.scrollTo(sourceAnchor, anchor: .top)
+          }
+          return
+        }
         // After newer measurements move the summary down, keep its notice and progress together.
         let movedSummary =
           sourceAnchor == OKRBoard.summaryAnchor && goal.okr?.summaryNeedsReview == true
         proxy.scrollTo(sourceAnchor, anchor: movedSummary ? .top : nil)
         readingAnchor = sourceAnchor
-        self.sourceAnchor = nil
       }
       .task(id: scrollTarget) {
         guard let target = scrollTarget else { return }

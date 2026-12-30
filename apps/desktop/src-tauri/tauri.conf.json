@@ -23,7 +23,7 @@
 			}
 		],
 		"security": {
-			"csp": "default-src 'self'; img-src 'self' data: blob: asset:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*",
+			"csp": "default-src 'self'; img-src 'self' data: blob: asset:; media-src 'self' blob: http://127.0.0.1:*; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost http://127.0.0.1:*",
 			"capabilities": [
 				{
 					"identifier": "main",

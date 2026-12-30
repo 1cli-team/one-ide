@@ -82,6 +82,7 @@ export default function App() {
 		const shortcut = (event: KeyboardEvent) => {
 			if (isIMEEvent(event) || event.defaultPrevented) return;
 			if (event.key === "Escape") {
+				if (document.querySelector('[role="dialog"]')) return;
 				if (settings) setSettings(false);
 				else if (modal) return;
 				else if (side) setSide(false);
@@ -197,10 +198,11 @@ export default function App() {
 		setSide(false);
 		closePanel();
 	};
-	const filesLabel = filesOpen ? tr("收起右侧栏") : tr("目录与命令");
+	const filesLabel = filesOpen ? tr("收起右侧栏") : tr("产物与目录");
+	const artifactCount = goal?.artifacts?.length ?? 0;
 	const filesButton = (
 		<Button
-			className="icon filesToggle"
+			className={artifactCount > 0 ? "commentToggle filesToggle" : "icon filesToggle"}
 			tip={filesLabel}
 			aria-label={filesLabel}
 			aria-expanded={filesOpen}
@@ -211,6 +213,7 @@ export default function App() {
 			}}
 		>
 			<Icon name="sidebar" />
+			{artifactCount > 0 && <span className="toolbarCount">{artifactCount}</span>}
 		</Button>
 	);
 	function changeDay(key: string, open: boolean) {
@@ -542,8 +545,18 @@ export default function App() {
 						<Structure
 							key={current.id}
 							project={current}
+							goal={goal}
+							goals={d.goals}
 							close={closePanel}
 							allowCommands={!phone || !!d.mobile?.commands}
+							onJumpTurn={
+								goal
+									? (turnNumber) => {
+											const match = turns.find((t) => t.turn === turnNumber);
+											if (match) select(goal.id, match.id, "body");
+										}
+									: undefined
+							}
 						/>
 					</Reveal>
 				)}

@@ -5,7 +5,7 @@ enum Screen: Hashable {
   case project(String)
   case archived(project: String?)
   case goal(String, project: String, turnId: String? = nil, showTools: Bool = false)
-  case structure(String)
+  case structure(String, goalId: String? = nil)
   case usage
 }
 
@@ -96,9 +96,9 @@ struct Workspace: View {
               ToolbarItemGroup(placement: .topBarTrailing) {
                 Menu {
                   Button {
-                    path.append(.structure(id))
+                    path.append(.structure(id, goalId: nil))
                   } label: {
-                    Label(tr("目录与命令"), systemImage: "folder")
+                    Label(tr("产物与目录"), systemImage: "folder")
                   }
                   Button {
                     path.append(.settings)
@@ -136,12 +136,13 @@ struct Workspace: View {
           } else {
             WorkspaceStatus(board: board)
           }
-        case .structure(let id):
+        case .structure(let id, let goalId):
           if let data = board.snapshot, let project = data.projects.first(where: { $0.id == id }) {
             ProjectStructure(
-              board: board, project: project, allowed: data.mobile?.commands == true
+              board: board, project: project, goalId: goalId,
+              allowed: data.mobile?.commands == true
             )
-            .navigationTitle(tr("目录与命令")).navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(tr("产物与目录")).navigationBarTitleDisplayMode(.inline)
           } else {
             WorkspaceStatus(board: board)
           }
@@ -193,7 +194,8 @@ struct Workspace: View {
     }
     .onChange(of: path) { _, new in
       switch new.last(where: { $0 != .settings && $0 != .usage }) {
-      case .goal(_, let id, _, _), .project(let id), .structure(let id), .archived(.some(let id)):
+      case .goal(_, let id, _, _), .project(let id), .structure(let id, _),
+        .archived(.some(let id)):
         board.project = id
       default: board.project = ""
       }

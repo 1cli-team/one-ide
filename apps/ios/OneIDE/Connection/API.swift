@@ -129,6 +129,52 @@ final class API: Sendable {
   func getData(_ path: String, query: [String: String]) async throws -> Data {
     try await request(queryPath(path, query: query))
   }
+  func downloadFile(_ path: String, query: [String: String], filename: String) async throws -> URL {
+    let fullPath = queryPath(path, query: query)
+    guard fullPath.hasPrefix("/"),
+      let url = URL(string: "https://" + computer.address + fullPath),
+      url.scheme == "https", let host = url.host, let port = url.port,
+      "\(host):\(port)" == computer.address
+    else {
+      throw Notice("电脑地址无效")
+    }
+    var req = URLRequest(url: url)
+    if !computer.token.isEmpty {
+      req.setValue("Bearer " + computer.token, forHTTPHeaderField: "Authorization")
+    }
+    let (tempURL, response) = try await session.download(for: req)
+    guard let http = response as? HTTPURLResponse else {
+      try? FileManager.default.removeItem(at: tempURL)
+      throw Notice("没有收到电脑响应。")
+    }
+    if http.statusCode == 401 {
+      try? FileManager.default.removeItem(at: tempURL)
+      throw Notice("访问已撤销，请移除此电脑并重新配对。")
+    }
+    if http.statusCode == 403 {
+      try? FileManager.default.removeItem(at: tempURL)
+      throw Notice("请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。")
+    }
+    if http.statusCode != 200 {
+      let msg = (try? String(contentsOf: tempURL, encoding: .utf8))?.trimmingCharacters(
+        in: .whitespacesAndNewlines)
+      try? FileManager.default.removeItem(at: tempURL)
+      throw Notice(msg?.isEmpty == false ? msg! : "文件读取失败")
+    }
+    let safeName = (filename as NSString).lastPathComponent
+    let destDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "one-ide-preview-\(UUID().uuidString)", isDirectory: true)
+    let destURL = destDir.appendingPathComponent(safeName.isEmpty ? "file" : safeName)
+    try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
+    do {
+      try FileManager.default.moveItem(at: tempURL, to: destURL)
+    } catch {
+      try? FileManager.default.removeItem(at: tempURL)
+      try? FileManager.default.removeItem(at: destDir)
+      throw error
+    }
+    return destURL
+  }
   func get<T: Decodable>(_ path: String, query: [String: String]) async throws -> T {
     try await read(queryPath(path, query: query))
   }

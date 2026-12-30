@@ -25,6 +25,11 @@ struct Directory: View {
   var choose: ((String) -> Void)?
   @State private var entries: [FileItem]?
   @State private var error: String?
+  @State private var creatingFolder = false
+  @State private var newFolderName = ""
+  @State private var creating = false
+  @State private var createError: String?
+  private struct CreatedFolder: Decodable { let name, path: String }
   var title: String {
     relative.isEmpty
       ? (root as NSString).lastPathComponent : (relative as NSString).lastPathComponent
@@ -36,6 +41,11 @@ struct Directory: View {
           Text(joinPath(root, relative)).font(.footnote).foregroundStyle(
             .inkSecondary
           ).textSelection(.enabled)
+        }
+      }
+      if let createError {
+        Section {
+          Text(createError).font(.footnote).foregroundStyle(.danger)
         }
       }
       if let error {
@@ -56,6 +66,12 @@ struct Directory: View {
               } label: {
                 FileLabel(item: item)
               }
+            } else if choose == nil, let project, !item.link {
+              NavigationLink {
+                FilePreviewView(api: api, project: project, relativePath: nextRelative)
+              } label: {
+                FileLabel(item: item)
+              }
             } else {
               FileLabel(item: item)
             }
@@ -69,13 +85,51 @@ struct Directory: View {
     }.workspaceList().navigationTitle(title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        if let choose {
-          ToolbarItem(placement: .confirmationAction) {
-            Button(tr("选择此目录")) { choose(relative) }.disabled(entries == nil || error != nil)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+          Button {
+            newFolderName = ""
+            createError = nil
+            creatingFolder = true
+          } label: {
+            Image(systemName: "folder.badge.plus")
+          }
+          .accessibilityLabel(tr("新建文件夹"))
+          .disabled(entries == nil || error != nil || creating)
+          if let choose {
+            Button(tr("选择此目录")) { choose(relative) }
+              .disabled(entries == nil || error != nil || creating)
           }
         }
       }
+      .alert(tr("新建文件夹"), isPresented: $creatingFolder) {
+        TextField(tr("文件夹名称"), text: $newFolderName)
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+        Button(tr("取消"), role: .cancel) {}
+        Button(tr("创建")) { createFolder() }
+      }
       .refreshable { await refresh() }.task { await refresh() }
+  }
+  func createFolder() {
+    let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    creating = true
+    createError = nil
+    Task {
+      defer { creating = false }
+      do {
+        var body: [String: String] = ["path": relative, "name": trimmed]
+        if let project {
+          body["project"] = project.id
+        } else {
+          body["expectedRoot"] = root
+        }
+        let _: CreatedFolder = try await api.post("/projects/folders/create", body: body)
+        await refresh()
+      } catch {
+        if !Task.isCancelled { createError = error.localizedDescription }
+      }
+    }
   }
   func refresh() async {
     do {
@@ -84,7 +138,8 @@ struct Directory: View {
           "/projects/tree", query: ["project": project.id, "path": relative])
         entries = choose == nil ? rows : rows.filter { $0.folder && !$0.link }
       } else {
-        let names: [String] = try await api.get("/projects/folders", query: ["path": relative])
+        let names: [String] = try await api.get(
+          "/projects/folders", query: ["path": relative, "expectedRoot": root])
         entries = names.map { FileItem(name: $0, folder: true, link: false) }
       }
       error = nil

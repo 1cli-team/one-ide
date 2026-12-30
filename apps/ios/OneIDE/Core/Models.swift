@@ -102,8 +102,25 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
   }
 }
 
+struct GoalArtifact: Decodable, Identifiable, Equatable, Hashable {
+  let goal, path, title, summary, kind: String
+  let turn: Int
+  let created, updatedAt: TimeInterval
+  var id: String { goal + ":" + path }
+  var fileName: String { (path as NSString).lastPathComponent }
+  var fileMark: String { fileMarkForName(fileName) }
+}
+
+struct ProjectFileMeta: Decodable, Equatable {
+  let name, path, mime, kind: String
+  let size: Int
+  let text: Bool
+  let modTime: TimeInterval
+}
+
 struct Goal: Decodable, Identifiable, Equatable {
   var okr: GoalOKR?
+  var artifacts: [GoalArtifact]?
   enum StateKind { case waiting, running, active, resting, archived, failed }
   let id, project, title, agent, status, error: String
   let created: TimeInterval

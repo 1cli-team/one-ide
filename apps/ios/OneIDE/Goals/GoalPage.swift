@@ -66,6 +66,7 @@ struct GoalPage: View {
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
+  @State private var decisionExpanded = false
   @State private var infoOverride: Bool?
   @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
@@ -344,6 +345,10 @@ struct GoalPage: View {
             )
             .disabled(board.working)
           }
+          NavigationLink(value: Screen.structure(goal.project, goalId: goal.id)) {
+            Image(systemName: "sidebar.right")
+          }
+          .accessibilityLabel(tr("产物与目录"))
           Menu {
             if !goal.isArchived {
               Button {
@@ -483,22 +488,6 @@ struct GoalPage: View {
       }
     )
     return VStack(alignment: .leading, spacing: 0) {
-      if !compactHeader {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: Deernova.space2) {
-            summaryStatus(with: summaryAgent.lineLimit(1))
-            Spacer(minLength: Deernova.space2)
-            summaryReminder
-          }
-          VStack(alignment: .leading, spacing: Deernova.space1) {
-            summaryStatus(with: summaryAgent.lineLimit(1))
-            summaryReminder
-          }
-        }
-        .padding(.horizontal, Deernova.pageMargin)
-        .padding(.top, Deernova.space2)
-        .padding(.bottom, Deernova.space1)
-      }
       let items: [UnderlineTab<GoalSection>] = [
         UnderlineTab(.overview, title: tr("概览")),
         UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
@@ -534,6 +523,22 @@ struct GoalPage: View {
       .padding(.horizontal, Deernova.pageMargin)
       .overlay(alignment: .bottom) { Divider() }
     }.background(.surface)
+  }
+
+  private var overviewStatusStrip: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Deernova.space2) {
+        summaryStatus(with: summaryAgent.lineLimit(1))
+        Spacer(minLength: Deernova.space2)
+        summaryReminder
+      }
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        summaryStatus(with: summaryAgent.lineLimit(1))
+        summaryReminder
+      }
+    }
+    .padding(.top, Deernova.space3)
+    .padding(.bottom, Deernova.space1)
   }
 
   @ViewBuilder private func goalRoot(
@@ -583,6 +588,7 @@ struct GoalPage: View {
 
     switch section {
     case .overview:
+      if !compactHeader { overviewStatusStrip }
       let okrCommentCounts = Dictionary(
         grouping: index.open.compactMap { $0.okrTarget?.id },
         by: { $0 }
@@ -592,6 +598,7 @@ struct GoalPage: View {
         turns: goalTurns,
         commentCounts: okrCommentCounts,
         expandedKeys: $expandedOKRKeys,
+        decisionExpanded: $decisionExpanded,
         hasDraft: commentDrafts.hasDraft,
         readingAnchor: readingAnchor, restore: { scrollTarget = $0 },
         openSource: { turnID, anchor in
@@ -821,7 +828,11 @@ struct GoalPage: View {
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       reveal: { target in
-        if target.kind == "keyResult" { expandedOKRKeys.insert(target.key) }
+        if target.kind == "keyResult" {
+          expandedOKRKeys.insert(target.key)
+        } else if target.kind == "summary" && target.key == "decision" {
+          decisionExpanded = true
+        }
         section = .overview
         // Include the summary heading and any warning about newer results.
         let progress = target.kind == "summary" && target.key == "progress"
@@ -914,11 +925,13 @@ private struct GoalApproval: View {
 
   var body: some View {
     // Keep the options with the full request. A preview can only open the reader.
-    ViewThatFits {
-      VStack(alignment: .leading, spacing: Deernova.space2) {
-        heading
-        request
-        HStack(spacing: Deernova.space2) { options }
+    ViewThatFits(in: .horizontal) {
+      if !typeSize.isAccessibilitySize && !approval.title.contains(where: \.isNewline) {
+        VStack(alignment: .leading, spacing: Deernova.space2) {
+          heading
+          request
+          HStack(spacing: Deernova.space2) { options }
+        }
       }
       Button {
         reading = true
@@ -938,7 +951,7 @@ private struct GoalApproval: View {
       .accessibilityLabel(tr("请求授权"))
       .accessibilityValue(String(approval.title.prefix { !$0.isNewline }.prefix(60)))
     }
-    .frame(maxWidth: .infinity, maxHeight: Deernova.approvalCodeMaxHeight, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Deernova.space3)
     .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .padding(.top, Deernova.space2)

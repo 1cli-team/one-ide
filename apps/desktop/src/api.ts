@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
-import { phone, phoneRequest } from "./phone/bridge";
+import { phone, phoneProjectFile, phoneRequest } from "./phone/bridge";
 import { attachmentForm, legacySubmission, type Upload } from "./uploads";
 
 export interface Project {
@@ -40,6 +40,25 @@ export type OkrTarget = { version: number; text: string } & (
 	| { kind: "keyResult"; key: string; status: ResultStatus }
 	| { kind: "summary"; key: "progress" | "decision" | "nextFocus" }
 );
+export interface GoalArtifact {
+	goal: string;
+	path: string;
+	title: string;
+	summary: string;
+	kind: string;
+	turn: number;
+	created: number;
+	updatedAt: number;
+}
+export interface ProjectFileMeta {
+	name: string;
+	path: string;
+	size: number;
+	mime: string;
+	kind: string;
+	text: boolean;
+	modTime: number;
+}
 export interface Goal {
 	okr?: {
 		keyResults: KeyResult[];
@@ -47,6 +66,7 @@ export interface Goal {
 		summaryNeedsReview?: boolean;
 		recentFailures?: { count: number; turn: number };
 	};
+	artifacts?: GoalArtifact[];
 	id: string;
 	project: string;
 	title: string;
@@ -203,13 +223,54 @@ export async function api<T = { id: string }>(
 		}
 	}
 	if (!res.ok) throw Error(data?.error || "操作失败");
-	if (body && path !== "/agents/options" && path !== "/memory/probe") refresh();
+	if (
+		body &&
+		path !== "/agents/options" &&
+		path !== "/memory/probe" &&
+		path !== "/projects/file/ticket"
+	)
+		refresh();
 	return data as T;
 }
 export async function fetchBlob(path: string, signal?: AbortSignal): Promise<Blob> {
 	const res = await request(path, undefined, signal);
 	if (!res.ok) throw Error("操作失败");
 	return res.blob();
+}
+export async function fetchProjectFileBlob(
+	project: string,
+	path: string,
+	signal?: AbortSignal,
+): Promise<Blob> {
+	if (phone) {
+		const res = await fetch(phoneProjectFile(project, path), { signal });
+		if (!res.ok) throw Error("文件读取失败");
+		return res.blob();
+	}
+	return fetchBlob(
+		"/projects/file?project=" + encodeURIComponent(project) + "&path=" + encodeURIComponent(path),
+		signal,
+	);
+}
+export async function projectFileMediaUrl(
+	project: string,
+	path: string,
+	signal?: AbortSignal,
+): Promise<string> {
+	if (phone) return phoneProjectFile(project, path);
+	if (!connection) {
+		connection = invoke<{ url: string; token: string }>("connection").catch((err) => {
+			connection = undefined;
+			throw err;
+		});
+	}
+	const { url } = await connection;
+	const { ticket } = await api<{ ticket: string }>(
+		"/projects/file/ticket",
+		{ project, path },
+		signal,
+	);
+	return url + "/projects/file?ticket=" + encodeURIComponent(ticket);
 }
 // One phone session connects to one desktop. Its first snapshot advertises
 // whether it understands binary uploads, before the workspace can be edited.

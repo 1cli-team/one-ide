@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, type Project } from "../api";
 import { tr } from "../i18n";
-import { Icon, Loader, Problem, Sheet } from "../ui";
+import { Button, Icon, Loader, Problem, Sheet } from "../ui";
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Props = {
@@ -27,6 +27,8 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 	const [openedRoot, setOpenedRoot] = useState(root);
 	const issue = project ? undefined : sharedFolderIssue(root, openedRoot);
 	const [parts, setParts] = useState<string[]>([]);
+	const [creating, setCreating] = useState(false);
+	const [folderName, setFolderName] = useState("");
 	const path = parts.join("/");
 	const folders = useQuery({
 		enabled: !issue,
@@ -42,6 +44,23 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 			return items.filter((item) => item.folder && !item.link).map((item) => item.name);
 		},
 	});
+	const createFolder = useMutation({
+		mutationFn: (name: string) =>
+			api<{ name: string; path: string }>(
+				"/projects/folders/create",
+				project ? { project: project.id, path, name } : { path, expectedRoot: root, name },
+			),
+		onSuccess: () => {
+			setCreating(false);
+			setFolderName("");
+			void folders.refetch();
+		},
+	});
+	const cancelCreate = () => {
+		setCreating(false);
+		setFolderName("");
+		createFolder.reset();
+	};
 	if (issue) {
 		return (
 			<Sheet title={tr("选择目录")} close={close}>
@@ -54,6 +73,7 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 							onClick={() => {
 								setParts([]);
 								setOpenedRoot(root);
+								cancelCreate();
 							}}
 						>
 							{tr("重新选择")}
@@ -64,9 +84,14 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 		);
 	}
 	const absolute = remotePath(root, path);
-	const goUp = parts.length ? () => setParts(parts.slice(0, -1)) : undefined;
+	const goUp = parts.length
+		? () => {
+				setParts(parts.slice(0, -1));
+				cancelCreate();
+			}
+		: undefined;
 	return (
-		<Sheet title={tr("选择目录")} close={close} onEscape={goUp}>
+		<Sheet title={tr("选择目录")} close={close} onEscape={creating ? cancelCreate : goUp}>
 			<div className="phoneFolders">
 				<button type="button" disabled={!goUp} onClick={goUp}>
 					<Icon name="chevron-left" />
@@ -88,7 +113,10 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 							className="nav"
 							key={name}
 							type="button"
-							onClick={() => setParts([...parts, name])}
+							onClick={() => {
+								setParts([...parts, name]);
+								cancelCreate();
+							}}
 						>
 							<Icon name="folder" />
 							<span className="clip">{name}</span>
@@ -96,19 +124,70 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 						</button>
 					))}
 				</div>
-				<footer>
-					<button
-						className="primary"
-						type="button"
-						disabled={!folders.isSuccess}
-						onClick={() => {
-							choose(project ? absolute : path);
-							close();
+				{creating ? (
+					<form
+						className="phoneNewFolder"
+						onSubmit={(e) => {
+							e.preventDefault();
+							const trimmed = folderName.trim();
+							if (!trimmed || createFolder.isPending) return;
+							createFolder.mutate(trimmed);
 						}}
 					>
-						{tr("选择此目录")}
-					</button>
-				</footer>
+						<input
+							autoFocus
+							value={folderName}
+							disabled={createFolder.isPending}
+							placeholder={tr("文件夹名称")}
+							aria-label={tr("文件夹名称")}
+							onChange={(e) => {
+								setFolderName(e.target.value);
+								if (createFolder.isError) createFolder.reset();
+							}}
+						/>
+						<Problem error={createFolder.error} />
+						<footer>
+							<button type="button" disabled={createFolder.isPending} onClick={cancelCreate}>
+								{tr("取消")}
+							</button>
+							<Button
+								type="submit"
+								className="primary"
+								busy={createFolder.isPending}
+								disabled={!folderName.trim() || createFolder.isPending}
+							>
+								{tr("创建")}
+							</Button>
+						</footer>
+					</form>
+				) : (
+					<footer>
+						<button
+							type="button"
+							className="secondary"
+							disabled={!folders.isSuccess}
+							onClick={() => {
+								createFolder.reset();
+								setFolderName("");
+								setCreating(true);
+							}}
+						>
+							<Icon name="plus" />
+							{tr("新建文件夹")}
+						</button>
+						<button
+							className="primary"
+							type="button"
+							disabled={!folders.isSuccess}
+							onClick={() => {
+								choose(project ? absolute : path);
+								close();
+							}}
+						>
+							{tr("选择此目录")}
+						</button>
+					</footer>
+				)}
 			</div>
 		</Sheet>
 	);

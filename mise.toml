@@ -229,6 +229,10 @@ run = "xcodebuild -quiet -project OneIDE.xcodeproj -scheme OneIDE -configuration
 dir = 'apps/ios'
 run = "node scripts/package.mjs"
 
+[tasks.ios-testflight]
+dir = 'apps/ios'
+run = "node scripts/testflight.mjs"
+
 [tasks.ios-format]
 dir = 'apps/ios'
 run = "xcrun swift-format format --in-place OneIDE/App/*.swift OneIDE/Connection/*.swift OneIDE/Core/*.swift OneIDE/Design/Components.swift OneIDE/Projects/*.swift OneIDE/Goals/*.swift OneIDE/Usage/*.swift"

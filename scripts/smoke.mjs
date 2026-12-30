@@ -834,6 +834,8 @@ public static extern IntPtr Send(IntPtr window, int message, IntPtr size, System
 public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
 [DllImport("user32.dll")]
 public static extern bool IsWindowEnabled(IntPtr window);
+[DllImport("user32.dll")]
+public static extern bool IsWindowVisible(IntPtr window);
 [DllImport("user32.dll", ExactSpelling = true)]
 public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr command, IntPtr control);
 '@
@@ -853,11 +855,14 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         return $true
       }, [IntPtr]::Zero)
       if ($edits.Count -ne 1) { return $false }
-      $text = [Text.StringBuilder]::new($path, 1024)
-      $null = [Smoke.FolderPicker]::Send($edits[0], 0x000C, [IntPtr]::Zero, $text) # WM_SETTEXT
-      $null = $text.Clear()
+      # The shell can refresh the edit while opening its initial folder.
+      # Confirm only if the full path survives until the next picker poll.
+      $text = [Text.StringBuilder]::new(1024)
       $null = [Smoke.FolderPicker]::Send($edits[0], 0x000D, [IntPtr]::new($text.Capacity), $text) # WM_GETTEXT
-      return $text.ToString() -ceq $path
+      if ($text.ToString() -ceq $path) { return $true }
+      $null = $text.Clear().Append($path)
+      $null = [Smoke.FolderPicker]::Send($edits[0], 0x000C, [IntPtr]::Zero, $text) # WM_SETTEXT
+      return $false
     }
     function Select-PhoneFolder([string]$label, [string]$path, [string]$child) {
       $owner = [AutomationElement]::FromHandle($app.MainWindowHandle)
@@ -897,6 +902,10 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         # WM_COMMAND, IDOK. No keyboard input goes to the foreground window.
         if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
           throw 'Windows did not accept the folder confirmation'
+        }
+        while ([Smoke.FolderPicker]::IsWindowVisible($handle)) {
+          if ([DateTime]::UtcNow -ge $deadline) { throw "$action folder dialog stayed open after confirmation" }
+          Start-Sleep -Milliseconds 100
         }
         return
       } while ([DateTime]::UtcNow -lt $deadline)

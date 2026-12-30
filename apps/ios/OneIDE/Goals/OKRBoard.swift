@@ -47,9 +47,9 @@ struct OKRBoard: View {
     }
     if let summary = goal.okr?.summary {
       let needsReview = goal.okr?.summaryNeedsReview == true
-      let fullWidth = typeSize >= .accessibility3 && !needsReview && !summary.progress.isEmpty
+      let fullWidth = typeSize >= .accessibility3 && !summary.progress.isEmpty
       if fullWidth {
-        fullWidthProgress(summary)
+        fullWidthProgress(summary, needsReview: needsReview)
       } else {
         let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
         HStack {
@@ -71,9 +71,12 @@ struct OKRBoard: View {
       HStack {
         Text(tr("最近一次总结")).font(.headline)
         Spacer()
-        source(number)
+        if !typeSize.isAccessibilitySize { source(number) }
       }
       Text(text).padding(.bottom, Deernova.space2)
+      if typeSize.isAccessibilitySize {
+        source(number).frame(maxWidth: .infinity, alignment: .trailing)
+      }
     }
     if !results.isEmpty {
       HStack(spacing: Deernova.space2) {
@@ -84,31 +87,29 @@ struct OKRBoard: View {
       ForEach(results) { result in
         let target = result.commentTarget
         Divider()
-        let controls = HStack(spacing: 0) {
+        let description = Text(result.description).fixedSize(horizontal: false, vertical: true)
+        let controls = HStack(spacing: Deernova.space1) {
           source(result.turn)
           discuss(target)
-        }
+        }.fixedSize()
         let status = Text(target.label)
           .fontWeight(result.status == "at_risk" ? .semibold : .regular)
           .foregroundStyle(result.status == "at_risk" ? Color.ink : Color.inkSecondary)
         let measurement = Text("\(status)  \(result.measurement)")
           .font(.subheadline).monospacedDigit().foregroundStyle(.inkSecondary)
           .fixedSize(horizontal: false, vertical: true)
+        // Allow wrapping beside the controls only at standard text sizes.
+        let heading = description.frame(idealWidth: typeSize.isAccessibilitySize ? nil : 0)
         ViewThatFits(in: .horizontal) {
           HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: Deernova.space1) {
-              Text(result.description)
+              description
               measurement
             }
             Spacer(minLength: Deernova.space1)
             controls
           }
-          VStack(alignment: .leading, spacing: Deernova.space1) {
-            HStack(spacing: 0) {
-              Text(result.description).fixedSize(horizontal: false, vertical: true)
-              Spacer(minLength: Deernova.space1)
-              controls
-            }
+          withSource(heading, actions: controls, spacing: Deernova.space1) {
             measurement
           }
         }.padding(.vertical, Deernova.space2).id(target.id)
@@ -145,8 +146,7 @@ struct OKRBoard: View {
             .accessibilityHidden(true)
         }
       } else {
-        let underHeading = key == "progress" && typeSize >= .accessibility3
-        (inline && !underHeading ? Text("\(label)  \(text)") : Text(text))
+        (inline ? Text("\(label)  \(text)") : Text(text))
           .gridCellColumns(inline ? 2 : 1)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -155,19 +155,45 @@ struct OKRBoard: View {
     }.frame(minHeight: Deernova.hitMin).id(target.id)
   }
 
-  private func fullWidthProgress(_ summary: GoalOKR.Summary) -> some View {
+  private func fullWidthProgress(_ summary: GoalOKR.Summary, needsReview: Bool) -> some View {
     let target = OKRTarget(
       kind: "summary", key: "progress", version: summary.version, text: summary.progress)
-    let title = Text(target.label).font(.footnote.weight(.semibold)).accessibilityAddTraits(
-      .isHeader)
+    let title = Text(needsReview ? tr("上次摘要") : target.label)
+      .font(.footnote.weight(.semibold)).accessibilityAddTraits(.isHeader)
     let actions = HStack(spacing: Deernova.space1) {
       source(summary.turn)
       discuss(target)
     }
-    return VStack(alignment: .leading, spacing: 0) {
-      GoalInfoRow(leading: title, trailing: actions)
-      Text(summary.progress).fixedSize(horizontal: false, vertical: true)
+    return withSource(title, actions: actions) {
+      if needsReview {
+        Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
+      }
+      Text(summary.progress)
     }.id(target.id)
+  }
+
+  private func withSource(
+    _ title: some View, actions: some View, spacing: CGFloat = 0,
+    @ViewBuilder content: () -> some View
+  ) -> some View {
+    let detail = VStack(alignment: .leading, spacing: 0) { content() }
+      .fixedSize(horizontal: false, vertical: true)
+    return ViewThatFits(in: .horizontal) {
+      VStack(alignment: .leading, spacing: spacing) {
+        HStack(spacing: 0) {
+          title
+          Spacer(minLength: Deernova.space2)
+          actions.fixedSize()
+        }
+        // Only the title and controls determine whether the header fits.
+        detail.frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+      }
+      VStack(alignment: .leading, spacing: spacing) {
+        title
+        detail
+        actions.frame(maxWidth: .infinity, alignment: .trailing)
+      }
+    }
   }
 
   @ViewBuilder private func discuss(_ target: OKRTarget) -> some View {
@@ -185,7 +211,7 @@ struct OKRBoard: View {
   @ViewBuilder private func source(_ number: Int) -> some View {
     if let turn = turns.first(where: { $0.turn == number }) {
       NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)) {
-        Text("#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.inkSecondary)
+        Text(verbatim: "#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.inkSecondary)
           .fixedSize()
           .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin).contentShape(.rect)
       }.buttonStyle(.plain).accessibilityLabel(tr("第 %@ 轮", number))

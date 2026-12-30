@@ -324,7 +324,7 @@ struct TurnRow: View {
   }
 
   var body: some View {
-    let number = Text("#\(item.turn)").monospacedDigit()
+    let number = Text(verbatim: "#\(item.turn)").monospacedDigit()
     let preview = Text(item.preview).font(.subheadline).foregroundStyle(.ink)
     let time = Text(item.clockText).monospacedDigit()
     NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {

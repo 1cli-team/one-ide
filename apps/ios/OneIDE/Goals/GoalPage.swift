@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum GoalSection: Hashable { case turns, comments }
+private enum GoalSection: Hashable { case overview, turns, comments }
 private enum TurnSection: Hashable { case body, tools, comments }
 
 // Keep each draft bound to its destination, including while an upload is in flight.
@@ -53,7 +53,9 @@ struct GoalPage: View {
 
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var typeSize
-  @State private var section: GoalSection = .turns
+  @State private var section: GoalSection = .overview
+  @State private var expandedOKRKeys: Set<String> = []
+  @Environment(\.verticalSizeClass) private var verticalSize
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
@@ -215,64 +217,74 @@ struct GoalPage: View {
     let activeReply = activeReplying(in: index.open)
     let currentTurn = thread.flatMap { id in goalTurns.first { $0.id == id } }
     let approval = thread == nil || currentTurn?.status == "in_progress" ? goal.approval : nil
-    ScrollViewReader { proxy in
-      ScrollView {
-        // Keep board anchors mounted if a size change puts the old offset in the history.
-        VStack(alignment: .leading, spacing: 0) {
-          if let approval {
-            GoalApproval(board: board, goalID: goal.id, approval: approval).id(approval.id)
-          }
-          if thread != nil {
-            if let entry = currentTurn {
-              LazyVStack(alignment: .leading, spacing: 0) {
-                turnDetail(entry, goalTurns: goalTurns, index: index, waiting: approval != nil)
+    let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
+    VStack(spacing: 0) {
+      if thread == nil {
+        goalHeader(visibleCount: visible.count, openCommentsCount: index.open.count)
+      }
+      ScrollViewReader { proxy in
+        ScrollView {
+          // Keep source anchors mounted across size and rank changes.
+          VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: 0).id("goal-top")
+            if let approval {
+              GoalApproval(board: board, goalID: goal.id, approval: approval).id(approval.id)
+            }
+            if thread != nil {
+              if let entry = currentTurn {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                  turnDetail(entry, goalTurns: goalTurns, index: index, waiting: approval != nil)
+                }
+              } else {
+                Text(tr("暂无执行记录"))
+                  .font(.subheadline).foregroundStyle(.inkTertiary)
+                  .padding(.vertical, Deernova.space6)
               }
             } else {
-              Text(tr("暂无执行记录"))
-                .font(.subheadline).foregroundStyle(.inkTertiary)
-                .padding(.vertical, Deernova.space6)
+              goalRoot(goalTurns: goalTurns, visible: visible, index: index)
             }
-          } else {
-            goalRoot(goalTurns: goalTurns, index: index)
           }
+          .padding(.horizontal, Deernova.pageMargin)
+          .padding(.bottom, Deernova.space6)
+          .id(OKRBoard.overviewAnchor)
         }
-        .padding(.horizontal, Deernova.pageMargin)
-        .padding(.bottom, Deernova.space6)
-        .id(OKRBoard.overviewAnchor)
-      }
-      .scrollPosition(id: $historyPosition, anchor: .top)
-      .task {
-        // A result can change rank or source while its original turn is open.
-        guard let sourceAnchor else { return }
-        await Task.yield()
-        guard !Task.isCancelled else { return }
-        self.sourceAnchor = nil
-        // A legacy summary disappears when the first results or summary arrive.
-        if sourceAnchor == OKRBoard.overviewAnchor {
-          if goal.okr?.summary != nil || goal.okr?.keyResults.isEmpty == false {
-            proxy.scrollTo(sourceAnchor, anchor: .top)
+        .scrollPosition(id: $historyPosition, anchor: .top)
+        .task {
+          // A result can change rank or source while its original turn is open.
+          guard let sourceAnchor else { return }
+          await Task.yield()
+          guard !Task.isCancelled else { return }
+          self.sourceAnchor = nil
+          // A legacy summary disappears when the first results or summary arrive.
+          if sourceAnchor == OKRBoard.overviewAnchor {
+            if goal.okr?.summary != nil || goal.okr?.keyResults.isEmpty == false {
+              proxy.scrollTo(sourceAnchor, anchor: .top)
+            }
+            return
           }
-          return
+          // After newer measurements move the summary down, keep its notice and progress together.
+          let movedSummary =
+            sourceAnchor == OKRBoard.summaryAnchor && goal.okr?.summaryNeedsReview == true
+          proxy.scrollTo(sourceAnchor, anchor: movedSummary ? .top : nil)
+          readingAnchor = sourceAnchor
         }
-        // After newer measurements move the summary down, keep its notice and progress together.
-        let movedSummary =
-          sourceAnchor == OKRBoard.summaryAnchor && goal.okr?.summaryNeedsReview == true
-        proxy.scrollTo(sourceAnchor, anchor: movedSummary ? .top : nil)
-        readingAnchor = sourceAnchor
+        .task(id: scrollTarget) {
+          guard let target = scrollTarget else { return }
+          await Task.yield()
+          guard !Task.isCancelled else { return }
+          proxy.scrollTo(
+            target,
+            anchor: target == OKRBoard.summaryAnchor || target == "goal-top" ? .top : .center)
+          if section == .overview { readingAnchor = target }
+          scrollTarget = nil
+        }
       }
-      .task(id: scrollTarget) {
-        guard let target = scrollTarget else { return }
-        await Task.yield()
-        guard !Task.isCancelled else { return }
-        proxy.scrollTo(target, anchor: target == OKRBoard.summaryAnchor ? .top : .center)
-        if section == .turns { readingAnchor = target }
-        scrollTarget = nil
+      .onChange(of: section) { _, section in
+        if section != .overview { readingAnchor = nil }
+        if section != .turns { historyPosition = nil }
       }
+      .scrollDismissesKeyboard(.interactively)
     }
-    .onChange(of: section) { _, section in
-      if section == .comments { readingAnchor = nil }
-    }
-    .scrollDismissesKeyboard(.interactively)
     .background(.surface)
     .navigationTitle(currentTurn.map { tr("第 %@ 轮", $0.turn) } ?? goal.title)
     .navigationBarTitleDisplayMode(.inline)
@@ -423,51 +435,122 @@ struct GoalPage: View {
     }
   }
 
-  @ViewBuilder private func goalRoot(goalTurns: [ExecutionTurn], index: DiscussionIndex)
+  private var compactHeader: Bool {
+    typeSize.isAccessibilitySize || verticalSize == .compact
+  }
+
+  private func goalHeader(visibleCount: Int, openCommentsCount: Int) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if !compactHeader {
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            summaryStatus(with: summaryAgent.lineLimit(1))
+            Spacer(minLength: Deernova.space2)
+            summaryReminder
+          }
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            summaryStatus(with: summaryAgent.lineLimit(1))
+            summaryReminder
+          }
+        }
+        .padding(.horizontal, Deernova.pageMargin)
+        .padding(.top, Deernova.space2)
+        .padding(.bottom, Deernova.space1)
+      }
+      let items: [UnderlineTab<GoalSection>] = [
+        UnderlineTab(.overview, title: tr("概览")),
+        UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
+        UnderlineTab(.comments, title: tr("评论"), count: openCommentsCount),
+      ]
+      ViewThatFits(in: .horizontal) {
+        UnderlineTabBar(items: items, selection: $section)
+          .fixedSize(horizontal: true, vertical: false)
+        // Keep the pinned header to one row when three full labels would obscure the board.
+        Menu {
+          Picker(tr("概览"), selection: $section) {
+            ForEach(items) { item in
+              if let count = item.count, count > 0 {
+                Text("\(item.title) \(count)").tag(item.value)
+              } else {
+                Text(item.title).tag(item.value)
+              }
+            }
+          }.labelsHidden()
+        } label: {
+          HStack(spacing: Deernova.space2) {
+            Text(items.first { $0.value == section }?.title ?? tr("概览"))
+              .font(.subheadline.weight(.medium))
+            Image(systemName: "chevron.down").font(.caption2)
+          }
+          .foregroundStyle(.ink)
+          .frame(minHeight: Deernova.hitMin)
+          .padding(.vertical, Deernova.space1)
+          .contentShape(.rect)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, Deernova.pageMargin)
+      .overlay(alignment: .bottom) { Divider() }
+    }.background(.surface)
+  }
+
+  @ViewBuilder private func goalRoot(
+    goalTurns: [ExecutionTurn], visible: [ExecutionTurn], index: DiscussionIndex
+  )
     -> some View
   {
-    let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
-    if section == .turns, typeSize.isAccessibilitySize,
+    if section == .overview, typeSize.isAccessibilitySize,
       let results = goal.okr?.keyResults, !results.isEmpty
     {
       OKRResultCounts(results: results).padding(.vertical, Deernova.space2)
     }
-    if !goal.error.isEmpty {
-      let layout =
-        typeSize.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: Deernova.space2))
-        : AnyLayout(HStackLayout(alignment: .top, spacing: Deernova.space2))
-      layout {
-        HStack(alignment: .top, spacing: Deernova.space2) {
-          Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
-          Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
-            .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, alignment: .leading)
-        if !goal.isArchived && goal.busy != true && ready {
-          Button {
-            board.action("/goals/start", ["id": goal.id])
-          } label: {
-            Label(tr("重试"), systemImage: "arrow.clockwise")
-              .font(.footnote.weight(.medium)).fixedSize()
+    if section != .comments {
+      if !goal.error.isEmpty {
+        let layout =
+          typeSize.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: Deernova.space2))
+          : AnyLayout(HStackLayout(alignment: .top, spacing: Deernova.space2))
+        layout {
+          HStack(alignment: .top, spacing: Deernova.space2) {
+            Image(systemName: "xmark.circle.fill").font(.footnote).padding(.top, 2)
+            Text(Preferences.shared.language.diagnostic(goal.error)).font(.footnote)
+              .fixedSize(horizontal: false, vertical: true)
+          }.frame(maxWidth: .infinity, alignment: .leading)
+          if !goal.isArchived && goal.busy != true && ready {
+            Button {
+              board.action("/goals/start", ["id": goal.id])
+            } label: {
+              Label(tr("重试"), systemImage: "arrow.clockwise")
+                .font(.footnote.weight(.medium)).fixedSize()
+            }
+            .buttonStyle(.plain)
+            .disabled(board.working)
           }
-          .buttonStyle(.plain)
-          .disabled(board.working)
         }
-      }
-      .foregroundStyle(.danger)
-      .padding(Deernova.space3)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
-      .padding(.bottom, Deernova.space3)
-    } else if !ready && goal.busy != true && !goal.isArchived {
-      Text(tr("执行前，请先在电脑上安装并登录 %@。", goal.label))
-        .font(.footnote).foregroundStyle(.inkSecondary)
+        .foregroundStyle(.danger)
+        .padding(Deernova.space3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.radiusMd))
         .padding(.bottom, Deernova.space3)
+      } else if !ready && goal.busy != true && !goal.isArchived {
+        Text(tr("执行前，请先在电脑上安装并登录 %@。", goal.label))
+          .font(.footnote).foregroundStyle(.inkSecondary)
+          .padding(.bottom, Deernova.space3)
+      }
     }
-    goalSummary(hasTurns: !goalTurns.isEmpty)
-    if section == .turns {
+
+    switch section {
+    case .overview:
+      let okrCommentCounts = Dictionary(
+        grouping: index.open.compactMap { $0.okrTarget?.id },
+        by: { $0 }
+      ).mapValues(\.count)
       OKRBoard(
-        goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft,
+        goal: goal,
+        turns: goalTurns,
+        commentCounts: okrCommentCounts,
+        expandedKeys: $expandedOKRKeys,
+        hasDraft: commentDrafts.hasDraft,
         readingAnchor: readingAnchor, restore: { scrollTarget = $0 },
         openSource: { turnID, anchor in
           readingAnchor = nil
@@ -481,25 +564,20 @@ struct GoalPage: View {
         okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
         focusTick += 1
-        scrollTarget = "goal-tabs"
+        scrollTarget = "goal-top"
       }
-    }
-    UnderlineTabBar(
-      items: [
-        UnderlineTab(.turns, title: tr("执行历史"), count: visible.count),
-        UnderlineTab(.comments, title: tr("评论"), count: index.open.count),
-      ],
-      selection: $section
-    ).id("goal-tabs")
-      .padding(.bottom, Deernova.space2)
-
-    LazyVStack(alignment: .leading, spacing: 0) {
-      if section == .turns {
+      goalSummary(hasTurns: !goalTurns.isEmpty)
+    case .turns:
+      LazyVStack(alignment: .leading, spacing: 0) {
         turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
-      } else {
+      }.scrollTargetLayout()
+        .padding(.top, Deernova.space2)
+    case .comments:
+      LazyVStack(alignment: .leading, spacing: 0) {
         commentsList(goalTurns: goalTurns, index: index)
       }
-    }.scrollTargetLayout(isEnabled: section == .turns)
+      .padding(.top, Deernova.space2)
+    }
   }
 
   private func goalSummary(hasTurns: Bool) -> some View {
@@ -511,25 +589,8 @@ struct GoalPage: View {
     )
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     let waiting = goal.stateKind == .waiting
-    let showsSchedule =
-      goal.stateKind == .running || (goal.stateKind == .active && nextReminderTime != nil)
-    let compact =
-      section == .turns && typeSize >= .accessibility3
-      && (waiting || (goal.okr?.summary != nil && showsSchedule))
+    let compact = compactHeader
     return VStack(alignment: .leading, spacing: Deernova.space2) {
-      if !compact {
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: Deernova.space2) {
-            summaryStatus(with: summaryAgent.lineLimit(1))
-            Spacer(minLength: Deernova.space2)
-            summaryReminder
-          }
-          VStack(alignment: .leading, spacing: Deernova.space1) {
-            summaryStatus(with: summaryAgent.lineLimit(1))
-            summaryReminder
-          }
-        }
-      }
       DisclosureGroup(isExpanded: showInfo) {
         if compact {
           VStack(alignment: .leading, spacing: Deernova.space2) {
@@ -718,7 +779,8 @@ struct GoalPage: View {
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       reveal: { target in
-        section = .turns
+        if target.kind == "keyResult" { expandedOKRKeys.insert(target.key) }
+        section = .overview
         scrollTarget = target.id
       },
       reply: {

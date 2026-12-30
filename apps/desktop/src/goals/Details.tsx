@@ -1,5 +1,12 @@
 import { tr, useLanguage } from "../i18n";
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import {
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+	type SyntheticEvent,
+} from "react";
 import { Menu } from "@base-ui/react/menu";
 import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
 import { OkrBoard } from "./OkrBoard";
@@ -120,6 +127,24 @@ export function Details({
 	const [infoOverride, setInfoOverride] = useState<boolean>();
 	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	// Keep a focused result in view when measurements reorder it, unless the reader scrolled away.
+	const visibleFocus = useRef<Element | null>(null);
+	function trackFocus({ currentTarget }: SyntheticEvent<HTMLElement>) {
+		const focus = document.activeElement;
+		if (!focus?.closest(".okrBoard") || !currentTarget.contains(focus)) {
+			visibleFocus.current = null;
+			return;
+		}
+		const box = focus.getBoundingClientRect();
+		const viewport = currentTarget.getBoundingClientRect();
+		visibleFocus.current = box.bottom > viewport.top && box.top < viewport.bottom ? focus : null;
+	}
+	useLayoutEffect(() => {
+		const focus = visibleFocus.current;
+		if (!focus || focus !== document.activeElement) return;
+		const row = focus.closest(".okrResult, .okrFact, .okrHeading");
+		row?.scrollIntoView({ block: "nearest" });
+	}, [g.okr]);
 	useLayoutEffect(() => {
 		if (focusId) document.getElementById(focusId)?.focus();
 	}, [focusId]);
@@ -281,7 +306,12 @@ export function Details({
 				</div>
 				{tools}
 			</header>
-			<article className="scroll" aria-label={tr("目标详情")}>
+			<article
+				className="scroll"
+				aria-label={tr("目标详情")}
+				onFocus={trackFocus}
+				onScroll={trackFocus}
+			>
 				<div className="paper">
 					{errorMessage && (
 						<section className="errorNotice" role="alert">

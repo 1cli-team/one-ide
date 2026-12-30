@@ -23,6 +23,7 @@ struct OKRBoard: View {
   let goal: Goal
   let turns: [ExecutionTurn]
   let hasDraft: (OKRTarget) -> Bool
+  let openSource: (String, String?) -> Void
   let comment: (OKRTarget) -> Void
 
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -59,8 +60,8 @@ struct OKRBoard: View {
           Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
           Spacer()
           if needsReview && !typeSize.isAccessibilitySize { review }
-          source(summary.turn)
-        }
+          source(summary.turn, anchor: "okr-summary-heading")
+        }.id("okr-summary-heading")
         if needsReview && typeSize.isAccessibilitySize { review }
       }
       Grid(
@@ -98,7 +99,7 @@ struct OKRBoard: View {
           Divider()
           let description = Text(result.description).fixedSize(horizontal: false, vertical: true)
           let controls = HStack(spacing: Deernova.space1) {
-            source(result.turn)
+            source(result.turn, anchor: target.id)
             discuss(target)
           }.fixedSize()
           let status = Text(target.label)
@@ -171,7 +172,7 @@ struct OKRBoard: View {
     let title = Text(needsReview ? tr("上次摘要") : target.label)
       .font(.footnote.weight(.semibold)).accessibilityAddTraits(.isHeader)
     let actions = HStack(spacing: Deernova.space1) {
-      source(summary.turn)
+      source(summary.turn, anchor: target.id)
       discuss(target)
     }
     return withSource(title, actions: actions) {
@@ -218,9 +219,11 @@ struct OKRBoard: View {
     }
   }
 
-  @ViewBuilder private func source(_ number: Int) -> some View {
+  @ViewBuilder private func source(_ number: Int, anchor: String? = nil) -> some View {
     if let turn = turns.first(where: { $0.turn == number }) {
-      NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: turn.id)) {
+      Button {
+        openSource(turn.id, anchor)
+      } label: {
         Text(verbatim: "#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.inkSecondary)
           .fixedSize()
           .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin).contentShape(.rect)

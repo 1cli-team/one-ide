@@ -48,6 +48,7 @@ struct GoalPage: View {
   let goal: Goal
   let data: Snapshot
   let thread: String?
+  let openTurn: (String) -> Void
   var onDeleted: () -> Void = {}
 
   @Environment(\.dismiss) private var dismiss
@@ -60,6 +61,7 @@ struct GoalPage: View {
   @State private var okrDraft: CommentDrafts.Draft?
   @State private var detachedDraft: String?
   @State private var scrollTarget: String?
+  @State private var sourceAnchor: String?
   @State private var replying = ""
   @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
@@ -69,12 +71,14 @@ struct GoalPage: View {
 
   init(
     board: Board, goal: Goal, data: Snapshot, thread: String?, initialTools: Bool = false,
+    openTurn: @escaping (String) -> Void,
     onDeleted: @escaping () -> Void = {}
   ) {
     self.board = board
     self.goal = goal
     self.data = data
     self.thread = thread
+    self.openTurn = openTurn
     self.onDeleted = onDeleted
     _turnSection = State(initialValue: initialTools ? .tools : .body)
   }
@@ -229,6 +233,14 @@ struct GoalPage: View {
         }
         .padding(.horizontal, Deernova.pageMargin)
         .padding(.bottom, Deernova.space6)
+      }
+      .task {
+        // A result can change rank or source while its original turn is open.
+        guard let sourceAnchor else { return }
+        await Task.yield()
+        guard !Task.isCancelled else { return }
+        proxy.scrollTo(sourceAnchor)
+        self.sourceAnchor = nil
       }
       .task(id: scrollTarget) {
         guard let target = scrollTarget else { return }
@@ -431,14 +443,23 @@ struct GoalPage: View {
     }
     goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
-      OKRBoard(goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft) { target in
-        let draft = commentDrafts.draft(for: target)
-        replying = ""
-        detachedDraft = draft.okrTarget == nil ? target.id : nil
-        okrDraft = draft.okrTarget == nil ? nil : draft
-        section = .comments
-        focusTick += 1
-        scrollTarget = "goal-tabs"
+      // Keep all OKR anchors available across reorders, even beyond the first screen.
+      VStack(alignment: .leading, spacing: 0) {
+        OKRBoard(
+          goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft,
+          openSource: { turnID, anchor in
+            sourceAnchor = anchor
+            openTurn(turnID)
+          }
+        ) { target in
+          let draft = commentDrafts.draft(for: target)
+          replying = ""
+          detachedDraft = draft.okrTarget == nil ? target.id : nil
+          okrDraft = draft.okrTarget == nil ? nil : draft
+          section = .comments
+          focusTick += 1
+          scrollTarget = "goal-tabs"
+        }
       }
     }
     UnderlineTabBar(

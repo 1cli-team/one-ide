@@ -570,6 +570,7 @@
     "立即重试": "Retry now",
     "连接中断，正在重连…": "Connection lost. Reconnecting…",
     "连接中断，重连后将重新核对目录和命令权限。": "Connection lost. Folder and command access will be checked again after reconnecting.",
+    "正在核对目录和命令权限…": "Checking folder and command access…",
     "开启": "On",
     "项目不存在": "Project not found",
     "项目目录已移动，请重新打开": "Project folder moved. Open it again.",

@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, type Project } from "../api";
 import { tr } from "../i18n";
 import { Icon, Loader, Problem, Sheet } from "../ui";
-import { usePhoneAccessIssue } from "./Session";
+import { PhoneAccessIssue } from "./Session";
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Props = {
@@ -21,7 +21,7 @@ export function remotePath(root: string, relative: string) {
 }
 
 export function useSharedFolder(root: string | undefined, expectedRoot: string | undefined) {
-	const accessIssue = usePhoneAccessIssue();
+	const accessIssue = useContext(PhoneAccessIssue);
 	if (accessIssue) return { issue: accessIssue, canBrowse: false };
 	if (root === "")
 		return { issue: tr("电脑已停止共享目录，请在电脑上重新授权。"), canBrowse: false };

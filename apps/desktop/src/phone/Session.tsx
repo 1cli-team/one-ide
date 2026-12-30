@@ -11,11 +11,7 @@ import "./phone.css";
 type Computer = { address: string; pairingRef?: string };
 const ComputerContext = createContext<Computer | null>(null);
 // Pairing identity survives a failed workspace refresh. Its grants need a live snapshot.
-export const PhoneOffline = createContext(false);
-
-export function usePhoneAccessIssue() {
-	return useContext(PhoneOffline) ? tr("连接中断，重连后将重新核对目录和命令权限。") : undefined;
-}
+export const PhoneAccessIssue = createContext<string | undefined>(undefined);
 
 function ComputerDetails({ address, pairingRef, revoked }: Computer & { revoked?: boolean }) {
 	return (
@@ -57,7 +53,7 @@ export function PhoneAccess({
 	mobile: State["mobile"];
 	welcome?: boolean;
 }) {
-	const issue = usePhoneAccessIssue();
+	const issue = useContext(PhoneAccessIssue);
 	return (
 		<div className="phoneAccess" aria-live="polite">
 			{welcome && mobile?.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}

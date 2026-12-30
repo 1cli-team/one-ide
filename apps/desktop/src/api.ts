@@ -226,30 +226,47 @@ export async function submitWithAttachments(
 	return api(path, body);
 }
 
-export async function workspaceState(project: string, signal: AbortSignal): Promise<State> {
-	const cached = phone ? client.getQueryData<State>(["state", project]) : undefined;
+// A reply started before Android resumed cannot confirm the current grants.
+// Keep this local to the view, independent of the desktop's snapshot revision.
+let foreground = 0;
+export const currentForeground = () => foreground;
+type WorkspaceSnapshot = { state: State; foreground: number };
+
+export async function workspaceState(
+	project: string,
+	signal: AbortSignal,
+): Promise<WorkspaceSnapshot> {
+	const started = foreground;
+	const cached = phone
+		? client.getQueryData<WorkspaceSnapshot>(["state", project])?.state
+		: undefined;
 	const query = new URLSearchParams({ project });
 	if (cached?.mobile?.revision) query.set("since", cached.mobile.revision);
 	const state = await api<State | null>("/state?" + query, undefined, signal);
 	if (state) {
 		if (phone) multipartUploads = !!state.mobile?.multipart;
-		return state;
+		return { state, foreground: started };
 	}
-	if (cached?.mobile?.revision) return cached;
+	if (cached?.mobile?.revision) return { state: cached, foreground: started };
 	throw Error("操作失败");
 }
-export function subscribe() {
+export function subscribe(changed: () => void) {
 	if (phone) {
 		// Mobile listeners do not expose desktop SSE. Reuse query invalidation
 		// and leave any in-flight fetch intact on a slow connection.
 		const sync = () => {
 			if (!document.hidden) invalidateWorkspace(false);
 		};
+		const visibility = () => {
+			foreground++;
+			changed();
+			if (!document.hidden) invalidateWorkspace(true);
+		};
 		const timer = window.setInterval(sync, 4000);
-		document.addEventListener("visibilitychange", sync);
+		document.addEventListener("visibilitychange", visibility);
 		return () => {
 			window.clearInterval(timer);
-			document.removeEventListener("visibilitychange", sync);
+			document.removeEventListener("visibilitychange", visibility);
 		};
 	}
 	const controller = new AbortController();

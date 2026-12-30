@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, subscribe, workspaceState } from "./api";
+import { api, currentForeground, subscribe, workspaceState } from "./api";
 import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
-import { ForgetComputer, PhoneAccess, PhoneOffline, PhoneReconnect } from "./phone/Session";
+import { ForgetComputer, PhoneAccess, PhoneAccessIssue, PhoneReconnect } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
@@ -52,13 +52,15 @@ export default function App() {
 	const [collapsed, setCollapsed] = useState(false);
 	const [side, setSide] = useState(false);
 	const [narrowList, setList] = useState(true);
-	const state = useQuery({
+	const snapshot = useQuery({
 		queryKey: ["state", project],
 		queryFn: ({ signal }) => workspaceState(project, signal),
 	});
+	const d = snapshot.data?.state;
+	const foreground = useSyncExternalStore(subscribe, currentForeground);
 	// Empty projects have no goal list, leaving more room for a docked sidebar.
 	const overlay = useSyncExternalStore(subscribeLayout, () =>
-		state.data?.goals.length ? compactWindow.matches : narrowWindow.matches,
+		d?.goals.length ? compactWindow.matches : narrowWindow.matches,
 	);
 	const isSideOverlay = useSyncExternalStore(subscribeLayout, () => sideWindow.matches);
 	useEffect(() => {
@@ -73,7 +75,6 @@ export default function App() {
 		document.querySelector<HTMLElement>('.rightPane[data-open="true"] .rightPaneClose')?.focus();
 		return () => button?.focus();
 	}, [drawer, panel]);
-	useEffect(subscribe, []);
 	function manage() {
 		setSide(false);
 		setSettings(true);
@@ -125,11 +126,17 @@ export default function App() {
 		show("");
 		setEditingGoalId("");
 	};
-	const d = state.data;
-	const offline = phone && state.isError;
+	// Resuming or switching to a cached project needs a fresh read. Regular
+	// foreground polls can keep the confirmed controls available.
+	let accessIssue: string | undefined;
+	if (phone) {
+		if (snapshot.isError) accessIssue = tr("连接中断，重连后将重新核对目录和命令权限。");
+		else if (snapshot.data?.foreground !== foreground || !snapshot.isFetchedAfterMount)
+			accessIssue = tr("正在核对目录和命令权限…");
+	}
 	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
 	const root = phone ? (d?.mobile?.root ?? "") : undefined;
-	const mayAdd = !phone || (!offline && !!root);
+	const mayAdd = !phone || (!accessIssue && !!root);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -166,10 +173,14 @@ export default function App() {
 		return (
 			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
 				{/* A retry clears the query error. Keep the removal dialog mounted until connected. */}
-				{state.isFetched ? (
+				{snapshot.isFetched ? (
 					<>
-						{phone ? <PhoneReconnect error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
-						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
+						{phone ? <PhoneReconnect error={snapshot.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
+						<Button
+							busy={snapshot.isFetching}
+							className="secondary"
+							onClick={() => snapshot.refetch()}
+						>
 							{tr("重试连接")}
 						</Button>
 						{phone && <ForgetComputer />}
@@ -297,7 +308,7 @@ export default function App() {
 		</span>
 	);
 	return (
-		<PhoneOffline.Provider value={offline}>
+		<PhoneAccessIssue.Provider value={accessIssue}>
 			<Reveal open={settings} className="settingsLayer">
 				<Settings
 					agents={d.agents}
@@ -532,7 +543,7 @@ export default function App() {
 							key={current.id}
 							project={current}
 							close={closePanel}
-							allowCommands={!phone || (!offline && !!d.mobile?.commands)}
+							allowCommands={!phone || (!accessIssue && !!d.mobile?.commands)}
 						/>
 					</Reveal>
 				)}
@@ -562,12 +573,12 @@ export default function App() {
 						<Problem error={pick.error} />
 					</Sheet>
 				)}
-				<Reveal open={state.isError} className="offlineLayer">
-					<Button busy={state.isFetching} className="offline" onClick={() => state.refetch()}>
+				<Reveal open={snapshot.isError} className="offlineLayer">
+					<Button busy={snapshot.isFetching} className="offline" onClick={() => snapshot.refetch()}>
 						{phone ? tr("连接中断，正在重连…") : tr("本地服务连接中断，重试")}
 					</Button>
 				</Reveal>
 			</main>
-		</PhoneOffline.Provider>
+		</PhoneAccessIssue.Provider>
 	);
 }

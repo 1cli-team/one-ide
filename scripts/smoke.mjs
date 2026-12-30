@@ -446,13 +446,20 @@ async function pairFromCamera(exchange, lanAddress) {
       (node) => node.includes('package="' + pkg + '"') && node.includes(root),
     );
   }
-  async function checkOfflineAccess(root) {
-    const notice = english.messages["连接中断，重连后将重新核对目录和命令权限。"];
+  async function checkPendingAccess(root, draft) {
+    const notice = english.messages[
+      draft ? "正在核对目录和命令权限…" : "连接中断，重连后将重新核对目录和命令权限。"
+    ];
+    const disabled = (tree, label) =>
+      [...tree.matchAll(/<node\b[^>]+>/g)].some(
+        ([item]) => item.includes('="' + english.messages[label] + '"') && item.includes('enabled="false"'),
+      );
     await waitForControl(
-      "offline folder and command access",
+      draft ? "checking folder access on resume" : "offline folder and command access",
       (node, tree) =>
         node.includes('package="' + pkg + '"') &&
         node.includes('="' + notice + '"') &&
+        (!draft || (tree.includes(draft) && disabled(tree, "创建项目") && disabled(tree, "选择目录"))) &&
         !tree.includes(root) &&
         !tree.includes('="' + english.messages["已允许运行命令和查看日志"] + '"') &&
         !tree.includes('="' + english.messages["打开项目"] + '"'),
@@ -640,10 +647,10 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
       await control("连接中断，正在重连…");
-      await checkOfflineAccess(root);
+      await checkPendingAccess(root);
       await checkPairingID(preview);
       await openPhoneAccess(preview);
-      await checkOfflineAccess(root);
+      await checkPendingAccess(root);
       await request("/mobile/access", { id: preview.id, commands: false });
       console.log("Android kept the pairing ID and hid stale grants on the welcome and connection screens");
       shell("am", "force-stop", pkg);
@@ -780,16 +787,36 @@ async function pairFromCamera(exchange, lanAddress) {
     // While the draft is open, the desktop can stop listening and withdraw
     // the folder. A failed refresh is distinct from confirmed removal.
     await request("/mobile/stop", {});
-    await checkOfflineAccess(nextRoot);
+    await checkPendingAccess(nextRoot);
     await draftVisible();
     await request("/mobile/access", { id: preview.id, root: "" });
     await request("/mobile/start", { path: address });
     await control("电脑已停止共享目录，请在电脑上重新授权。");
     await draftVisible();
     console.log("Android kept the draft through a disconnect and confirmed folder removal on reconnect");
+    await request("/mobile/access", { id: preview.id, root: nextRoot });
+    await appText(join(nextRoot, folder));
+    shell("input", "keyevent", "KEYCODE_HOME");
+    await waitForControl("Android home", (node, tree) =>
+      node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
+    );
     await request("/mobile/access", { id: preview.id, root });
+    // Delay only the disposable service's reply, so the old path would still
+    // be visible here if the app trusted its cached grant after resuming.
+    const desktop = server;
+    assert.ok(desktop.kill("SIGSTOP"));
+    const resume = () => desktop.kill("SIGCONT");
+    const safety = setTimeout(resume, 12_000);
+    try {
+      shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
+      await checkPendingAccess(nextRoot, draft);
+    } finally {
+      clearTimeout(safety);
+      resume();
+    }
     await control("电脑已更换共享目录，请重新选择");
     await draftVisible();
+    console.log("Android blocked stale folder actions on resume and kept the draft for reselection");
     // Both shares have identically named children. A changed grant must
     // start at its root, while reopening the same selection should resume.
     await chooseDestination(root);

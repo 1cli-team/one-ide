@@ -88,31 +88,8 @@ export function GoalForm({
 	const canSubmit =
 		!config.accessIssue && !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
 
-	const form = (
-		<form
-			className="fields"
-			onSubmit={(e) => {
-				e.preventDefault();
-				if (config.accessIssue || save.isPending) return;
-				if (!prompt.trim()) {
-					attachments.setError(Error(tr("请输入提示词")));
-					promptEditor.current?.focus();
-					return;
-				}
-				attachments.setError(undefined);
-				save.mutate({
-					title: title.trim(),
-					prompt: prompt.trim(),
-					project: project.id,
-					execution: { cwd, options: goal?.busy ? goal.execution?.options : config.values },
-					id: goal?.id,
-					agent,
-					minutes: enabled ? Number(minutes) : 0,
-					reminder: reminder.trim(),
-					send: (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "start",
-				});
-			}}
-		>
+	const fields = (
+		<div className="goalFields">
 			<div className="control">
 				{locked ? (
 					<span className="actions">
@@ -295,7 +272,35 @@ export function GoalForm({
 				</Reveal>
 			</div>
 			<Problem error={attachments.error || save.error} />
-			<footer className="goalActions">
+		</div>
+	);
+	const form = (
+		<form
+			className="fields goalForm"
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (config.accessIssue || save.isPending) return;
+				if (!prompt.trim()) {
+					attachments.setError(Error(tr("请输入提示词")));
+					promptEditor.current?.focus();
+					return;
+				}
+				attachments.setError(undefined);
+				save.mutate({
+					title: title.trim(),
+					prompt: prompt.trim(),
+					project: project.id,
+					execution: { cwd, options: goal?.busy ? goal.execution?.options : config.values },
+					id: goal?.id,
+					agent,
+					minutes: enabled ? Number(minutes) : 0,
+					reminder: reminder.trim(),
+					send: (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "start",
+				});
+			}}
+		>
+			{fields}
+			<footer>
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}
 					type="submit"

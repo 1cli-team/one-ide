@@ -961,6 +961,8 @@ async function pairFromCamera(exchange, lanAddress) {
       shell("input", "text", "draftgoal");
       shell("input", "keyevent", "KEYCODE_TAB");
       shell("input", "text", "draftprompt");
+      // Leave the editor before tapping the workspace on a resized WebView.
+      shell("input", "keyevent", "KEYCODE_TAB");
     }
     const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
     const draftWorkspace = (path, { notice, title = "draftgoal", prompt = "draftprompt" } = {}) =>
@@ -1011,6 +1013,7 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("input", "keyevent", "KEYCODE_TAB");
     shell("input", "keyevent", "KEYCODE_MOVE_END");
     shell("input", "text", "edited");
+    shell("input", "keyevent", "KEYCODE_TAB");
     const revised = { title: "draftgoaloffline", prompt: "draftpromptedited" };
     await draftWorkspace(selected, { ...revised, notice: offlineAccess });
     await request("/mobile/start", { path: address });

@@ -47,18 +47,23 @@ struct OKRBoard: View {
     }
     if let summary = goal.okr?.summary {
       let needsReview = goal.okr?.summaryNeedsReview == true
-      let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
-      HStack {
-        Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
-        Spacer()
-        if needsReview && !typeSize.isAccessibilitySize { review }
-        source(summary.turn)
+      let fullWidth = typeSize >= .accessibility3 && !needsReview && !summary.progress.isEmpty
+      if fullWidth {
+        fullWidthProgress(summary)
+      } else {
+        let review = Text(tr("关键结果有更新")).font(.caption).foregroundStyle(.inkSecondary)
+        HStack {
+          Text(needsReview ? tr("上次摘要") : tr("当前现状")).font(.headline)
+          Spacer()
+          if needsReview && !typeSize.isAccessibilitySize { review }
+          source(summary.turn)
+        }
+        if needsReview && typeSize.isAccessibilitySize { review }
       }
-      if needsReview && typeSize.isAccessibilitySize { review }
       Grid(
         alignment: .leadingFirstTextBaseline, horizontalSpacing: Deernova.space2, verticalSpacing: 0
       ) {
-        conclusion(summary, "progress", summary.progress)
+        if !fullWidth { conclusion(summary, "progress", summary.progress) }
         conclusion(summary, "decision", summary.decision)
         conclusion(summary, "nextFocus", summary.nextFocus)
       }
@@ -148,6 +153,21 @@ struct OKRBoard: View {
         discuss(target)
       }
     }.frame(minHeight: Deernova.hitMin).id(target.id)
+  }
+
+  private func fullWidthProgress(_ summary: GoalOKR.Summary) -> some View {
+    let target = OKRTarget(
+      kind: "summary", key: "progress", version: summary.version, text: summary.progress)
+    let title = Text(target.label).font(.footnote.weight(.semibold)).accessibilityAddTraits(
+      .isHeader)
+    let actions = HStack(spacing: Deernova.space1) {
+      source(summary.turn)
+      discuss(target)
+    }
+    return VStack(alignment: .leading, spacing: 0) {
+      GoalInfoRow(leading: title, trailing: actions)
+      Text(summary.progress).fixedSize(horizontal: false, vertical: true)
+    }.id(target.id)
   }
 
   @ViewBuilder private func discuss(_ target: OKRTarget) -> some View {

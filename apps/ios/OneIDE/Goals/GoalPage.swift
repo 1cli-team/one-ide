@@ -462,11 +462,11 @@ struct GoalPage: View {
       set: { infoOverride = $0 }
     )
     let promptText = (goal.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    let compactTime =
+    let compact =
       section == .turns && typeSize >= .accessibility3 && goal.okr?.summary != nil
-        && goal.stateKind == .active ? nextReminderTime : nil
+      && (goal.stateKind == .running || (goal.stateKind == .active && nextReminderTime != nil))
     return VStack(alignment: .leading, spacing: Deernova.space2) {
-      if compactTime == nil {
+      if !compact {
         ViewThatFits(in: .horizontal) {
           HStack(spacing: Deernova.space2) {
             summaryStatus(with: summaryAgent.lineLimit(1))
@@ -480,7 +480,7 @@ struct GoalPage: View {
         }
       }
       DisclosureGroup(isExpanded: showInfo) {
-        if compactTime != nil {
+        if compact {
           VStack(alignment: .leading, spacing: Deernova.space2) {
             summaryAgent
             summaryReminder
@@ -494,7 +494,7 @@ struct GoalPage: View {
           SavedAttachmentStrip(api: board.api, items: atts)
         }
       } label: {
-        if let compactTime {
+        if compact, let compactTime = nextReminderTime {
           let time = HStack(spacing: Deernova.space1) {
             Image(systemName: "bell").font(.caption2)
             Text(compactTime).font(.caption).monospacedDigit()
@@ -504,6 +504,11 @@ struct GoalPage: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(tr("目标信息"))
             .accessibilityValue("\(goal.stateLabel) \(tr("下次 %@", compactTime))")
+        } else if compact {
+          summaryState
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tr("目标信息"))
+            .accessibilityValue(goal.stateLabel)
         } else {
           Text(tr("目标信息")).font(.subheadline).foregroundStyle(.inkSecondary)
         }
@@ -515,8 +520,8 @@ struct GoalPage: View {
     .padding(.bottom, Deernova.space2)
   }
 
-  private func summaryStatus(with detail: some View) -> some View {
-    let state = HStack(spacing: 5) {
+  private var summaryState: some View {
+    HStack(spacing: 5) {
       if goal.stateKind == .running {
         ProgressView().controlSize(.mini).tint(.brand)
       } else {
@@ -526,13 +531,16 @@ struct GoalPage: View {
     }
     .font(.caption.weight(.medium))
     .foregroundStyle(goal.stateTone)
-    return ViewThatFits(in: .horizontal) {
+  }
+
+  private func summaryStatus(with detail: some View) -> some View {
+    ViewThatFits(in: .horizontal) {
       HStack(spacing: Deernova.space2) {
-        state.fixedSize()
+        summaryState.fixedSize()
         detail
       }
       VStack(alignment: .leading, spacing: Deernova.space1) {
-        state
+        summaryState
         detail
       }
     }
@@ -608,9 +616,7 @@ struct GoalPage: View {
         } label: {
           HStack(spacing: Deernova.space2) {
             Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)
-            Text(group.label)
-            Spacer()
-            Text(tr("%@ 轮", group.turns.count))
+            GoalInfoRow(leading: Text(group.label), trailing: Text(tr("%@ 轮", group.turns.count)))
           }.font(.footnote).foregroundStyle(.inkSecondary).frame(minHeight: Deernova.hitMin)
             .contentShape(.rect)
         }.buttonStyle(.plain)
@@ -676,14 +682,26 @@ struct GoalPage: View {
   )
     -> some View
   {
-    HStack(spacing: Deernova.space3) {
-      Text(entry.sourceLabel)
-      Text(entry.outcome).foregroundStyle(entry.tone)
-      if let elapsed = entry.elapsedText {
-        Text(elapsed)
+    let origin = Text(entry.sourceLabel)
+    let outcome = Text(entry.outcome).foregroundStyle(entry.tone)
+    let timestamp = Text(formatTimestamp(Date(timeIntervalSince1970: entry.timestamp)))
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Deernova.space3) {
+        origin
+        outcome
+        if let elapsed = entry.elapsedText { Text(elapsed) }
+        Spacer(minLength: 0)
+        timestamp
       }
-      Spacer(minLength: 0)
-      EntryTime(created: entry.timestamp)
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        origin
+        if let elapsed = entry.elapsedText {
+          Text("\(outcome)  \(elapsed)")
+        } else {
+          outcome
+        }
+        timestamp
+      }
     }
     .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
     .padding(.top, Deernova.space3)

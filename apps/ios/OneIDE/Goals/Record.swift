@@ -1,5 +1,25 @@
 import SwiftUI
 
+/// Keep related items together when the two columns no longer fit.
+struct GoalInfoRow<Leading: View, Trailing: View>: View {
+  let leading: Leading
+  let trailing: Trailing
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        leading
+        Spacer(minLength: Deernova.space2)
+        trailing
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        leading
+        trailing
+      }
+    }
+  }
+}
+
 struct EntryTime: View {
   let created: TimeInterval
   var body: some View {
@@ -135,10 +155,7 @@ struct TurnBody: View {
     VStack(alignment: .leading, spacing: Deernova.space4) {
       if !item.prompt.isEmpty {
         VStack(alignment: .leading, spacing: Deernova.space1) {
-          HStack(spacing: 6) {
-            Text(tr("本轮输入")).font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
-            Text(item.sourceLabel).font(.caption).foregroundStyle(.inkTertiary)
-          }
+          Text(tr("本轮输入")).font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
           CollapsibleText(text: item.prompt, lineLimit: 3)
         }
         .padding(.leading, Deernova.space3)
@@ -174,21 +191,7 @@ struct TurnBody: View {
         if hasEvents {
           VStack(alignment: .leading, spacing: 0) {
             ForEach(events) { ev in
-              HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
-                Text(ev.clockText)
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-                  .fixedSize()
-                Text(ev.kindLabel)
-                  .font(.caption.weight(ev.isSummary ? .medium : .regular))
-                  .foregroundStyle(ev.isSummary ? .ink : .inkTertiary)
-                  .fixedSize()
-                Text(ev.text)
-                  .font(.callout.weight(ev.isSummary ? .medium : .regular))
-                  .foregroundStyle(.ink)
-                  .textSelection(.enabled)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-              }
-              .padding(.vertical, 7)
+              eventRow(ev).padding(.vertical, 7)
               if ev.id != events.last?.id { Divider() }
             }
             if item.status == "in_progress" {
@@ -283,27 +286,69 @@ struct TurnBody: View {
       }
     }
   }
+  private func eventRow(_ event: TurnEvent) -> some View {
+    let clock = Text(event.clockText)
+      .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+    let kind = Text(event.kindLabel)
+      .font(.caption.weight(event.isSummary ? .medium : .regular))
+      .foregroundStyle(event.isSummary ? .ink : .inkTertiary)
+    let content = Text(event.text)
+      .font(.callout.weight(event.isSummary ? .medium : .regular))
+      .foregroundStyle(.ink).textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
+    return ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+        clock
+        kind
+        content
+      }
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        Text("\(clock)  \(kind)").font(.caption)
+        content
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
 }
 
 struct TurnRow: View {
   let item: ExecutionTurn
   let goal: Goal
   let count: Int
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  @ViewBuilder private var indicators: some View {
+    if item.status != "completed" {
+      let waiting = item.status == "in_progress" && goal.approval != nil
+      Text(waiting ? tr("等待授权") : item.outcome).foregroundStyle(.ink)
+    }
+    if item.source == "comment" || count > 0 {
+      Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
+      if count > 0 { Text(count.formatted()) }
+    }
+  }
+
   var body: some View {
-    let waiting = item.status == "in_progress" && goal.approval != nil
+    let number = Text("#\(item.turn)").monospacedDigit()
+    let preview = Text(item.preview).font(.subheadline).foregroundStyle(.ink)
+    let time = Text(item.clockText).monospacedDigit()
     NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
-      HStack(spacing: Deernova.space2) {
-        Text("#\(item.turn)").monospacedDigit().fixedSize()
-        Text(item.preview).font(.subheadline).foregroundStyle(.ink).lineLimit(1)
-        Spacer(minLength: 0)
-        if item.status != "completed" {
-          Text(waiting ? tr("等待授权") : item.outcome).foregroundStyle(.ink).fixedSize()
+      Group {
+        if typeSize.isAccessibilitySize {
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            GoalInfoRow(leading: number, trailing: time)
+            HStack(spacing: Deernova.space2) { indicators }
+            preview.lineLimit(2)
+          }.padding(.vertical, Deernova.space2)
+        } else {
+          HStack(spacing: Deernova.space2) {
+            number.fixedSize()
+            preview.lineLimit(1)
+            Spacer(minLength: 0)
+            indicators.fixedSize()
+            time.fixedSize()
+          }
         }
-        if item.source == "comment" || count > 0 {
-          Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
-          if count > 0 { Text(count.formatted()) }
-        }
-        Text(item.clockText).monospacedDigit().fixedSize()
       }
       .font(.caption).foregroundStyle(.inkTertiary)
       .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)

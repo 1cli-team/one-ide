@@ -805,10 +805,16 @@ async function openPhoneSettings(device, secondRoot, port) {
         throw 'One IDE Preview did not close normally'
       }
     }
-    function Select-SharedSubfolder([string]$label, [string]$child) {
-      # The hosted shell exposes Select Folder as a disabled UIA pane.
-      # Check the native IDOK button and use the dialog's own command.
-      Add-Type -Namespace Smoke -Name FolderPicker -MemberDefinition @'
+    # The hosted shell exposes Select Folder as a disabled UIA pane.
+    # Use only native controls of the dialog matching this app and phone.
+    Add-Type -Namespace Smoke -Name FolderPicker -MemberDefinition @'
+public delegate bool Visit(IntPtr child, IntPtr data);
+[DllImport("user32.dll")]
+public static extern bool EnumChildWindows(IntPtr window, Visit visit, IntPtr data);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int size);
+[DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW", ExactSpelling = true)]
+public static extern IntPtr Send(IntPtr window, int message, IntPtr size, System.Text.StringBuilder text);
 [DllImport("user32.dll")]
 public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
 [DllImport("user32.dll")]
@@ -816,13 +822,37 @@ public static extern bool IsWindowEnabled(IntPtr window);
 [DllImport("user32.dll", ExactSpelling = true)]
 public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr command, IntPtr control);
 '@
+    function Set-PickerPath($dialog, $handle, [string]$path) {
+      # The folder edit sits below the file list. Exclude the address and
+      # search boxes and require a single match before writing anything.
+      $bounds = $dialog.Current.BoundingRectangle
+      $edits = [Collections.Generic.List[IntPtr]]::new()
+      $null = [Smoke.FolderPicker]::EnumChildWindows($handle, {
+        param($window, $data)
+        $class = [Text.StringBuilder]::new(64)
+        $null = [Smoke.FolderPicker]::GetClassName($window, $class, $class.Capacity)
+        if ($class.ToString() -eq 'Edit' -and [Smoke.FolderPicker]::IsWindowEnabled($window)) {
+          $box = [AutomationElement]::FromHandle($window).Current.BoundingRectangle
+          if (!$box.IsEmpty -and $box.Top -gt $bounds.Top + $bounds.Height / 2) { $edits.Add($window) }
+        }
+        return $true
+      }, [IntPtr]::Zero)
+      if ($edits.Count -ne 1) { return $false }
+      $text = [Text.StringBuilder]::new($path, 1024)
+      $null = [Smoke.FolderPicker]::Send($edits[0], 0x000C, [IntPtr]::Zero, $text) # WM_SETTEXT
+      $null = $text.Clear()
+      $null = [Smoke.FolderPicker]::Send($edits[0], 0x000D, [IntPtr]::new($text.Capacity), $text) # WM_GETTEXT
+      return $text.ToString() -ceq $path
+    }
+    function Select-PhoneFolder([string]$label, [string]$path, [string]$child) {
       $owner = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      (Wait-Control "Change folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $action = if ($child) { 'Change' } else { 'Choose' }
+      (Wait-Control "$action folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $title = "Allow $label to open and create projects in this folder"
       $match = [AndCondition]::new(
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
-      $folder = [PropertyCondition]::new([AutomationElement]::NameProperty, $child)
+      if ($child) { $folder = [PropertyCondition]::new([AutomationElement]::NameProperty, $child) }
       $selected = $false
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
@@ -830,32 +860,36 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $dialog = [AutomationElement]::RootElement.FindFirst([TreeScope]::Children, $match)
         if (!$dialog) { $dialog = $owner.FindFirst([TreeScope]::Descendants, $match) }
         if (!$dialog) { continue }
-        foreach ($item in $dialog.FindAll([TreeScope]::Descendants, $folder)) {
-          $selection = $null
-          if (!$item.TryGetCurrentPattern([SelectionItemPattern]::Pattern, [ref]$selection)) { continue }
-          if (!$selection.Current.IsSelected) {
-            $selection.Select()
+        $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
+        if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
+        $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
+        if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) { continue }
+        if ([AutomationElement]::FromHandle($ok).Current.Name -ne 'Select Folder') {
+          throw 'Unexpected confirmation button on the Windows folder picker'
+        }
+        if ($child) {
+          foreach ($item in $dialog.FindAll([TreeScope]::Descendants, $folder)) {
+            $selection = $null
+            if (!$item.TryGetCurrentPattern([SelectionItemPattern]::Pattern, [ref]$selection)) { continue }
+            $selected = $selection.Current.IsSelected
+            if (!$selected) { $selection.Select() }
             break
           }
-          $selected = $true
-          $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
-          if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
-          $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
-          if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) { break }
-          if ([AutomationElement]::FromHandle($ok).Current.Name -ne 'Select Folder') {
-            throw 'Unexpected confirmation button on the Windows folder picker'
-          }
-          # WM_COMMAND, IDOK. No keyboard input goes to the foreground window.
-          if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
-            throw 'Windows did not accept the folder confirmation'
-          }
-          return
+        } else {
+          $selected = Set-PickerPath $dialog $handle $path
         }
+        if (!$selected) { continue }
+        # WM_COMMAND, IDOK. No keyboard input goes to the foreground window.
+        if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
+          throw 'Windows did not accept the folder confirmation'
+        }
+        return
       } while ([DateTime]::UtcNow -lt $deadline)
       if (!$dialog) { throw 'Missing Windows folder picker for the paired phone' }
-      if (!$selected) { throw 'Windows did not select the shared subfolder' }
-      if ($ok -eq [IntPtr]::Zero) { throw 'Missing native folder confirmation button' }
-      throw 'Native folder confirmation button stayed disabled'
+      if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) {
+        throw 'Missing enabled native folder confirmation button'
+      }
+      throw "Windows did not accept the selection for $action folder"
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()
@@ -881,12 +915,12 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $label = "Android (Pairing ID $id)"
         $null = Wait-Control "Choose folder for $label"
         Grant-FirstPhoneCommands
-        # Let the installed service grant the scanned phone its own folder
-        # while the preview is closed. Keep the regular app and phone running.
-        Close-Preview
-        [Console]::WriteLine("grant $id")
         $secondRoot = [Console]::ReadLine()
-        if (!$secondRoot) { throw 'Missing grant for the scanned phone' }
+        if (!$secondRoot) { throw 'Missing temporary folder for the scanned phone' }
+        Select-PhoneFolder $label -path $secondRoot
+        $null = Wait-Control $secondRoot
+        Write-Output 'Windows granted the scanned phone its first folder through the native picker'
+        Close-Preview
         Open-Preview
         $folder = Wait-Control $secondRoot
         $remove = Wait-Control "Remove folder for $label"
@@ -899,7 +933,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
           throw 'Android and Windows displayed different shared folders'
         }
         Write-Output 'Android browsed its own shared folder after the Windows preview restarted'
-        Select-SharedSubfolder $label 'Project B'
+        Select-PhoneFolder $label -child 'Project B'
         $selected = Join-Path $secondRoot 'Project B'
         $null = Wait-Control $selected
         $phone.StandardInput.WriteLine()
@@ -986,37 +1020,14 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    stdio: ["pipe", "pipe", "inherit"],
+    stdio: ["pipe", "inherit", "inherit"],
     timeout: 150_000,
   });
   const exited = once(desktopUI, "close");
-  try {
-    desktopUI.stdin.write([hostedVersion(), device.pairingRef, device.root, port, ""].join("\n"));
-    for await (const line of createInterface({ input: desktopUI.stdout })) {
-      const grant = /^grant ([A-Z2-7]{8})$/.exec(line);
-      if (!grant) {
-        console.log(line);
-        continue;
-      }
-      // Use the same desktop API as the settings page. Only one process owns
-      // the preview database and phone listener at a time.
-      await boot();
-      try {
-        const { devices } = await request("/mobile");
-        const matches = devices.filter((d) => d.name === "Android" && d.pairingRef === grant[1]);
-        assert.equal(matches.length, 1);
-        const [scanned] = matches;
-        assert.notEqual(scanned.id, device.id);
-        await request("/mobile/access", { id: scanned.id, root: secondRoot });
-      } finally {
-        await stopServer();
-      }
-      desktopUI.stdin.end(secondRoot + "\n");
-    }
-    assert.equal((await exited)[0], 0, "Windows phone settings failed");
-  } finally {
-    desktopUI.stdin.end();
-  }
+  desktopUI.stdin.end(
+    [hostedVersion(), device.pairingRef, device.root, port, secondRoot, ""].join("\n"),
+  );
+  assert.equal((await exited)[0], 0, "Windows phone settings failed");
   console.log(
     "Windows WebView2 showed the pairing countdown, copied, replaced and cancelled an invitation",
   );

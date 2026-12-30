@@ -89,6 +89,23 @@ struct OKRBoard: View {
     if !needsReview { resultList }
   }
 
+  // Scroll to the whole row when it fits. For taller rows, keep the status and
+  // start of the measurement visible even if the description spans a screen.
+  private func resultAnchor(_ id: String) -> some View {
+    GeometryReader { geometry in
+      let row = geometry.bounds(of: .named(id)) ?? CGRect(origin: .zero, size: geometry.size)
+      let height = min(row.height, geometry.bounds(of: .scrollView)?.height ?? row.height)
+      // Keep a short heading with the result. A long one must leave room for the value.
+      let showHeading = row.height <= height || -row.minY <= height / 2
+      let start = showHeading ? row.minY : min(0, row.maxY - height)
+      // Keep the offset outside the identified area so centering a citation uses its full height.
+      VStack(spacing: 0) {
+        Color.clear.frame(height: height).id(id)
+      }.padding(.top, start)
+        .allowsHitTesting(false)
+    }
+  }
+
   @ViewBuilder private var resultList: some View {
     if !results.isEmpty {
       // Move the results as a single section so the lazy history can't reuse stale rows.
@@ -112,6 +129,7 @@ struct OKRBoard: View {
           let measurement = Text("\(status)  \(result.measurement)")
             .font(.subheadline).monospacedDigit().foregroundStyle(.inkSecondary)
             .fixedSize(horizontal: false, vertical: true)
+            .background { resultAnchor(target.id) }
           // Allow wrapping beside the controls only at standard text sizes.
           let heading = description.frame(idealWidth: typeSize.isAccessibilitySize ? nil : 0)
           ViewThatFits(in: .horizontal) {
@@ -126,7 +144,7 @@ struct OKRBoard: View {
             withSource(heading, actions: controls, spacing: Deernova.space1) {
               measurement
             }
-          }.padding(.vertical, Deernova.space2).id(target.id)
+          }.padding(.vertical, Deernova.space2).coordinateSpace(name: target.id)
         }
       }
     }

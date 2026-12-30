@@ -215,13 +215,16 @@ struct GoalPage: View {
     let approval = thread == nil || currentTurn?.status == "in_progress" ? goal.approval : nil
     ScrollViewReader { proxy in
       ScrollView {
-        LazyVStack(alignment: .leading, spacing: 0) {
+        // Keep board anchors mounted if a size change puts the old offset in the history.
+        VStack(alignment: .leading, spacing: 0) {
           if let approval {
             GoalApproval(board: board, goalID: goal.id, approval: approval).id(approval.id)
           }
           if thread != nil {
             if let entry = currentTurn {
-              turnDetail(entry, goalTurns: goalTurns, index: index, waiting: approval != nil)
+              LazyVStack(alignment: .leading, spacing: 0) {
+                turnDetail(entry, goalTurns: goalTurns, index: index, waiting: approval != nil)
+              }
             } else {
               Text(tr("暂无执行记录"))
                 .font(.subheadline).foregroundStyle(.inkTertiary)
@@ -446,23 +449,20 @@ struct GoalPage: View {
     }
     goalSummary(hasTurns: !goalTurns.isEmpty)
     if section == .turns {
-      // Keep all OKR anchors available across reorders, even beyond the first screen.
-      VStack(alignment: .leading, spacing: 0) {
-        OKRBoard(
-          goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft,
-          openSource: { turnID, anchor in
-            sourceAnchor = anchor
-            openTurn(turnID)
-          }
-        ) { target in
-          let draft = commentDrafts.draft(for: target)
-          replying = ""
-          detachedDraft = draft.okrTarget == nil ? target.id : nil
-          okrDraft = draft.okrTarget == nil ? nil : draft
-          section = .comments
-          focusTick += 1
-          scrollTarget = "goal-tabs"
+      OKRBoard(
+        goal: goal, turns: goalTurns, hasDraft: commentDrafts.hasDraft,
+        openSource: { turnID, anchor in
+          sourceAnchor = anchor
+          openTurn(turnID)
         }
+      ) { target in
+        let draft = commentDrafts.draft(for: target)
+        replying = ""
+        detachedDraft = draft.okrTarget == nil ? target.id : nil
+        okrDraft = draft.okrTarget == nil ? nil : draft
+        section = .comments
+        focusTick += 1
+        scrollTarget = "goal-tabs"
       }
     }
     UnderlineTabBar(
@@ -474,10 +474,12 @@ struct GoalPage: View {
     ).id("goal-tabs")
       .padding(.bottom, Deernova.space2)
 
-    if section == .turns {
-      turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
-    } else {
-      commentsList(goalTurns: goalTurns, index: index)
+    LazyVStack(alignment: .leading, spacing: 0) {
+      if section == .turns {
+        turnsList(goalTurns: goalTurns, visible: visible, open: index.open)
+      } else {
+        commentsList(goalTurns: goalTurns, index: index)
+      }
     }
   }
 

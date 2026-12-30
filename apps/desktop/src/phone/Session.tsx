@@ -8,16 +8,24 @@ import mark from "../one.svg";
 import { send } from "./bridge";
 import "./phone.css";
 
-const ComputerAddress = createContext("");
+type Computer = { address: string; pairingRef?: string };
+const ComputerContext = createContext<Computer | null>(null);
 
-export function PairedComputer() {
-	const address = useContext(ComputerAddress);
-	if (!address) return null;
+function ComputerDetails({ address, pairingRef, revoked }: Computer & { revoked?: boolean }) {
 	return (
 		<div className="pairedComputer">
-			<h3>{tr("已配对的电脑")}</h3>
+			{!revoked && <h3>{tr("已配对的电脑")}</h3>}
 			<bdi dir="ltr">https://{address}</bdi>
+			{pairingRef && <h3>{tr("配对编号 %@", pairingRef)}</h3>}
 		</div>
+	);
+}
+
+export function PairedComputer({ pairingRef }: { pairingRef?: string }) {
+	const computer = useContext(ComputerContext);
+	if (!computer) return null;
+	return (
+		<ComputerDetails address={computer.address} pairingRef={pairingRef ?? computer.pairingRef} />
 	);
 }
 
@@ -30,7 +38,7 @@ export function PhoneAccess({
 }) {
 	return (
 		<div className="phoneAccess" aria-live="polite">
-			{mobile?.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}
+			{welcome && mobile?.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}
 			{mobile?.root ? (
 				<>
 					<small>{tr("可打开和新建项目的目录")}</small>
@@ -52,22 +60,25 @@ export function PhoneAccess({
 
 export function PhoneSession({ children }: { children: ReactNode }) {
 	useLanguage();
-	const [address, setAddress] = useState<string>();
+	const [computer, setComputer] = useState<Computer | null>();
 	const [revoked, setRevoked] = useState(false);
 	const [name, setName] = useState("Android");
 	const [paste, setPaste] = useState(false);
 	const [code, setCode] = useState("");
 	const [error, setError] = useState<unknown>();
 	useEffect(() => {
-		send<string>({ action: "restore" }).then(setAddress, (err) => {
-			setError(err);
-			setAddress("");
-		});
+		send<Computer | undefined>({ action: "restore" }).then(
+			(saved) => setComputer(saved ?? null),
+			(err) => {
+				setError(err);
+				setComputer(null);
+			},
+		);
 		function reset(event: Event) {
 			client.clear();
 			localStorage.removeItem("project");
 			setRevoked(event.type === "revoked");
-			setAddress("");
+			if (event.type === "forgotten") setComputer(null);
 		}
 		window.addEventListener("forgotten", reset);
 		window.addEventListener("revoked", reset);
@@ -85,12 +96,12 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				: await send<string>({ action: "scan", prompt: tr("对准电脑上的配对二维码") });
 			if (!invitation) return;
 			setCode("");
-			return send<string>({ action: "pair", name: name.trim() || "Android", code: invitation });
+			return send<Computer>({ action: "pair", name: name.trim() || "Android", code: invitation });
 		},
-		onSuccess: (endpoint) => {
-			if (endpoint) {
+		onSuccess: (paired) => {
+			if (paired) {
 				setPaste(false);
-				setAddress(endpoint);
+				setComputer(paired);
 			}
 		},
 	});
@@ -113,14 +124,14 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 		window.addEventListener("keydown", back);
 		return () => window.removeEventListener("keydown", back);
 	}, [paste, isPending, changeMethod]);
-	if (address === undefined)
+	if (computer === undefined)
 		return (
 			<div className="empty">
 				<Loader />
 			</div>
 		);
-	if (address)
-		return <ComputerAddress.Provider value={address}>{children}</ComputerAddress.Provider>;
+	if (computer && !revoked)
+		return <ComputerContext.Provider value={computer}>{children}</ComputerContext.Provider>;
 	return (
 		<main className="phonePair scroll">
 			<form
@@ -132,10 +143,11 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 			>
 				<img className="brand" src={mark} alt="" />
 				<AppBuild heading />
-				{revoked ? (
+				{computer ? (
 					<>
+						<ComputerDetails {...computer} revoked />
 						<p>{tr("访问已撤销，请移除此电脑并重新配对。")}</p>
-						<ForgetComputer />
+						<ForgetComputer revoked />
 					</>
 				) : (
 					<>
@@ -187,7 +199,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 	);
 }
 
-export function ForgetComputer() {
+export function ForgetComputer({ revoked = false }: { revoked?: boolean }) {
 	const [confirm, setConfirm] = useState(false);
 	const forget = useMutation({
 		mutationFn: () => send({ action: "forget" }),
@@ -203,7 +215,11 @@ export function ForgetComputer() {
 			</button>
 			{confirm && (
 				<Sheet title={tr("移除此电脑")} close={() => setConfirm(false)}>
-					<p>{tr("仅从此手机中删除连接。请在电脑设置中撤销访问。")}</p>
+					<p>
+						{revoked
+							? tr("电脑已撤销访问。移除本机保存的连接后即可重新配对。")
+							: tr("仅从此手机中删除连接。请在电脑设置中撤销访问。")}
+					</p>
 					<Problem error={forget.error} />
 					<footer>
 						<button type="button" onClick={() => setConfirm(false)}>

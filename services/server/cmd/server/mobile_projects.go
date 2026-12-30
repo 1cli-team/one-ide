@@ -7,9 +7,10 @@ import (
 	"slices"
 )
 
-// Both settings screens use a short prefix of the per-pairing ID for display.
+// The pairing receipt and both settings screens use the same display ID.
 // Only the desktop receives the full ID used to change grants.
-const mobileAccessColumns = "substr(id,1,8) AS pairingRef,root,commands"
+const mobilePairingRef = "substr(id,1,8)"
+const mobileAccessColumns = mobilePairingRef + " AS pairingRef,root,commands"
 
 var errMobileRootChanged = errors.New("电脑已更换共享目录，请重新选择")
 

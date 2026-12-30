@@ -90,7 +90,7 @@ export function Settings({
 					<Tabs.Panel value="connection" className="scroll">
 						<div className="settingsContent phonePreferences">
 							<AppBuild />
-							<PairedComputer />
+							<PairedComputer pairingRef={mobile?.pairingRef} />
 							{mobile && <PhoneAccess mobile={mobile} />}
 							<p>{tr("配对后可自动重连，电脑需保持唤醒并运行 One IDE。")}</p>
 							<p>{tr("请在电脑端安装和登录 Agent，并在「手机连接」中管理项目目录和命令权限。")}</p>

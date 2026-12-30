@@ -179,6 +179,14 @@ public final class MainActivity extends ComponentActivity {
         return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, null);
     }
 
+    // Expose only the fields the phone can compare with the desktop while offline.
+    private JSONObject connect(JSONObject saved) throws Exception {
+        if (saved == null) return null;
+        desktop = new Desktop(saved);
+        return new JSONObject().put("address", saved.getString("address"))
+                .put("pairingRef", saved.opt("pairingRef"));
+    }
+
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
         String action = input.getString("action");
         if ("chunk".equals(action)) {
@@ -216,12 +224,7 @@ public final class MainActivity extends ComponentActivity {
                                 .put("name", getApplicationInfo().loadLabel(manager).toString())
                                 .put("version", manager.getPackageInfo(getPackageName(), 0).versionName), null);
                     }
-                    case "restore" -> {
-                        JSONObject saved = store.load();
-                        if (saved != null) desktop = new Desktop(saved);
-                        // Only the address is needed to compare with desktop settings.
-                        reply.send(saved == null ? "" : saved.getString("address"), null);
-                    }
+                    case "restore" -> reply.send(connect(store.load()), null);
                     case "pair" -> {
                         if (source != null) throw new IllegalStateException();
                         JSONObject saved = Desktop.pair(input.getString("code"), input.getString("name"));
@@ -231,8 +234,7 @@ public final class MainActivity extends ComponentActivity {
                             reply.send(null, "storage");
                             return;
                         }
-                        desktop = new Desktop(saved);
-                        reply.send(saved.getString("address"), null);
+                        reply.send(connect(saved), null);
                     }
                     case "forget" -> {
                         if (source != null) source.close();

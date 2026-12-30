@@ -79,8 +79,12 @@ final class Desktop implements AutoCloseable {
              Response response = candidate.execute("/pair", RequestBody.create(body.toString(), JSON))) {
             if (response.code() == 401) throw new IOException("expired");
             if (!response.isSuccessful()) throw new IOException();
-            String token = new JSONObject(response.body().string()).getString("token");
+            JSONObject receipt = new JSONObject(response.body().string());
+            String token = receipt.getString("token");
             if (token.isEmpty()) throw new IOException();
+            // Older desktops only return the token. Never use the display ID for access.
+            String ref = receipt.optString("pairingRef");
+            if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
             return saved.put("token", token);
         } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
             // Only the validated endpoint is suitable for display, never the invitation.

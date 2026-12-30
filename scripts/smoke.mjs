@@ -141,11 +141,14 @@ function prepareAndroid() {
         String code = decode(new Robot().createScreenCapture(bounds));
         if (!code.startsWith("oneide:1:127.0.0.1:" + args[1] + ":"))
           throw new AssertionError("Rendered code did not identify the temporary listener");
-        try (var desktop = new Desktop(Desktop.pair(code, "Android"))) {
+        var saved = Desktop.pair(code, "Android");
+        try (var desktop = new Desktop(saved)) {
           var initial = access(desktop);
           if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
             throw new AssertionError("New phone inherited an existing grant");
-          out.println(initial.getString("pairingRef"));
+          if (!initial.getString("pairingRef").equals(saved.getString("pairingRef")))
+            throw new AssertionError("Saved Android pairing ID differs from the workspace");
+          out.println(saved.getString("pairingRef"));
           if (in.readLine() == null) throw new EOFException("Windows did not confirm the shared folder");
           String root = browseShare(desktop, "Project B");
           out.println(root);
@@ -201,8 +204,9 @@ function prepareAndroid() {
           Desktop.pair(String.join(":", wrong), "Android");
           throw new AssertionError("Incorrect certificate accepted");
         } catch (SSLException expected) {}
-        try (var desktop = new Desktop(Desktop.pair(code, "Android"))) {
-          out.println("paired");
+        var saved = Desktop.pair(code, "Android");
+        try (var desktop = new Desktop(saved)) {
+          out.println(saved.getString("pairingRef"));
           for (String line; (line = in.readLine()) != null;) {
             var msg = new JSONObject(line);
             if (msg.has("type")) {
@@ -593,12 +597,18 @@ async function pairFromCamera(exchange, lanAddress) {
       shell("am", "force-stop", pkg);
       start();
       await control("已配对的电脑");
+      await appText(appName() + " " + hostedVersion());
+      await checkPairingID(preview);
       await waitForControl(
         "saved desktop address",
         (node) => node.includes('package="' + pkg + '"') && node.includes("https://" + address),
       );
       await control("重试连接");
-      console.log("Android showed the saved address after restarting offline");
+      tap(await control("移除此电脑", true));
+      await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+      back();
+      await control("重试连接");
+      console.log("Android matched the saved build, address and pairing ID after restarting offline");
     } finally {
       updatePhoneAddress("add");
       shell("cmd", "connectivity", "airplane-mode", "disable");
@@ -683,13 +693,14 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android welcome returned to the folder prompt without losing command access");
     await request("/mobile/revoke", { id: debug.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkPairingID(debug);
     tap(await control("移除此电脑", true));
-    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     back();
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log("Android Back dismissed the removal dialog without forgetting the computer");
     tap(await control("移除此电脑", true));
-    await control("仅从此手机中删除连接。请在电脑设置中撤销访问。");
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     tap(await control("移除此电脑", true));
     await control("扫码连接电脑");
     shell("am", "force-stop", pkg);
@@ -707,6 +718,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkGrantedFolder(root);
     await request("/mobile/revoke", { id: preview.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkPairingID(preview);
     const remaining = await request("/mobile");
     assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
     console.log("Android preview retained its original grants until revoked independently");
@@ -1226,7 +1238,7 @@ try {
     name: "Android",
   });
   assert.equal(superseded.status, 401);
-  assert.equal(await exchange(invitation.png), "paired");
+  const savedRef = await exchange(invitation.png);
   const androidRequest = async (path, body) => {
     if (body instanceof FormData) {
       const { type, chunks } = streamForm(body);
@@ -1250,6 +1262,7 @@ try {
   assert.ok(adapters[phoneHost]?.some((name) => name.length > 0));
   const androidDevice = devices.find((d) => d.name === "Android");
   const otherDevice = devices.find((d) => d.name === "iPhone");
+  assert.equal(savedRef, androidDevice.pairingRef);
   const deviceID = androidDevice.id;
   // Neither a missing confirmation nor failure to bind a confirmed port may unpair phones.
   reserve.listen(0, phoneHost);

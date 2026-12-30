@@ -166,7 +166,12 @@ export default function App() {
 			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
 				{state.error ? (
 					<>
-						{phone && <PairedComputer />}
+						{phone && (
+							<>
+								<AppBuild />
+								<PairedComputer />
+							</>
+						)}
 						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
 						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
 							{tr("重试连接")}

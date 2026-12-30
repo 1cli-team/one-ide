@@ -402,13 +402,15 @@ func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	}
 	token := rand.Text() + rand.Text()
 	digest := sha256.Sum256([]byte(token))
-	if _, err := a.db.Exec("INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?)", rand.Text(), req.Name, digest[:]); err != nil {
+	const insert = "INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?) RETURNING " + mobilePairingRef
+	var pairingRef string
+	if err := a.db.QueryRow(insert, rand.Text(), req.Name, digest[:]).Scan(&pairingRef); err != nil {
 		http.Error(w, "cannot save device", 500)
 		return
 	}
 	m.invite = ""
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(object{"token": token})
+	_ = json.NewEncoder(w).Encode(object{"token": token, "pairingRef": pairingRef})
 }
 
 type mobileSnapshot struct {

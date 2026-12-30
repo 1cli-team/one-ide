@@ -371,6 +371,9 @@ async function pairFromCamera(exchange, lanAddress) {
     const visible = Object.values(english.messages).filter((text) =>
       tree.includes('="' + text + '"'),
     );
+    for (const marker of ["desktop-only.txt", "one.manifest.toml", "手机项目 + #1", "手机项目 + #2"]) {
+      if (tree.includes(marker)) visible.push(marker);
+    }
     const { devices, inviting } = await request("/mobile");
     throw Error(
       `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,

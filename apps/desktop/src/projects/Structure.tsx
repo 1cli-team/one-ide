@@ -253,11 +253,13 @@ export function Structure({
 						<Action name="close" className="rightPaneClose" label={tr("收起右侧栏")} run={close} />
 					</div>
 				</header>
+				{/* Without a tab list, a focusable named panel can swallow the
+				    path and static file names in Android's accessibility tree. */}
 				<Tabs.Panel
 					value="files"
 					keepMounted
 					className="scroll fileTree"
-					role={showCommands ? "tabpanel" : "region"}
+					{...(!showCommands && { role: "region", tabIndex: phone ? undefined : 0 })}
 					aria-label={tr("项目目录")}
 					onContextMenu={(e) => e.preventDefault()}
 				>

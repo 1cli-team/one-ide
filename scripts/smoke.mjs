@@ -786,12 +786,12 @@ async function pairFromCamera(exchange, lanAddress) {
 
     tap(await control("新建项目"));
     const draft = "phoneDraft";
-    const titleInput = (node) =>
+    const textInput = (node) =>
       node.includes('package="' + pkg + '"') && node.includes('class="android.widget.EditText"');
-    tap(await waitForControl("project name", titleInput));
+    tap(await waitForControl("project name", textInput));
     shell("input", "text", draft);
     const draftVisible = () =>
-      waitForControl("project draft", (node) => titleInput(node) && node.includes(draft));
+      waitForControl("project draft", (node) => textInput(node) && node.includes(draft));
     async function chooseDestination(share) {
       tap(await control("选择目录", true));
       await enterWorkspace(share);
@@ -902,6 +902,46 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(created);
     await appText("one.manifest.toml");
     console.log("Android showed the full project path and manifest after folder access was removed");
+    back();
+
+    // An open project has its own workspace picker. Creating a folder in it
+    // must not also submit the filled-in goal behind the picker.
+    tap(await control("新建目标", true));
+    tap(await waitForControl("goal name", textInput, { stable: true }));
+    shell("input", "text", "draftgoal");
+    shell("input", "keyevent", "KEYCODE_TAB");
+    shell("input", "text", "draftprompt");
+    const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
+    const draftWorkspace = (path) =>
+      waitForControl(
+        "workspace with unsaved goal and prompt",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + workspaceLabel(path) + '"') &&
+          node.includes('clickable="true"') &&
+          tree.includes("draftgoal") &&
+          tree.includes("draftprompt") &&
+          !tree.includes("draftgoaldraftprompt"),
+        { stable: true },
+      );
+    tap(await draftWorkspace(created));
+    tap(await control("新建文件夹", true));
+    tap(await waitForControl("folder name", textInput, { stable: true }));
+    const notes = "phoneNotes";
+    shell("input", "text", notes);
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    await control("新建文件夹", true);
+    tap(await appText(notes, true));
+    await control("没有子目录");
+    tap(await control("选择此目录", true));
+    await draftWorkspace(join(created, notes));
+    assert.ok(existsSync(join(created, notes)), "Missing new workspace folder");
+    assert.equal((await request("/state?overview=1")).goals.length, 0, "Folder saved the goal");
+    back();
+    await control("这个项目还没有目标");
+    tap(await control("目录与命令", true));
+    await appText(notes, true);
+    console.log("Android created and selected a workspace folder without saving the goal draft");
     await request("/mobile/revoke", { id: preview.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     await checkPairingID(preview);

@@ -1,6 +1,6 @@
 import { useContext, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, type Project } from "../api";
+import { api, client, type Project } from "../api";
 import { tr } from "../i18n";
 import { Button, Icon, Loader, Problem, Sheet } from "../ui";
 import { PhoneAccessIssue } from "./Session";
@@ -41,9 +41,10 @@ export function FolderPicker({ root, initialPath, project, close, choose }: Prop
 	const [creating, setCreating] = useState(false);
 	const [folderName, setFolderName] = useState("");
 	const path = parts.join("/");
+	const queryKey = ["folders", project?.id, root, path];
 	const folders = useQuery({
 		enabled: !issue,
-		queryKey: ["folders", project?.id, root, path],
+		queryKey,
 		queryFn: async ({ signal }) => {
 			const query = new URLSearchParams({ path });
 			if (!project) {
@@ -56,15 +57,15 @@ export function FolderPicker({ root, initialPath, project, close, choose }: Prop
 		},
 	});
 	const createFolder = useMutation({
-		mutationFn: (name: string) =>
-			api<{ name: string; path: string }>(
+		mutationFn: async (name: string) => {
+			await api(
 				"/projects/folders/create",
 				project ? { project: project.id, path, name } : { path, expectedRoot: root, name },
-			),
-		onSuccess: () => {
-			setCreating(false);
-			setFolderName("");
-			void folders.refetch();
+			);
+			// The picker may already be showing another directory when the write completes.
+			void client.invalidateQueries({ queryKey, exact: true });
+			if (project)
+				void client.invalidateQueries({ queryKey: ["tree", project.id, path], exact: true });
 		},
 	});
 	const cancelCreate = () => {
@@ -148,9 +149,11 @@ export function FolderPicker({ root, initialPath, project, close, choose }: Prop
 						className="phoneNewFolder"
 						onSubmit={(e) => {
 							e.preventDefault();
+							// A sheet portal still bubbles React submits to the enclosing goal form.
+							e.stopPropagation();
 							const trimmed = folderName.trim();
 							if (!trimmed || createFolder.isPending) return;
-							createFolder.mutate(trimmed);
+							createFolder.mutate(trimmed, { onSuccess: cancelCreate });
 						}}
 					>
 						<input

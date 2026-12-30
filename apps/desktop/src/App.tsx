@@ -1,5 +1,5 @@
 import { tr, useLanguage } from "./i18n";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -119,9 +119,12 @@ export default function App() {
 	const openProject = () => (phone ? show("open") : pick.mutate());
 	const retryGoal = useMutation({
 		mutationFn: (id: string) => api("/goals/start", { id }),
-		onSuccess: () => setTurn({ turnId: "", sourceId: "" }),
 	});
 	const resetRetry = retryGoal.reset;
+	function retryTurn(id: string) {
+		// Only the original turn's observer may navigate after a delayed retry.
+		retryGoal.mutate(id, { onSuccess: () => setTurn({ turnId: "", sourceId: "" }) });
+	}
 	const close = () => {
 		show("");
 		setEditingGoalId("");
@@ -155,9 +158,7 @@ export default function App() {
 		}
 	}, [modal, d, editingGoal]);
 	const entry = d ? d.turns.find((p) => p.id === turnId && p.goal === goal?.id) : undefined;
-	useEffect(() => {
-		resetRetry();
-	}, [goal?.id, entry?.id, resetRetry]);
+	useLayoutEffect(() => resetRetry, [goal?.id, entry?.id, resetRetry]);
 	const turns = useMemo(() => (d ? d.turns.filter((p) => p.goal === goal?.id) : []), [d, goal?.id]);
 	const commentsOpen = !!goal && panel === "comments";
 	const comments = useMemo(
@@ -480,7 +481,7 @@ export default function App() {
 													(a) =>
 														a.name === goal.agent && a.version && !a.installing && !a.loggingIn,
 												)
-													? () => retryGoal.mutate(goal.id)
+													? () => retryTurn(goal.id)
 													: undefined
 											}
 											retrying={retryGoal.isPending}

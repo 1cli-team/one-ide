@@ -1,5 +1,13 @@
 import { tr, useLanguage } from "../i18n";
-import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } from "react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useState,
+	useRef,
+	type DragEvent,
+	type RefObject,
+} from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
@@ -38,8 +46,7 @@ type SubmitPayload = {
 	turnId?: string;
 	quote?: string;
 	quoteStart?: number;
-	body: string;
-	attachments: DraftAttachment[];
+	draft: CommentDraft;
 };
 
 function CommentComposer({
@@ -75,14 +82,13 @@ function CommentComposer({
 	onBodyChange: (key: string, next: string) => void;
 	onAttachFiles: (key: string, list: Iterable<File>) => void;
 	onRemoveFile: (key: string, id: string) => void;
-	onSubmitted: (key: string) => void;
+	onSubmitted: (key: string, draft?: CommentDraft) => void;
 	choose: (target: CommentTarget) => void;
 	clear: () => void;
 }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const formRef = useRef<HTMLFormElement>(null);
-	const draftKeyRef = useRef(draftKey);
-	draftKeyRef.current = draftKey;
+	const followSubmission = useRef<CommentDraft | undefined>(undefined);
 	const [dragging, setDragging] = useState(false);
 	const { body = "", files = [] } = draft ?? {};
 	const quoted = target?.okrTarget && (draft?.okrTarget ?? target.okrTarget);
@@ -130,15 +136,26 @@ function CommentComposer({
 		onAttachFiles(draftKey, dropped);
 	}
 	const save = useMutation({
-		mutationFn: ({ key: _key, attachments, ...comment }: SubmitPayload) =>
-			submitWithAttachments("/comments", { id: goal.id, ...comment, send: true }, attachments),
+		mutationFn: ({ key: _key, draft, ...comment }: SubmitPayload) =>
+			submitWithAttachments(
+				"/comments",
+				{ id: goal.id, ...comment, body: draft.body.trim(), send: true },
+				draft.files,
+			),
 		onSuccess: ({ id }, payload) => {
-			onSubmitted(payload.key);
-			if (draftKeyRef.current === payload.key) {
+			onSubmitted(payload.key, payload.draft);
+			if (followSubmission.current === payload.draft) {
 				choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });
 			}
 		},
 	});
+	// Leaving the editor cancels navigation, even if the same KR is opened again.
+	useLayoutEffect(
+		() => () => {
+			followSubmission.current = undefined;
+		},
+		[open, draftKey, draft],
+	);
 	const resetSave = save.reset;
 	useEffect(() => {
 		resetSave();
@@ -183,7 +200,8 @@ function CommentComposer({
 			onDrop={onDrop}
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (!disabled) {
+				if (!disabled && draft) {
+					followSubmission.current = draft;
 					save.mutate({
 						key: draftKey,
 						thread: active?.id,
@@ -191,8 +209,7 @@ function CommentComposer({
 						quote: target?.quote,
 						quoteStart: target?.quoteStart,
 						okrTarget: current,
-						body: body.trim(),
-						attachments: [...files],
+						draft,
 					});
 				}
 			}}
@@ -418,7 +435,9 @@ export function Comments({
 		updateDraft(key, ({ files }) => ({ files: files.filter((item) => item.id !== id) }));
 	}
 
-	function clearSubmittedDraft(key: string) {
+	function clearSubmittedDraft(key: string, submitted?: CommentDraft) {
+		// Each edit, attachment or quote change creates a new draft at the same key.
+		if (submitted && draftsRef.current[key] !== submitted) return;
 		setFileError(undefined);
 		revokeDraftPreviews(draftsRef.current[key]?.files ?? []);
 		updateDraft(key, () => ({ body: "", files: [] }));
@@ -474,12 +493,9 @@ export function Comments({
 	const change = useMutation({
 		mutationFn: ({ action, id }: { action: string; id: string }) =>
 			api("/comments/" + action, { id: goal.id, comment: id }),
-		onSuccess: (_, { action, id }) => {
-			if (action === "resolve" && active?.id === id) clear();
-			if (action === "reopen")
-				choose({ thread: id, turnId: items.find((c) => c.id === id)?.turnId ?? "" });
-		},
 	});
+	const resetChange = change.reset;
+	useLayoutEffect(() => resetChange, [draftKey, open, resetChange]);
 	const archived = goal.status === "archived";
 	const agent = agentName(goal.agent);
 	const composer = (
@@ -537,9 +553,20 @@ export function Comments({
 			attachedRuns.set(hostId, triggered);
 		}
 		const closed = !!root.resolved;
-		const toggle = closed ? "reopen" : "resolve";
 		const openReply = (focus = true) =>
 			choose({ turnId: root.turnId ?? "", thread: root.id, focus });
+		function toggleThread() {
+			const action = closed ? "reopen" : "resolve";
+			change.mutate(
+				{ action, id: root.id },
+				{
+					onSuccess: () => {
+						if (closed) openReply();
+						else if (selected) clear();
+					},
+				},
+			);
+		}
 		return (
 			<section className="threadCard" key={root.id} data-selected={selected}>
 				{root.okrTarget && (
@@ -603,7 +630,7 @@ export function Comments({
 													name={closed ? "undo" : "check"}
 													label={closed ? tr("重新打开讨论") : tr("解决讨论")}
 													disabled={change.isPending}
-													run={() => change.mutate({ action: toggle, id: root.id })}
+													run={toggleThread}
 												/>
 											</span>
 										)}

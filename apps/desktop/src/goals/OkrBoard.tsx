@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { Entry, ExecutionTurn, Goal, KeyResult, OkrTarget } from "../api";
 import { language, tr } from "../i18n";
 import { Action, Button, Icon } from "../ui";
@@ -58,6 +59,24 @@ function ClearedDraft({ id, comment }: { id: string; comment: (target: CommentTa
 	);
 }
 
+function ResultGlyph({ status }: { status: KeyResult["status"] }) {
+	if (status === "achieved") {
+		return (
+			<span className="okrGlyph" data-result="achieved" aria-hidden="true">
+				<Icon name="success" />
+			</span>
+		);
+	}
+	if (status === "at_risk") {
+		return (
+			<span className="okrGlyph" data-result="at_risk" aria-hidden="true">
+				<Icon name="warning" />
+			</span>
+		);
+	}
+	return <span className="okrGlyph okrRing" data-result="in_progress" aria-hidden="true" />;
+}
+
 export function OkrBoard({
 	goal,
 	turns,
@@ -72,6 +91,7 @@ export function OkrBoard({
 	view: (id: string, sourceId: string) => void;
 }) {
 	const [drafts] = useCommentDrafts();
+	const [decisionOpen, setDecisionOpen] = useState(false);
 	const board = goal.okr;
 	const summary = board?.summary;
 	const failures = board?.recentFailures;
@@ -80,14 +100,14 @@ export function OkrBoard({
 	const risk = results.filter((r) => r.status === "at_risk").length;
 	const met = results.filter((r) => r.status === "achieved").length;
 	const counts = results.length > 0 && (
-		<div className="okrCounts">
+		<div className="okrProgressGroup">
 			{risk > 0 && (
-				<span className="okrCountRisk">
-					<i className="okrDot" aria-hidden="true" />
+				<span className="okrRiskCount">
+					<Icon name="warning" />
 					{tr("%@ 项有风险", risk)}
 				</span>
 			)}
-			<span className={met === results.length ? "okrCountDone" : undefined}>
+			<span className={met === results.length ? "okrRatio done" : "okrRatio"}>
 				{tr("%@/%@ 已达标", met, results.length)}
 			</span>
 		</div>
@@ -192,6 +212,13 @@ export function OkrBoard({
 	const showDecision = keepSlot(decisionTarget);
 	const showProgress =
 		!!progressTarget && (keepSlot(progressTarget) || (!showNextFocus && !showDecision));
+	const decisionId = decisionTarget ? anchorId(decisionTarget) : "";
+	const decisionForceOpen =
+		!!decisionId &&
+		((commentCounts.get(decisionId) ?? 0) > 0 ||
+			(goal.status !== "archived" && hasDraft(decisionId)) ||
+			!summary?.decision);
+	const isDecisionExpanded = decisionOpen || decisionForceOpen;
 
 	return (
 		<section className="okrBoard" aria-label={tr("当前现状")}>
@@ -207,10 +234,12 @@ export function OkrBoard({
 					pending.status === "interrupted" ? tr("中断前的记录") : tr("失败前的记录"),
 				)}
 			{previous && (
-				<section className="okrCard">
-					<div className="okrCardHeader">
+				<section className="okrBrief">
+					<div className="okrBriefHead">
 						<h2 tabIndex={-1}>{tr("最近一次总结")}</h2>
-						<div className="okrCardMeta">{source(previous.turn, "legacy", tr("最近一次总结"))}</div>
+						<div className="okrBriefMeta">
+							{source(previous.turn, "legacy", tr("最近一次总结"))}
+						</div>
 					</div>
 					<p className="okrLeadText">{previous.text}</p>
 				</section>
@@ -222,13 +251,13 @@ export function OkrBoard({
 	function current() {
 		return (
 			summary && (
-				<section key="summary" className="okrCard">
-					<div className="okrCardHeader">
-						<div className="okrCardHeading">
+				<section key="summary" className="okrBrief">
+					<div className="okrBriefHead">
+						<div className="okrBriefHeading">
 							<h2 tabIndex={-1}>{summaryTitle}</h2>
-							{resultsFirst ? <span className="okrTag">{tr("关键结果有更新")}</span> : counts}
+							{resultsFirst ? <span className="okrNote">{tr("关键结果有更新")}</span> : counts}
 						</div>
-						<div className="okrCardMeta">{source(summary.turn, "summary", summaryTitle)}</div>
+						<div className="okrBriefMeta">{source(summary.turn, "summary", summaryTitle)}</div>
 					</div>
 					{showProgress && progressTarget && (
 						<div id={anchorId(progressTarget)} className="okrLead" tabIndex={-1}>
@@ -245,16 +274,18 @@ export function OkrBoard({
 						</div>
 					)}
 					{(showNextFocus || showDecision) && (
-						<div className="okrCardFooter">
+						<div className="okrBriefFooter">
 							{showNextFocus && nextFocusTarget && (
-								<div id={anchorId(nextFocusTarget)} className="okrFact okrNext" tabIndex={-1}>
-									<span className="okrFactLabel">
+								<div id={anchorId(nextFocusTarget)} className="okrNext" tabIndex={-1}>
+									<span className="okrNextIcon" aria-hidden="true">
 										<Icon name="arrow-right" />
-										{tr(conclusions.nextFocus)}
 									</span>
-									<span className={summary.nextFocus ? "okrFactValue" : "okrFactValue muted"}>
-										{summary.nextFocus || "—"}
-									</span>
+									<div className="okrNextBody">
+										<span className="okrInlineLabel">{tr(conclusions.nextFocus)}</span>
+										<span className={summary.nextFocus ? "okrNextText" : "okrNextText muted"}>
+											{summary.nextFocus || "—"}
+										</span>
+									</div>
 									<div className="okrRowActions">
 										{summary.nextFocus
 											? discuss(nextFocusTarget)
@@ -265,18 +296,41 @@ export function OkrBoard({
 								</div>
 							)}
 							{showDecision && decisionTarget && (
-								<div id={anchorId(decisionTarget)} className="okrFact okrDecision" tabIndex={-1}>
-									<span className="okrFactLabel">{tr(conclusions.decision)}</span>
-									<span className={summary.decision ? "okrFactValue" : "okrFactValue muted"}>
-										{summary.decision || "—"}
-									</span>
-									<div className="okrRowActions">
-										{summary.decision
-											? discuss(decisionTarget)
-											: goal.status !== "archived" && (
-													<ClearedDraft id={anchorId(decisionTarget)} comment={comment} />
-												)}
-									</div>
+								<div
+									id={decisionId}
+									className="okrDecision"
+									data-open={isDecisionExpanded}
+									tabIndex={-1}
+									onFocus={(event) => {
+										if (event.target === event.currentTarget) setDecisionOpen(true);
+									}}
+								>
+									<button
+										type="button"
+										className="okrDecisionToggle"
+										aria-expanded={isDecisionExpanded}
+										onClick={() => setDecisionOpen((v) => !v)}
+									>
+										<Icon name="chevron-right" />
+										<span className="okrInlineLabel">{tr(conclusions.decision)}</span>
+										{!isDecisionExpanded && (
+											<span className="okrDecisionPreview">{summary.decision}</span>
+										)}
+									</button>
+									{isDecisionExpanded && (
+										<div className="okrDecisionBody">
+											<p className={summary.decision ? "okrDecisionText" : "okrDecisionText muted"}>
+												{summary.decision || "—"}
+											</p>
+											<div className="okrRowActions">
+												{summary.decision
+													? discuss(decisionTarget)
+													: goal.status !== "archived" && (
+															<ClearedDraft id={decisionId} comment={comment} />
+														)}
+											</div>
+										</div>
+									)}
 								</div>
 							)}
 						</div>
@@ -293,7 +347,7 @@ export function OkrBoard({
 						<h2 tabIndex={-1}>{tr("关键结果")}</h2>
 						{resultsFirst && counts}
 					</div>
-					<div className="okrList">
+					<div className="okrList" role="list">
 						{results.map((r, index) => {
 							const repeated = results.some(
 								(other) =>
@@ -308,36 +362,24 @@ export function OkrBoard({
 							return (
 								<div
 									key={r.key}
+									role="listitem"
 									id={anchorId(target)}
 									className="okrResult"
 									data-result={r.status}
 									tabIndex={-1}
 								>
-									<span className="okrTag okrStatus" data-result={r.status}>
-										<i className="okrDot" aria-hidden="true" />
-										{tr(statuses[r.status])}
-									</span>
+									<ResultGlyph status={r.status} />
 									<div className="okrResultBody">
-										<p className="okrDescription">{r.description}</p>
-										{(r.progress || r.target) && (
-											<div className="okrMetrics">
-												{r.target ? (
-													<>
-														{r.progress && (
-															<span className="okrMetric">
-																<span className="okrMetricLabel">{tr("当前")}</span>
-																<span className="okrMetricValue">{r.progress}</span>
-															</span>
-														)}
-														<span className="okrMetric">
-															<span className="okrMetricLabel">{tr("目标值")}</span>
-															<span className="okrMetricValue">{r.target}</span>
-														</span>
-													</>
-												) : (
-													<span className="okrMetricValue">{r.progress}</span>
-												)}
-											</div>
+										<p className="okrDescription">
+											<span>{r.description}</span>
+											<span className="okrStatus">{tr(statuses[r.status])}</span>
+										</p>
+										{r.progress && <p className="okrProgress">{r.progress}</p>}
+										{r.target && (
+											<p className="okrTarget">
+												<span className="okrTargetLabel">{tr("目标值")}</span>
+												<span>{r.target}</span>
+											</p>
 										)}
 									</div>
 									<div className="okrRowActions">

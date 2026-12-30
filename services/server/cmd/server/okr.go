@@ -30,6 +30,7 @@ CREATE TABLE comment_okr_targets(
 
 const okrGuide = "先读当前 OKR，必要时用 get_goal 核对。根据目标和证据维护少量关键结果，沿用已有 key，不按轮次新增。" +
 	"有实质进展时先用 upsert_key_result 更新相关实测结果，无实测写待验证，再用 set_goal_summary 刷新进展、已确认取舍和下一步。" +
+	"每条尽量精炼（优先 25 字内，只写结论或关键数字，不堆过程流水账）；无重要取舍时 decision 传空字符串。" +
 	"新建 expectedVersion 为 0，更新用对应条目的 version。全部达标后继续复测、发现新问题并迭代。暂停提醒、归档或删除目标由用户决定。"
 
 type okrBoard struct {
@@ -149,6 +150,9 @@ func (a *app) goalWithOKR(id string) ([]object, error) {
 	if err = attachOKR(tx, goals, "goal=?", id); err != nil {
 		return nil, err
 	}
+	if err = attachArtifacts(tx, goals, "goal=?", id); err != nil {
+		return nil, err
+	}
 	// Match the clients' fallback even when the last summary predates the 20-turn window.
 	// Keep this historical evidence separate from the versioned, writable board.
 	board := goals[0]["okr"].(*okrBoard)
@@ -215,16 +219,16 @@ var versionField = object{"type": "integer", "minimum": 0, "description": "0 to 
 var resultFields = map[string]object{
 	"expectedVersion": versionField,
 	"key":             object{"type": "string", "pattern": keyPattern, "description": "Stable goal-local key. Reuse the existing key across turns."},
-	"description":     okrText(60, "One verifiable outcome."),
-	"progress":        okrText(60, "Measured value or observed progress, including units or blocker."),
+	"description":     okrText(60, "Short verifiable outcome title (prefer under 25 chars)."),
+	"progress":        okrText(60, "Concise measured value or current state (prefer numbers/status, not a run log)."),
 	"target":          okrText(30, "Optional target with units. Omit to retain, empty to clear."),
 	"status":          object{"type": "string", "enum": []string{"in_progress", "at_risk", "achieved"}, "description": "Only the key result's status. Never changes goal scheduling."},
 }
 var summaryFields = map[string]object{
 	"expectedVersion": versionField,
-	"progress":        okrText(60, "Current progress and blockers."),
-	"decision":        okrText(60, "Confirmed trade-off. Empty string if none."),
-	"nextFocus":       okrText(60, "Next concrete check or action, even when all results are achieved."),
+	"progress":        okrText(60, "Concise current status and key blockers (prefer under 35 chars)."),
+	"decision":        okrText(60, "Confirmed major trade-off only. Empty string if none."),
+	"nextFocus":       okrText(60, "One concise next check or action (prefer under 30 chars)."),
 }
 
 func parseOKR(name string, raw json.RawMessage) (object, int64, error) {

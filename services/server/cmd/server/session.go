@@ -17,7 +17,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 )
 
-const recordEventGuide = "One IDE 的轮次记录展示 record_event 追加的关键记录，不展示普通对话正文。推进中随时用 record_event 记录判断（judgment）、选择（decision）、行动（action）和阶段总结（summary），每条限一句话、60 字以内。本轮结束前用 summary 记一句总览。"
+const recordEventGuide = "One IDE 的轮次记录展示 record_event 追加的关键记录，不展示普通对话正文。推进中随时用 record_event 记录判断（judgment）、选择（decision）、行动（action）和阶段总结（summary），每条限一句话、60 字以内。本轮结束前用 summary 记一句总览。产出对用户可见的关键交付文件（文档、图片、音频、视频、页面、报告等）时，用 record_artifact 登记文件路径、标题和一句说明，方便用户在右侧产物栏直接预览。"
 
 // One live connection per goal. A finished turn is idle until the next prompt.
 type session struct {

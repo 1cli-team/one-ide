@@ -178,6 +178,29 @@ var mcpTools = []object{
 			"required": []string{"kind", "text"},
 		},
 	},
+	{
+		"name":        "record_artifact",
+		"description": "Register or update a key deliverable file produced by this goal (audio, video, image, document, report, web page, script, etc.) so the user can directly open and preview it in the right-hand Artifacts panel. Re-recording the same path updates it in place.",
+		"annotations": toolAnnotations(false),
+		"inputSchema": object{
+			"type": "object",
+			"properties": object{
+				"path": object{
+					"type":        "string",
+					"description": "Path to an existing file inside the project (relative to workspace or project root).",
+				},
+				"title": object{
+					"type":        "string",
+					"description": "Short human-readable display title (<= 80 chars, single line).",
+				},
+				"summary": object{
+					"type":        "string",
+					"description": "Optional brief one-line description of what this artifact contains or what changed (<= 160 chars).",
+				},
+			},
+			"required": []string{"path", "title"},
+		},
+	},
 }
 
 type toolSessionSnapshot struct {
@@ -240,7 +263,7 @@ func (a *app) tool(w http.ResponseWriter, r *http.Request) {
 		content := string(raw)
 		if err != nil {
 			content = err.Error()
-		} else if msg.Params.Name == "add_comment" || msg.Params.Name == "record_event" || msg.Params.Name == "upsert_key_result" || msg.Params.Name == "set_goal_summary" {
+		} else if msg.Params.Name == "add_comment" || msg.Params.Name == "record_event" || msg.Params.Name == "record_artifact" || msg.Params.Name == "upsert_key_result" || msg.Params.Name == "set_goal_summary" {
 			a.notify()
 		}
 		resp["result"] = object{"content": []object{{"type": "text", "text": content}}, "isError": err != nil}
@@ -253,6 +276,9 @@ func (a *app) tool(w http.ResponseWriter, r *http.Request) {
 func (a *app) call(snap toolSessionSnapshot, name string, raw json.RawMessage) (any, error) {
 	if name == "upsert_key_result" || name == "set_goal_summary" {
 		return a.writeOKR(snap, name, raw)
+	}
+	if name == "record_artifact" {
+		return a.recordArtifact(snap, raw)
 	}
 	var args toolArguments
 	if len(raw) > 0 {

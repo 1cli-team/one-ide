@@ -84,12 +84,19 @@ final class Desktop implements AutoCloseable {
     }
 
     private Response execute(String path, RequestBody body) throws IOException {
+        return execute(path, body, null);
+    }
+
+    private Response execute(String path, RequestBody body, String range) throws IOException {
         if (closed) throw new IOException();
         // Never resolve a caller-supplied URL against a base with a bearer token.
         if (!path.matches("/[a-z/]+(\\?[^#\\r\\n]*)?")) throw new IllegalArgumentException();
         HttpUrl url = HttpUrl.get(endpoint.toString() + path.substring(1));
         Request.Builder request = new Request.Builder().url(url);
         if (!token.isEmpty()) request.header("Authorization", "Bearer " + token);
+        if (range != null && !range.isEmpty() && range.matches("bytes=[0-9, -]+")) {
+            request.header("Range", range);
+        }
         // Let the desktop check access before pulling the first file chunk from WebView.
         if (body instanceof UploadBody) request.header("Expect", "100-continue");
         if (body != null) request.post(body);
@@ -107,6 +114,20 @@ final class Desktop implements AutoCloseable {
             throw new IOException("Attachment unavailable");
         }
         return response.body();
+    }
+
+    // The caller owns the response stream. Supports HTTP Range for audio/video scrubbing.
+    Response openProjectFile(String query, String range) throws IOException {
+        if (query == null || query.isEmpty() || query.indexOf('\r') >= 0 || query.indexOf('\n') >= 0) {
+            throw new IllegalArgumentException();
+        }
+        Response response = execute("/projects/file?" + query, null, range);
+        int code = response.code();
+        if (closed || (code != 200 && code != 206)) {
+            response.close();
+            throw new IOException("Project file unavailable");
+        }
+        return response;
     }
 
     JSONObject request(String path, String body) throws Exception {

@@ -28,3 +28,23 @@ mkdirSync(macLayers, { recursive: true });
 copyFileSync("src/one.svg", `${macLayers}/one.svg`);
 copyFileSync("src/one.svg", `${assets}/one.imageset/one.svg`);
 copyFileSync(`${output}/1024x1024.png`, `${assets}/AppIcon.appiconset/AppIcon.png`);
+if (process.platform === "darwin") {
+  // App Store Connect rejects iOS AppIcon PNGs that contain an alpha channel (ITMS-90717).
+  const icon = `${assets}/AppIcon.appiconset/AppIcon.png`;
+  execFileSync("swift", [
+    "-e",
+    `import Foundation; import ImageIO; import CoreGraphics; import UniformTypeIdentifiers
+     let url = URL(fileURLWithPath: CommandLine.arguments[1])
+     let src = CGImageSourceCreateWithURL(url as CFURL, nil)!
+     let img = CGImageSourceCreateImageAtIndex(src, 0, nil)!
+     let ctx = CGContext(data: nil, width: img.width, height: img.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+     ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+     ctx.fill(CGRect(x: 0, y: 0, width: img.width, height: img.height))
+     ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+     let out = ctx.makeImage()!
+     let dst = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
+     CGImageDestinationAddImage(dst, out, nil)
+     guard CGImageDestinationFinalize(dst) else { exit(1) }`,
+    icon,
+  ]);
+}

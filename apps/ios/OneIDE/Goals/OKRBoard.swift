@@ -246,10 +246,11 @@ struct OKRBoard: View {
       .frame(maxWidth: .infinity, alignment: .leading)
 
       if !target.text.isEmpty {
-        discuss(target, compactTop: true)
+        discuss(target, compactTop: !typeSize.isAccessibilitySize)
       }
     }
-    .id(target.id)
+    .background { rowAnchor(target.id) }
+    .background { readingPosition(target.id) }
   }
 
   private struct Position: Equatable {
@@ -273,9 +274,10 @@ struct OKRBoard: View {
     }
   }
 
-  // Scroll to the whole row when it fits. For taller rows, keep the status and
-  // start of the measurement visible even if the description spans a screen.
-  private func resultAnchor(_ id: String) -> some View {
+  // Center short rows, but never center more than one screen. Summary rows
+  // start at the label. Results use the status within their named row so a
+  // long description still leaves room for the measurement.
+  private func rowAnchor(_ id: String) -> some View {
     GeometryReader { geometry in
       let row = geometry.bounds(of: .named(id)) ?? CGRect(origin: .zero, size: geometry.size)
       let height = min(row.height, geometry.bounds(of: .scrollView)?.height ?? row.height)
@@ -396,7 +398,7 @@ struct OKRBoard: View {
 
         if expanded {
           VStack(alignment: .leading, spacing: Deernova.space2) {
-            statusTag(result.status, label: target.label).background { resultAnchor(target.id) }
+            statusTag(result.status, label: target.label).background { rowAnchor(target.id) }
             if !result.progress.isEmpty || !result.target.isEmpty {
               if result.target.isEmpty {
                 Text(result.progress)

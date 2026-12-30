@@ -582,14 +582,18 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 			if phone != nil && acceptsUploads(r) && a.authorizeMobile(w, r) == nil {
 				return
 			}
-			if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
-				req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
-			}
-			if err == nil {
-				data, err = a.change(r.Context(), r.URL.Path, req.input)
-			}
-			if err == nil && r.URL.Path != "/agents/options" {
-				a.notify()
+			if r.URL.Path == "/projects/folders/create" {
+				data, err = a.createFolder(phone, req.input)
+			} else {
+				if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
+					req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
+				}
+				if err == nil {
+					data, err = a.change(r.Context(), r.URL.Path, req.input)
+				}
+				if err == nil && r.URL.Path != "/agents/options" {
+					a.notify()
+				}
 			}
 		}
 	}
@@ -602,20 +606,20 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 }
 
 type input struct {
-	OKRTarget                                                                                  *okrTarget
-	Thread, Comment                                                                            string
-	Quote                                                                                      string
-	QuoteStart                                                                                 *int
-	Commands                                                                                   *bool
-	ReplaceAddress                                                                             string
-	ExpectedRoot                                                                               string
-	Root                                                                                       *string
-	Execution                                                                                  *execution
-	Attachments                                                                                []fileUpload
-	KeepAttachments                                                                            *[]string
-	ID, Project, Path, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
-	Minutes                                                                                    int
-	Send                                                                                       bool
+	OKRTarget                                                                                        *okrTarget
+	Thread, Comment                                                                                  string
+	Quote                                                                                            string
+	QuoteStart                                                                                       *int
+	Commands                                                                                         *bool
+	ReplaceAddress                                                                                   string
+	ExpectedRoot                                                                                     string
+	Root                                                                                             *string
+	Execution                                                                                        *execution
+	Attachments                                                                                      []fileUpload
+	KeepAttachments                                                                                  *[]string
+	ID, Project, Path, Name, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
+	Minutes                                                                                          int
+	Send                                                                                             bool
 }
 
 func one(ctx context.Context, dir string, args ...string) (any, error) {

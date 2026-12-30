@@ -491,7 +491,7 @@ func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Req
 	}
 	switch route {
 	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments", "GET /agents/options", "POST /agents/options", "POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause", "POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete", "POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen", "POST /permission",
-		"GET /projects/tree", "GET /projects/files", "GET /templates", "GET /projects/folders", "POST /projects/create", "POST /projects/open":
+		"GET /projects/tree", "GET /projects/files", "GET /templates", "GET /projects/folders", "POST /projects/folders/create", "POST /projects/create", "POST /projects/open":
 		a.route(w, r, phone)
 	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
 		if !phone.Commands {

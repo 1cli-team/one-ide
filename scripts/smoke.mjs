@@ -924,6 +924,7 @@ try {
   assert.equal(otherView.mobile.root, "");
   assert.equal(otherView.mobile.commands, false);
   assert.equal((await phone("/projects/folders", iphone)).status, 400);
+  assert.equal((await phone("/projects/folders/create", iphone, { path: "", name: "nope" })).status, 400);
   assert.equal((await phone("/projects/runs", iphone)).status, 403);
   assert.equal((await androidRequest("/projects/open", { path: ".." })).status, 400);
   assert.ok((await phoneAPI("/templates")).templates.some((t) => t.id === "empty-app"));
@@ -946,6 +947,32 @@ try {
   assert.ok(existsSync(join(path, "one.manifest.toml")));
   assert.ok((await phoneAPI("/projects/folders")).includes("workspace"));
   assert.ok((await phoneAPI("/projects/folders?path=workspace%2Fapps")).includes("app"));
+  const createdShared = await phoneAPI("/projects/folders/create", {
+    path: "",
+    expectedRoot: granted.root,
+    name: "notes",
+  });
+  assert.equal(createdShared.path, "notes");
+  assert.ok((await phoneAPI("/projects/folders")).includes("notes"));
+  assert.equal(
+    (await androidRequest("/projects/folders/create", { path: "", expectedRoot: granted.root, name: "notes" })).status,
+    400,
+  );
+  assert.equal(
+    (await androidRequest("/projects/folders/create", { path: "", expectedRoot: granted.root, name: "../escape" })).status,
+    400,
+  );
+  const createdInProject = await phoneAPI("/projects/folders/create", {
+    project,
+    path: "apps",
+    name: "docs",
+  });
+  assert.equal(createdInProject.path, "apps/docs");
+  assert.ok(
+    (await phoneAPI("/projects/tree?project=" + project + "&path=apps")).some(
+      (item) => item.name === "docs" && item.folder,
+    ),
+  );
   // Keep the selection tied to the shared folder even before the next phone sync.
   const selection = { path: "workspace", expectedRoot: granted.root };
   const alternateRoot = join(work, "项目 + #2");
@@ -953,6 +980,7 @@ try {
   await request("/mobile/access", { id: deviceID, root: alternateRoot });
   const stale = [
     await androidRequest("/projects/folders?" + new URLSearchParams(selection)),
+    await androidRequest("/projects/folders/create", { ...selection, name: "outdated-dir" }),
     await androidRequest("/projects/open", selection),
     await androidRequest("/projects/create", { ...selection, title: "outdated" }),
   ];
@@ -961,6 +989,7 @@ try {
     assert.equal(JSON.parse(response.data).error, "电脑已更换共享目录，请重新选择");
   }
   assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated")));
+  assert.ok(!existsSync(join(alternateRoot, selection.path, "outdated-dir")));
   assert.equal((await request("/state")).projects.length, 1);
   const { mobile } = await phoneAPI("/state");
   const currentFolders = "/projects/folders?" + new URLSearchParams({ expectedRoot: mobile.root });

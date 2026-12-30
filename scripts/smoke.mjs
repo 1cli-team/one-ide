@@ -806,8 +806,16 @@ async function openPhoneSettings(device, secondRoot, port) {
       }
     }
     function Select-SharedSubfolder([string]$label, [string]$child) {
-      # Change folder starts in the existing share. Use the native list and
-      # confirm button in this phone's dialog, without typing or pasting paths.
+      # The hosted shell exposes Select Folder as a disabled UIA pane.
+      # Check the native IDOK button and use the dialog's own command.
+      Add-Type -Namespace Smoke -Name FolderPicker -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+[DllImport("user32.dll")]
+public static extern bool IsWindowEnabled(IntPtr window);
+[DllImport("user32.dll", ExactSpelling = true)]
+public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr command, IntPtr control);
+'@
       $owner = [AutomationElement]::FromHandle($app.MainWindowHandle)
       (Wait-Control "Change folder for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $title = "Allow $label to open and create projects in this folder"
@@ -815,7 +823,7 @@ async function openPhoneSettings(device, secondRoot, port) {
         [PropertyCondition]::new([AutomationElement]::ProcessIdProperty, $app.Id),
         [PropertyCondition]::new([AutomationElement]::NameProperty, $title))
       $folder = [PropertyCondition]::new([AutomationElement]::NameProperty, $child)
-      $confirm = [PropertyCondition]::new([AutomationElement]::NameProperty, 'Select Folder')
+      $selected = $false
       $deadline = [DateTime]::UtcNow.AddSeconds(15)
       do {
         Start-Sleep -Milliseconds 200
@@ -829,38 +837,25 @@ async function openPhoneSettings(device, secondRoot, port) {
             $selection.Select()
             break
           }
-          $button = $dialog.FindFirst([TreeScope]::Descendants, $confirm)
-          if (!$button -or !$button.Current.IsEnabled) { continue }
-          $invoke = $null
-          if ($button.TryGetCurrentPattern([InvokePattern]::Pattern, [ref]$invoke)) {
-            $invoke.Invoke()
-            return
-          }
-          # The hosted shell also exposes Select Folder as a pane with no
-          # InvokePattern. Send IDOK to this dialog only, independent of focus.
-          Add-Type -Namespace Smoke -Name FolderPicker -MemberDefinition @'
-[DllImport("user32.dll")]
-public static extern IntPtr GetDlgItem(IntPtr dialog, int id);
-[DllImport("user32.dll")]
-public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr command, IntPtr control);
-'@
+          $selected = $true
           $handle = [IntPtr]::new($dialog.Current.NativeWindowHandle)
           if ($handle -eq [IntPtr]::Zero) { throw 'Missing native picker handle' }
           $ok = [Smoke.FolderPicker]::GetDlgItem($handle, 1)
+          if ($ok -eq [IntPtr]::Zero -or ![Smoke.FolderPicker]::IsWindowEnabled($ok)) { break }
+          if ([AutomationElement]::FromHandle($ok).Current.Name -ne 'Select Folder') {
+            throw 'Unexpected confirmation button on the Windows folder picker'
+          }
+          # WM_COMMAND, IDOK. No keyboard input goes to the foreground window.
           if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new(1), $ok)) {
             throw 'Windows did not accept the folder confirmation'
           }
           return
         }
       } while ([DateTime]::UtcNow -lt $deadline)
-      # Only report control types and supported actions, never dialog contents.
-      foreach ($control in @($dialog, $item, $button)) {
-        if ($control) {
-          $patterns = $control.GetSupportedPatterns().ProgrammaticName -join ', '
-          Write-Output "Picker $($control.Current.ControlType.ProgrammaticName): $patterns"
-        }
-      }
-      throw "Windows folder picker timed out: dialog=$([bool]$dialog), selected=$($selection.Current.IsSelected), confirm=$([bool]$button)"
+      if (!$dialog) { throw 'Missing Windows folder picker for the paired phone' }
+      if (!$selected) { throw 'Windows did not select the shared subfolder' }
+      if ($ok -eq [IntPtr]::Zero) { throw 'Missing native folder confirmation button' }
+      throw 'Native folder confirmation button stayed disabled'
     }
     function Read-PhoneReply($phone) {
       $reply = $phone.StandardOutput.ReadLineAsync()

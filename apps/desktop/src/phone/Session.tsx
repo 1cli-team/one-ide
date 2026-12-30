@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { tr, useLanguage } from "../i18n";
-import { client } from "../api";
+import { client, type State } from "../api";
 import { AppBuild } from "../AppBuild";
 import { Button, isIMEEvent, Loader, Problem, Sheet } from "../ui";
 import mark from "../one.svg";
@@ -17,6 +17,35 @@ export function PairedComputer() {
 		<div className="pairedComputer">
 			<h3>{tr("已配对的电脑")}</h3>
 			<bdi dir="ltr">https://{address}</bdi>
+		</div>
+	);
+}
+
+export function PhoneAccess({
+	mobile,
+	welcome = false,
+}: {
+	mobile: State["mobile"];
+	welcome?: boolean;
+}) {
+	return (
+		<div className="phoneAccess" aria-live="polite">
+			{mobile?.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}
+			{mobile?.root ? (
+				<>
+					<small>{tr("可打开和新建项目的目录")}</small>
+					<bdi dir="ltr">{mobile.root}</bdi>
+				</>
+			) : (
+				<p>
+					{welcome
+						? tr("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。")
+						: tr("未授权项目目录")}
+				</p>
+			)}
+			{!welcome && mobile && (
+				<p>{mobile.commands ? tr("已允许运行命令和查看日志") : tr("未授权运行命令和查看日志")}</p>
+			)}
 		</div>
 	);
 }

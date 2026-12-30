@@ -53,6 +53,9 @@
 	max-width: 100%;
 	overflow-wrap: anywhere;
 }
+.phoneAccess bdi {
+	white-space: pre-wrap;
+}
 .pairedComputer bdi,
 .phoneAccess bdi {
 	color: var(--ink-secondary);

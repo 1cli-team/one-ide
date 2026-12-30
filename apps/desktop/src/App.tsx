@@ -4,8 +4,9 @@ import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, subscribe, workspaceState } from "./api";
+import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
-import { ForgetComputer, PairedComputer } from "./phone/Session";
+import { ForgetComputer, PairedComputer, PhoneAccess } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
@@ -405,15 +406,18 @@ export default function App() {
 					<section className="first scroll" data-tauri-drag-region>
 						<div className="welcome">
 							<img className="brand" src={mark} alt="" />
-							<h1>One IDE</h1>
-							<p>
-								{!phone
-									? tr("从本地打开项目，或用 One CLI 创建新项目。")
-									: mayAdd
-										? tr("选择项目目录")
-										: tr("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。")}
-							</p>
-							<div className="actions">{projectButtons}</div>
+							{phone ? (
+								<>
+									<AppBuild heading />
+									<PhoneAccess mobile={d.mobile} welcome />
+								</>
+							) : (
+								<>
+									<h1>One IDE</h1>
+									<p>{tr("从本地打开项目，或用 One CLI 创建新项目。")}</p>
+								</>
+							)}
+							{mayAdd && <div className="actions">{projectButtons}</div>}
 							{settingsButton}
 						</div>
 					</section>

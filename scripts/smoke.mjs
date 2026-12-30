@@ -366,22 +366,36 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(english.messages[message].replace("%@", address));
     assert.equal((await request("/mobile")).devices.length, 0);
   }
-  async function openPhoneAccess(device) {
-    tap(await control("设置"));
+  const appName = () => (pkg === previewId ? "One IDE Preview" : "One IDE");
+  async function checkPairingID(device) {
     const label = pairingLabel(device);
     await waitForControl(
       "matching pairing ID",
       (node) => node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
     );
   }
+  async function openPhoneAccess(device) {
+    tap(await control("设置"));
+    await appText(appName() + " " + hostedVersion());
+    await checkPairingID(device);
+  }
   async function checkNewPairing(device) {
     assert.equal(device.name, "Android");
     assert.equal(device.root, "");
     assert.equal(device.commands, 0);
+    // Verify the identity on the welcome page before looking in settings.
+    await appText(appName());
+    await appText(hostedVersion());
+    await checkPairingID(device);
     await openPhoneAccess(device);
-    await appText((pkg === previewId ? "One IDE Preview " : "One IDE ") + hostedVersion());
     await control("未授权项目目录");
     await control("未授权运行命令和查看日志");
+  }
+  const waitingForFolder = () => control("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。");
+  async function checkWelcomeFolder(device, root) {
+    await control("打开项目");
+    await checkPairingID(device);
+    await appText(root);
   }
   async function checkGrantedFolder(root) {
     await control("已允许运行命令和查看日志");
@@ -534,6 +548,8 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(devices.length, 1);
     const [preview] = devices;
     await checkNewPairing(preview);
+    back();
+    await waitingForFolder();
     const root = join(work, "Phone projects");
     const prefix = "Demo workspace with a long shared folder name";
     const folder = prefix + " B";
@@ -543,6 +559,9 @@ async function pairFromCamera(exchange, lanAddress) {
     }
     prepareShare(root);
     await request("/mobile/access", { id: preview.id, root, commands: true });
+    await checkWelcomeFolder(preview, root);
+    console.log("Android welcome showed the preview build, pairing ID and newly shared folder");
+    await openPhoneAccess(preview);
     await checkGrantedFolder(root);
     back();
     await control("打开项目");
@@ -646,7 +665,10 @@ async function pairFromCamera(exchange, lanAddress) {
     await request("/mobile/access", { id: debug.id, root: "" });
     await control("未授权项目目录");
     await control("已允许运行命令和查看日志");
-    console.log("Android reflected folder removal without losing command access");
+    back();
+    await waitingForFolder();
+    await checkPairingID(debug);
+    console.log("Android welcome returned to the folder prompt without losing command access");
     await request("/mobile/revoke", { id: debug.id });
     await control("访问已撤销，请移除此电脑并重新配对。");
     tap(await control("移除此电脑", true));
@@ -668,6 +690,7 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("am", "force-stop", pkg);
     pkg = previewId;
     start();
+    await checkWelcomeFolder(preview, root);
     await openPhoneAccess(preview);
     await checkGrantedFolder(root);
     await request("/mobile/revoke", { id: preview.id });

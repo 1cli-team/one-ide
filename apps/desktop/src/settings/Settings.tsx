@@ -10,7 +10,7 @@ import { Appearance } from "./Appearance";
 import { Usage } from "./Usage";
 import { MobileSettings } from "./MobileSettings";
 import { phone } from "../phone/bridge";
-import { ForgetComputer, PairedComputer } from "../phone/Session";
+import { ForgetComputer, PairedComputer, PhoneAccess } from "../phone/Session";
 import { AgentMark, agentName, Button, Icon, Loader, Problem, Tip } from "../ui";
 
 export function Settings({
@@ -91,24 +91,7 @@ export function Settings({
 						<div className="settingsContent phonePreferences">
 							<AppBuild />
 							<PairedComputer />
-							{mobile && (
-								<div className="phoneAccess">
-									{mobile.pairingRef && <h3>{tr("配对编号 %@", mobile.pairingRef)}</h3>}
-									{mobile.root ? (
-										<>
-											<small>{tr("可打开和新建项目的目录")}</small>
-											<bdi dir="ltr">{mobile.root}</bdi>
-										</>
-									) : (
-										<p>{tr("未授权项目目录")}</p>
-									)}
-									<p>
-										{mobile.commands
-											? tr("已允许运行命令和查看日志")
-											: tr("未授权运行命令和查看日志")}
-									</p>
-								</div>
-							)}
+							{mobile && <PhoneAccess mobile={mobile} />}
 							<p>{tr("配对后可自动重连，电脑需保持唤醒并运行 One IDE。")}</p>
 							<p>{tr("请在电脑端安装和登录 Agent，并在「手机连接」中管理项目目录和命令权限。")}</p>
 							<ForgetComputer />

@@ -352,6 +352,7 @@ export function Comments({
 	entry,
 	items,
 	view,
+	revealResolved,
 	turns,
 	target,
 	choose,
@@ -362,7 +363,8 @@ export function Comments({
 	goal: Goal;
 	entry?: ExecutionTurn;
 	items: Entry[];
-	view: (id: string, tab?: "body" | "tools") => void;
+	view: (id: string, tab?: "body" | "tools", fromDiscussion?: boolean) => void;
+	revealResolved?: boolean;
 	turns: ExecutionTurn[];
 	target?: CommentTarget;
 	choose: (target: CommentTarget) => void;
@@ -374,6 +376,9 @@ export function Comments({
 	const editor = useRef<MentionInputHandle>(null);
 	const [preview, setPreview] = useState<{ id: string; name: string }>();
 	const [resolvedOpen, setResolvedOpen] = useState(false);
+	useLayoutEffect(() => {
+		if (revealResolved) setResolvedOpen(true);
+	}, [revealResolved]);
 
 	const [drafts, setDrafts] = useCommentDrafts();
 	const draftsRef = useRef(drafts);
@@ -674,7 +679,14 @@ export function Comments({
 										<button
 											type="button"
 											className="commentRun"
-											onClick={() => view(run.id, run.callCount > 0 ? "tools" : "body")}
+											id={"comment-run-" + run.id}
+											onClick={() =>
+												view(
+													run.id,
+													run.callCount > 0 ? "tools" : "body",
+													!entry && !!root.okrTarget,
+												)
+											}
 										>
 											<Icon name="tool" />
 											<span className="commentRunMeta">

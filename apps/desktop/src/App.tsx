@@ -28,6 +28,12 @@ import { Settings } from "./settings/Settings";
 import mark from "./one.svg";
 
 type Modal = "open" | "create" | "goal" | "edit" | "";
+type TurnLocation = {
+	turnId: string;
+	sourceId: string;
+	discussion?: { target?: CommentTarget };
+	revealResolved?: boolean;
+};
 const compactWindow = matchMedia("(max-width: 1199px)");
 const sideWindow = matchMedia("(max-width: 939px)");
 const narrowWindow = matchMedia("(max-width: 680px)");
@@ -49,7 +55,10 @@ export default function App() {
 	const [selected, setSelected] = useState("");
 	const [pendingGoal, setPendingGoal] = useState("");
 	const [target, setTarget] = useState<CommentTarget>();
-	const [{ turnId, sourceId }, setTurn] = useState({ turnId: "", sourceId: "" });
+	const [{ turnId, sourceId, discussion, revealResolved }, setTurn] = useState<TurnLocation>({
+		turnId: "",
+		sourceId: "",
+	});
 	const [turnTab, setTurnTab] = useState<"body" | "tools">("body");
 	const turnBack = useRef<HTMLButtonElement>(null);
 	const [showCommentTurns, setShowCommentTurns] = useState<Record<string, boolean>>({});
@@ -77,27 +86,35 @@ export default function App() {
 	const opener = useRef<HTMLButtonElement | null>(null);
 	const commentButton = useRef<HTMLButtonElement>(null);
 	const wasDrawer = useRef(false);
+	const returningRun = useRef("");
 	useEffect(() => {
+		const runId = returningRun.current;
+		returningRun.current = "";
+		if (runId) opener.current = commentButton.current;
 		// Resizing can undock or dock the same editor without closing it.
 		if (wasDrawer.current && panel === "closed") opener.current?.focus();
 		wasDrawer.current = drawer;
 		const origin = document.activeElement;
 		const fromToolbar = panel === "comments" && origin === commentButton.current;
-		if (!drawer && !fromToolbar) return;
+		if (!drawer && !fromToolbar && !runId) return;
 		const pane = document.querySelector<HTMLElement>('.rightPane[data-open="true"]');
-		if (!pane || pane.contains(origin)) return;
-		const discussion = fromToolbar && pane.querySelector<HTMLElement>(".discussion[tabindex]");
-		const first = discussion || pane.querySelector<HTMLElement>(".rightPaneClose");
+		if (!pane || (!runId && pane.contains(origin))) return;
+		const list = (fromToolbar || runId) && pane.querySelector<HTMLElement>(".discussion[tabindex]");
+		const first = list || pane.querySelector<HTMLElement>(".rightPaneClose");
 		// WebKit can still hide the opening pane for one frame. Respect any intervening focus.
 		const focus = () => {
-			if (document.activeElement === origin) first?.focus({ preventScroll: true });
+			if (document.activeElement !== origin) return;
+			// The execution button can move from the request to its reply during the run.
+			const run = runId && document.getElementById("comment-run-" + runId);
+			if (run) run.scrollIntoView({ block: "center" });
+			(run || first)?.focus({ preventScroll: true });
 		};
 		let frame = requestAnimationFrame(() => {
 			if (getComputedStyle(pane).visibility === "hidden") frame = requestAnimationFrame(focus);
 			else focus();
 		});
 		return () => cancelAnimationFrame(frame);
-	}, [drawer, panel]);
+	}, [drawer, panel, turnId]);
 	const closePanel = useCallback(() => {
 		if (!drawer && panel === "comments" && document.activeElement?.closest(".comments")) {
 			commentButton.current?.focus({ preventScroll: true });
@@ -195,9 +212,10 @@ export default function App() {
 		entry?.source === "comment" && entry.commentId
 			? d?.comments.find((c) => c.goal === entry.goal && c.id === entry.commentId)
 			: undefined;
-	const quoted = trigger?.thread
-		? d?.comments.find((c) => c.goal === trigger.goal && c.id === trigger.thread)?.okrTarget
-		: trigger?.okrTarget;
+	const thread = trigger?.thread
+		? d?.comments.find((c) => c.goal === trigger.goal && c.id === trigger.thread)
+		: trigger;
+	const quoted = thread?.okrTarget;
 	useLayoutEffect(() => resetRetry, [goal?.id, entry?.id, resetRetry]);
 	const turns = useMemo(() => (d ? d.turns.filter((p) => p.goal === goal?.id) : []), [d, goal?.id]);
 	const commentsOpen = !!goal && panel === "comments";
@@ -259,6 +277,14 @@ export default function App() {
 	}
 	function returnToGoal() {
 		if (!entry || !goal) return;
+		if (discussion && thread?.okrTarget) {
+			returningRun.current = entry.id;
+			setTurn({ turnId: "", sourceId: "", revealResolved: !!thread.resolved });
+			setTarget(discussion.target && { ...discussion.target, focus: false });
+			setPanel("comments");
+			setList(false);
+			return;
+		}
 		if (!sourceId) {
 			const includeComments = entry.source === "comment" || showCommentTurns[goal.id];
 			const latest = turns.find((t) => includeComments || t.source !== "comment");
@@ -271,13 +297,23 @@ export default function App() {
 		}
 		select(goal.id, "", "body", sourceId || "row-" + entry.id);
 	}
-	function select(id: string, round = "", tab: "body" | "tools" = "body", origin = "") {
+	function select(
+		id: string,
+		round = "",
+		tab: "body" | "tools" = "body",
+		origin = "",
+		fromDiscussion = false,
+	) {
 		// A locally created goal can be selected before it reaches the snapshot.
 		const available = d?.goals.some((g) => g.id === id);
 		setPendingGoal(available ? "" : id);
 		if (available) setSelected(id);
 		setTarget(undefined);
-		setTurn({ turnId: round, sourceId: origin });
+		setTurn({
+			turnId: round,
+			sourceId: origin,
+			discussion: fromDiscussion ? { target } : undefined,
+		});
 		setTurnTab(tab);
 		setList(false);
 		const hasOpenTurnComments =
@@ -570,7 +606,8 @@ export default function App() {
 							goal={goal}
 							entry={entry}
 							items={comments}
-							view={(id, tab) => select(goal.id, id, tab)}
+							view={(id, tab, fromDiscussion) => select(goal.id, id, tab, "", fromDiscussion)}
+							revealResolved={revealResolved}
 							turns={turns}
 							target={target}
 							choose={comment}

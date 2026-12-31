@@ -559,7 +559,12 @@ export function Details({
 													</span>
 													<span className="turnMeta">
 														{p.source === "comment" && (
-															<span className="turnSourceMark" title={tr("评论触发")}>
+															<span
+																className="turnSourceMark"
+																title={tr("评论触发")}
+																role="img"
+																aria-label={tr("评论触发")}
+															>
 																<Icon name="comment" />
 															</span>
 														)}

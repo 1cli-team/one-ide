@@ -369,12 +369,7 @@ struct OKRBoard: View {
           if index > 0 {
             Divider().padding(.leading, 42)
           }
-          let repeated = results.contains {
-            $0.turn == result.turn && $0.description == result.description && $0.key != result.key
-          }
-          let subject =
-            repeated ? tr("关键结果 %@，%@", index + 1, result.description) : result.description
-          keyResultRow(result, subject: subject)
+          keyResultRow(result)
         }
       }
       .background(.surfaceRaised, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
@@ -385,8 +380,35 @@ struct OKRBoard: View {
     }
   }
 
-  private func keyResultRow(_ result: GoalOKR.Result, subject: String) -> some View {
+  @ViewBuilder private func resultTitle(_ result: GoalOKR.Result, repeated: Bool, expanded: Bool)
+    -> some View
+  {
+    let title = Text(result.description)
+      .font(.subheadline.weight(result.status == "achieved" ? .regular : .medium))
+      .foregroundStyle(result.status == "achieved" ? .inkSecondary : .ink)
+      .multilineTextAlignment(.leading)
+    let wrapped = title.lineLimit(expanded ? nil : 2).fixedSize(horizontal: false, vertical: true)
+    if repeated {
+      let key = Text(verbatim: result.key).font(.caption).foregroundStyle(.inkSecondary)
+      ViewThatFits(in: .horizontal) {
+        HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+          title.fixedSize()
+          key.fixedSize()
+        }
+        VStack(alignment: .leading, spacing: 3) {
+          wrapped
+          key.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+    } else {
+      wrapped
+    }
+  }
+
+  private func keyResultRow(_ result: GoalOKR.Result) -> some View {
     let target = result.commentTarget
+    let repeated = target.needsKey(in: goal.okr)
+    let subject = repeated ? tr("关键结果 %@，%@", result.key, result.description) : result.description
     let expanded = expandedKeys.contains(result.key)
     let count = commentCounts[target.id] ?? 0
     let turn = turns.first(where: { $0.turn == result.turn })
@@ -403,12 +425,7 @@ struct OKRBoard: View {
               .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
-              Text(result.description)
-                .font(.subheadline.weight(result.status == "achieved" ? .regular : .medium))
-                .foregroundStyle(result.status == "achieved" ? .inkSecondary : .ink)
-                .lineLimit(expanded ? nil : 2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
+              resultTitle(result, repeated: repeated, expanded: expanded)
 
               if !expanded {
                 let layout =
@@ -505,7 +522,7 @@ struct OKRBoard: View {
                     .contentShape(.rect)
                   }
                   .buttonStyle(.plain)
-                  .accessibilityLabel(tr("评论 %@", target.text))
+                  .accessibilityLabel(tr("评论 %@", repeated ? result.key + " · " + target.text : target.text))
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
               }

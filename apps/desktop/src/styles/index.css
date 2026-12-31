@@ -1412,6 +1412,11 @@ header small {
 	font-weight: var(--weight-regular);
 	color: var(--ink-secondary);
 }
+.okrResultKey {
+	font: var(--type-caption);
+	color: var(--ink-secondary);
+	overflow-wrap: anywhere;
+}
 .okrStatus {
 	font: var(--type-caption);
 	color: var(--ink-secondary);

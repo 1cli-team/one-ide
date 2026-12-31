@@ -14,6 +14,9 @@ export function anchorId(target: OkrTarget) {
 function measurement(result: KeyResult) {
 	return result.target ? result.progress + " / " + result.target : result.progress;
 }
+function hasDuplicateName(results: KeyResult[], row: KeyResult) {
+	return results.some((r) => r.key !== row.key && r.description === row.description);
+}
 function resultTarget(result: KeyResult): OkrTarget {
 	return {
 		kind: "keyResult",
@@ -33,10 +36,22 @@ export function currentOkrTarget(board: Goal["okr"], target: OkrTarget) {
 		return { ...target, text: summary[target.key], version: summary.version };
 	}
 }
-export function okrLabel(target: OkrTarget) {
+// Row numbers change when risk changes. Keep the key in the presentation only.
+function needsResultKey(board: Goal["okr"], target: OkrTarget) {
+	if (target.kind !== "keyResult" || !board) return false;
+	const row = board.keyResults.find((r) => r.key === target.key);
+	return (
+		!row ||
+		!target.text.startsWith(row.description + " — ") ||
+		hasDuplicateName(board.keyResults, row)
+	);
+}
+
+export function okrLabel(target: OkrTarget, board: Goal["okr"]) {
 	const label =
 		target.kind === "summary" ? tr(conclusions[target.key]) : tr(statuses[target.status]);
-	return label + (language === "en" ? " · " : "　") + target.text;
+	const prefix = needsResultKey(board, target) ? target.key + " · " : "";
+	return prefix + label + (language === "en" ? " · " : "　") + target.text;
 }
 
 function latestSummary(turns: ExecutionTurn[]) {
@@ -152,7 +167,10 @@ export function OkrBoard({
 					? { turnId: "", detachedDraft: id }
 					: { turnId: "", okrTarget: target },
 			);
-		const label = tr("评论 %@", target.text);
+		const label = tr(
+			"评论 %@",
+			needsResultKey(board, target) ? target.key + " · " + target.text : target.text,
+		);
 		if (count > 0) {
 			return (
 				<Button
@@ -325,17 +343,12 @@ export function OkrBoard({
 						{resultsFirst && counts}
 					</div>
 					<div className="okrList" role="list">
-						{results.map((r, index) => {
-							const repeated = results.some(
-								(other) =>
-									other.turn === r.turn &&
-									other.description === r.description &&
-									other.key !== r.key,
-							);
-							const subject = repeated
-								? tr("关键结果 %@，%@", index + 1, r.description)
-								: r.description;
+						{results.map((r) => {
 							const target = resultTarget(r);
+							const repeated = hasDuplicateName(results, r);
+							const subject = repeated
+								? tr("关键结果 %@，%@", r.key, r.description)
+								: r.description;
 							return (
 								<div
 									key={r.key}
@@ -349,6 +362,7 @@ export function OkrBoard({
 									<div className="okrResultBody">
 										<p className="okrDescription">
 											<span>{r.description}</span>
+											{repeated && <span className="okrResultKey">{r.key}</span>}
 											<span className="okrStatus">{tr(statuses[r.status])}</span>
 										</p>
 										{r.progress && <p className="okrProgress">{r.progress}</p>}

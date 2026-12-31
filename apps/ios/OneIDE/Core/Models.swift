@@ -97,8 +97,17 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
     default: tr("推进中")
     }
   }
-  @MainActor var citation: String {
-    label + (Preferences.shared.language == .english ? " · " : "　") + text
+  // Sorting by risk can change a row's position. Keep its key out of the saved text.
+  func needsKey(in board: GoalOKR?) -> Bool {
+    guard kind == "keyResult", let board else { return false }
+    guard let row = board.keyResults.first(where: { $0.key == key }) else { return true }
+    return !text.hasPrefix(row.description + " — ")
+      || board.keyResults.contains { $0.key != key && $0.description == row.description }
+  }
+
+  @MainActor func citation(in board: GoalOKR?) -> String {
+    let prefix = needsKey(in: board) ? key + " · " : ""
+    return prefix + label + (Preferences.shared.language == .english ? " · " : "　") + text
   }
 }
 

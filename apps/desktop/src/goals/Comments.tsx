@@ -92,9 +92,10 @@ function CommentComposer({
 	const [dragging, setDragging] = useState(false);
 	const { body = "", files = [] } = draft ?? {};
 	const quoted = target?.okrTarget && (draft ? draft.okrTarget : target.okrTarget);
-	const quoteLabel = quoted ? okrLabel(quoted) : turnQuote;
+	const quoteLabel = quoted ? okrLabel(quoted, goal.okr) : turnQuote;
 	const current = quoted && currentOkrTarget(goal.okr, quoted);
 	const available = draft?.detachedFrom && currentOkrTarget(goal.okr, draft.detachedFrom);
+	const currentLabel = current && okrLabel(current, goal.okr);
 	// A sibling summary field can change the shared version without changing the quote.
 	const changed =
 		quoted &&
@@ -248,7 +249,7 @@ function CommentComposer({
 				)}
 				{available && (
 					<div className="actions quoted updatedQuote">
-						<span>{tr("未引用 · %@", okrLabel(available))}</span>
+						<span>{tr("未引用 · %@", okrLabel(available, goal.okr))}</span>
 						<button
 							type="button"
 							disabled={save.isPending}
@@ -260,9 +261,9 @@ function CommentComposer({
 				)}
 				{changed && (
 					<div className="actions quoted updatedQuote" role="status">
-						{current ? (
+						{current && currentLabel ? (
 							<>
-								<span title={okrLabel(current)}>{tr("现值 %@", okrLabel(current))}</span>
+								<span title={currentLabel}>{tr("现值 %@", currentLabel)}</span>
 								<button
 									type="button"
 									disabled={save.isPending}
@@ -601,7 +602,7 @@ export function Comments({
 							});
 						}}
 					>
-						{okrLabel(root.okrTarget)}
+						{okrLabel(root.okrTarget, goal.okr)}
 					</button>
 				)}
 				{root.turnId && (

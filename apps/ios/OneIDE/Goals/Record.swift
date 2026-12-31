@@ -440,7 +440,7 @@ struct CommentThread: View {
           reveal(target)
         } label: {
           HStack(alignment: .top) {
-            Text(target.citation).multilineTextAlignment(.leading).fixedSize(
+            Text(target.citation(in: goal.okr)).multilineTextAlignment(.leading).fixedSize(
               horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: "arrow.up")

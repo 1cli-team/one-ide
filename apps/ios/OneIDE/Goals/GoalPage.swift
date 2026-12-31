@@ -442,7 +442,7 @@ struct GoalPage: View {
             }),
           detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
-          replySource: okrDraft?.okrTarget?.citation
+          replySource: okrDraft?.okrTarget?.citation(in: goal.okr)
             ?? index.open.first(where: { $0.id == activeReply }).map {
               $0.quote ?? $0.body
             },
@@ -1185,7 +1185,7 @@ private struct CommentComposer: View {
               Text(source)
               if changed {
                 Divider()
-                Text(current.map { tr("现值 %@", $0.citation) } ?? tr("此项已清空，请取消引用"))
+                Text(current.map { tr("现值 %@", $0.citation(in: goal.okr)) } ?? tr("此项已清空，请取消引用"))
                 if compareInSheet, let current {
                   Button(tr("引用新值")) {
                     okrTarget = current
@@ -1202,7 +1202,7 @@ private struct CommentComposer: View {
       }
       if let detachedDraft, let available = goal.okr?.currentTarget(for: detachedDraft) {
         VStack(alignment: .leading, spacing: 0) {
-          Text(tr("未引用 · %@", available.citation))
+          Text(tr("未引用 · %@", available.citation(in: goal.okr)))
             .foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
           Button(tr("引用当前值")) { okrTarget = available }
             .foregroundStyle(.ink).frame(minHeight: Deernova.hitMin).disabled(board.working)
@@ -1213,7 +1213,7 @@ private struct CommentComposer: View {
       if changed && !compareInSheet {
         HStack(spacing: Deernova.space2) {
           if let current {
-            citationPreview(tr("现值 %@", current.citation))
+            citationPreview(tr("现值 %@", current.citation(in: goal.okr)))
             Button(tr("引用新值")) {
               okrTarget = current
             }

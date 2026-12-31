@@ -602,7 +602,7 @@ struct GoalPage: View {
         expandedKeys: $expandedOKRKeys,
         decisionExpanded: $decisionExpanded,
         hasDraft: commentDrafts.hasDraft,
-        readingAnchor: readingAnchor, restore: { scrollTarget = $0 },
+        readingAnchor: $readingAnchor, restore: { scrollTarget = $0 },
         openSource: { turnID, anchor in
           readingAnchor = nil
           sourceAnchor = anchor

@@ -35,7 +35,7 @@ struct OKRBoard: View {
   @Binding var expandedKeys: Set<String>
   @Binding var decisionExpanded: Bool?
   let hasDraft: (OKRTarget) -> Bool
-  let readingAnchor: String?
+  @Binding var readingAnchor: String?
   let restore: (String) -> Void
   let openSource: (String, String?) -> Void
   let comment: (OKRTarget) -> Void
@@ -84,6 +84,11 @@ struct OKRBoard: View {
       }
       .padding(.top, Deernova.space2)
       .padding(.bottom, Deernova.space4)
+      .backgroundPreferenceValue(ReadingBounds.self) { bounds in
+        if let id = readingAnchor, let bounds {
+          trackReadingPosition(id, bounds: bounds)
+        }
+      }
     }
   }
 
@@ -300,25 +305,51 @@ struct OKRBoard: View {
       || (commentCounts[target.id] ?? 0) > 0
   }
 
+  // Keep the observer on the board. Moving the results above a stale summary
+  // replaces the row views, even though the reader is following the same key.
+  private struct ReadingBounds: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+      value = nextValue() ?? value
+    }
+  }
+
+  @ViewBuilder private func readingPosition(_ id: String) -> some View {
+    if readingAnchor == id {
+      Color.clear.anchorPreference(key: ReadingBounds.self, value: .bounds) { $0 }
+    }
+  }
+
   private struct Position: Equatable {
     let width: CGFloat
     let visible: Bool
+    let rank: Int?
+    let resultsFirst: Bool
   }
 
-  // A width change can move a result into history. Restore it only if the
-  // reader was still looking at that item before the change.
-  @ViewBuilder private func readingPosition(_ id: String) -> some View {
-    if readingAnchor == id {
-      GeometryReader { geometry in
-        if let viewport = geometry.bounds(of: .scrollView) {
-          let row = CGRect(origin: .zero, size: geometry.size)
-          let visible = row.intersection(viewport).height >= min(row.height, viewport.height) / 2
-          Color.clear.onChange(of: Position(width: viewport.width, visible: visible)) { old, new in
-            if old.visible && old.width != new.width { restore(id) }
+  private func trackReadingPosition(_ id: String, bounds: Anchor<CGRect>) -> some View {
+    let rank = results.firstIndex { $0.commentTarget.id == id }
+    return GeometryReader { geometry in
+      if let viewport = geometry.bounds(of: .scrollView) {
+        let row = geometry[bounds]
+        let shown = row.intersection(viewport).height
+        let height = min(row.height, viewport.height)
+        let position = Position(
+          width: viewport.width, visible: shown >= height / 2, rank: rank, resultsFirst: needsReview)
+        Color.clear.onChange(of: position) { old, new in
+          guard readingAnchor == id else { return }
+          let moved = old.rank != new.rank || old.resultsFirst != new.resultsFirst
+          if !old.visible {
+            // A later refresh can bring a scrolled-away row back into view.
+            if moved { readingAnchor = nil }
+          } else if old.width != new.width || (moved && shown + 1 < height) {
+            restore(id)
+          } else if !new.visible {
+            readingAnchor = nil
           }
         }
-      }.allowsHitTesting(false)
-    }
+      }
+    }.allowsHitTesting(false)
   }
 
   // Center short rows, but never center more than one screen. Summary rows
@@ -416,6 +447,7 @@ struct OKRBoard: View {
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: Deernova.space2) {
         Button {
+          readingAnchor = nil
           toggle(result.key)
         } label: {
           HStack(alignment: .top, spacing: Deernova.space2) {
@@ -545,7 +577,7 @@ struct OKRBoard: View {
       }
     }
     .coordinateSpace(name: target.id)
-    .background { readingPosition(target.id) }
+    .background { if expanded { readingPosition(target.id) } }
   }
 
   @ViewBuilder private func resultGlyph(_ status: String) -> some View {

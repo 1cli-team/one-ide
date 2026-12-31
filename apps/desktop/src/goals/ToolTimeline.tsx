@@ -9,6 +9,7 @@ import {
 	classifyTool,
 	computeDiffRows,
 	extractErrorReason,
+	formatCallCount,
 	formatRawCopyPayload,
 	groupSteps,
 	summarizeToolGroup,
@@ -785,7 +786,7 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 					{(toolSteps.length > 0 || hasExpandable) && (
 						<div className="processBar">
 							<div className="processStats">
-								{toolSteps.length > 0 && <span>{tr("%@ 次调用", toolSteps.length)}</span>}
+								{toolSteps.length > 0 && <span>{formatCallCount(toolSteps.length)}</span>}
 								{failedCount > 0 && (
 									<span className="processFailedCount">{tr("%@ 次失败", failedCount)}</span>
 								)}

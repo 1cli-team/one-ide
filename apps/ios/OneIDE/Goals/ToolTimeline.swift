@@ -221,6 +221,10 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
   return blocks
 }
 
+@MainActor func formatCallCount(_ count: Int) -> String {
+  count == 1 ? tr("1 次调用") : tr("%@ 次调用", count)
+}
+
 @MainActor private func summarizeToolGroup(_ steps: [TraceStep]) -> String {
   var run = 0
   var read = 0
@@ -664,7 +668,7 @@ struct ToolTimeline: View {
           if !toolSteps.isEmpty || hasExpandable {
             HStack(spacing: Deernova.space3) {
               if !toolSteps.isEmpty {
-                Text(tr("%@ 次调用", toolSteps.count))
+                Text(formatCallCount(toolSteps.count))
                   .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
               }
               if failedCount > 0 {

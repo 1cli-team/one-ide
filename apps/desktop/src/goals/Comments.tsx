@@ -11,6 +11,7 @@ import {
 import { useMutation, useMutationState } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
 import { turnLabel, revealComment, type CommentTarget } from "./Turn";
+import { formatCallCount } from "./traceFormat";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
 import { useCommentDrafts, type CommentDraft } from "./CommentDrafts";
 import {
@@ -630,7 +631,7 @@ export function Comments({
 						const run = attachedRuns.get(c.id);
 						const runParts: string[] = [];
 						if (run) {
-							if (run.callCount > 0) runParts.push(tr("%@ 次调用", run.callCount));
+							if (run.callCount > 0) runParts.push(formatCallCount(run.callCount));
 							if (run.ended != null && run.ended > run.started) {
 								runParts.push(formatDuration(run.ended - run.started));
 							}

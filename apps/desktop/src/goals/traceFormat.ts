@@ -243,6 +243,10 @@ export function groupSteps(steps: TraceStep[], onlyFailed: boolean): ProcessBloc
 	return blocks;
 }
 
+export function formatCallCount(count: number) {
+	return count === 1 ? tr("1 次调用") : tr("%@ 次调用", count);
+}
+
 export function summarizeToolGroup(steps: TraceStep[]): string {
 	const counts: Record<ActionCategory, number> = {
 		run: 0,

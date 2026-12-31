@@ -418,7 +418,7 @@ struct CommentThread: View {
   static func runAnchor(_ id: String) -> String { "comment-run-" + id }
 
   private func runButton(_ run: ExecutionTurn) -> some View {
-    let details = [run.callCount > 0 ? tr("%@ 次调用", run.callCount) : nil, run.elapsedText]
+    let details = [run.callCount > 0 ? formatCallCount(run.callCount) : nil, run.elapsedText]
       .compactMap { $0 }
     let title = tr("查看执行")
     let metrics = HStack(spacing: Deernova.space2) {

@@ -252,7 +252,7 @@ export const MentionInput = forwardRef<
 	ref,
 ) {
 	const editorRef = useRef<HTMLDivElement>(null);
-	const savedSelection = useRef<Range | null>(null);
+	const savedSelection = useRef<{ range: Range; backward: boolean } | null>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const lastSyncedRef = useRef<{ key: string; value: string }>({ key: "", value: "" });
 	const onChangeRef = useRef(onChange);
@@ -286,8 +286,14 @@ export const MentionInput = forwardRef<
 			if (!el || document.activeElement !== el) return;
 			const selection = window.getSelection();
 			const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
-			if (range && el.contains(range.commonAncestorContainer)) {
-				savedSelection.current = range.cloneRange();
+			if (selection && range && el.contains(range.commonAncestorContainer)) {
+				savedSelection.current = {
+					range: range.cloneRange(),
+					backward:
+						!range.collapsed &&
+						selection.anchorNode === range.endContainer &&
+						selection.anchorOffset === range.endOffset,
+				};
 			}
 		};
 		document.addEventListener("selectionchange", remember);
@@ -427,30 +433,25 @@ export const MentionInput = forwardRef<
 		el.focus({ preventScroll: true });
 	}
 
+	function focusEditor(options?: FocusOptions) {
+		const el = editorRef.current;
+		if (!el || disabled || document.activeElement === el) return;
+		el.focus(options);
+		if (document.activeElement === el && !savedSelection.current && el.hasChildNodes()) {
+			// A reloaded draft has no live range. Resume after its text and mentions.
+			window.getSelection()?.collapse(el, el.childNodes.length);
+		}
+	}
+
 	useImperativeHandle(
 		ref,
 		() => ({
-			focus: (options) => {
-				const el = editorRef.current;
-				if (!el || disabled || document.activeElement === el) return;
-				const range = savedSelection.current;
-				el.focus(options);
-				if (document.activeElement !== el) return;
-				const selection = window.getSelection();
-				if (!selection) return;
-				if (range && el.contains(range.commonAncestorContainer)) {
-					selection.removeAllRanges();
-					selection.addRange(range);
-				} else if (el.hasChildNodes()) {
-					// A reloaded draft has no live range. Resume after its text and mentions.
-					selection.collapse(el, el.childNodes.length);
-				}
-			},
+			focus: focusEditor,
 			scrollIntoView: (options) => editorRef.current?.scrollIntoView(options),
 			openMention: () => {
 				const el = editorRef.current;
 				if (!el || disabled) return;
-				el.focus({ preventScroll: true });
+				focusEditor({ preventScroll: true });
 				if (triggerRef.current) return;
 				clearSelectedChips(el);
 				const sel = window.getSelection();
@@ -625,6 +626,21 @@ export const MentionInput = forwardRef<
 				data-placeholder={placeholder}
 				data-multiline={multiline || undefined}
 				className={"mentionEditor" + (className ? " " + className : "")}
+				onPointerDown={() => {
+					// A click places its own caret. Tab and toolbar actions resume the draft.
+					if (document.activeElement !== editorRef.current) savedSelection.current = null;
+				}}
+				onFocus={(event) => {
+					const saved = savedSelection.current;
+					if (!saved || !event.currentTarget.contains(saved.range.commonAncestorContainer)) return;
+					const { startContainer, startOffset, endContainer, endOffset } = saved.range;
+					const selection = window.getSelection();
+					if (saved.backward) {
+						selection?.setBaseAndExtent(endContainer, endOffset, startContainer, startOffset);
+					} else {
+						selection?.setBaseAndExtent(startContainer, startOffset, endContainer, endOffset);
+					}
+				}}
 				onInput={() => {
 					emitChange();
 					refreshTrigger();

@@ -91,7 +91,7 @@ export function OkrBoard({
 	view: (id: string, sourceId: string) => void;
 }) {
 	const [drafts] = useCommentDrafts();
-	const [decisionOpen, setDecisionOpen] = useState(false);
+	const [decisionOpen, setDecisionOpen] = useState<boolean>();
 	const board = goal.okr;
 	const summary = board?.summary;
 	const failures = board?.recentFailures;
@@ -191,12 +191,10 @@ export function OkrBoard({
 	const showProgress =
 		!!progressTarget && (keepSlot(progressTarget) || (!showNextFocus && !showDecision));
 	const decisionId = decisionTarget ? anchorId(decisionTarget) : "";
-	const decisionForceOpen =
-		!!decisionId &&
+	const isDecisionExpanded =
+		decisionOpen ??
 		((commentCounts.get(decisionId) ?? 0) > 0 ||
-			(goal.status !== "archived" && hasDraft(decisionId)) ||
-			!summary?.decision);
-	const isDecisionExpanded = decisionOpen || decisionForceOpen;
+			(goal.status !== "archived" && hasDraft(decisionId)));
 
 	return (
 		<section className="okrBoard" aria-label={tr("当前现状")}>
@@ -277,36 +275,37 @@ export function OkrBoard({
 								<div
 									id={decisionId}
 									className="okrDecision"
-									data-open={isDecisionExpanded}
+									data-open={!!summary.decision && isDecisionExpanded}
 									tabIndex={-1}
 									onFocus={(event) => {
 										if (event.target === event.currentTarget) setDecisionOpen(true);
 									}}
 								>
-									<button
-										type="button"
-										className="okrDecisionToggle"
-										aria-expanded={isDecisionExpanded}
-										onClick={() => setDecisionOpen((v) => !v)}
-									>
-										<Icon name="chevron-right" />
-										<span className="okrInlineLabel">{tr(conclusions.decision)}</span>
-										{!isDecisionExpanded && (
-											<span className="okrDecisionPreview">{summary.decision}</span>
-										)}
-									</button>
-									{isDecisionExpanded && (
+									{summary.decision ? (
+										<button
+											type="button"
+											className="okrDecisionToggle"
+											aria-expanded={isDecisionExpanded}
+											onClick={() => setDecisionOpen(!isDecisionExpanded)}
+										>
+											<Icon name="chevron-right" />
+											<span className="okrInlineLabel">{tr(conclusions.decision)}</span>
+											{!isDecisionExpanded && (
+												<span className="okrDecisionPreview">{summary.decision}</span>
+											)}
+										</button>
+									) : (
+										<div className="line okrDecisionEmpty">
+											<span className="okrInlineLabel">{tr(conclusions.decision)} —</span>
+											{goal.status !== "archived" && (
+												<ClearedDraft id={decisionId} comment={comment} />
+											)}
+										</div>
+									)}
+									{summary.decision && isDecisionExpanded && (
 										<div className="okrDecisionBody">
-											<p className={summary.decision ? "okrDecisionText" : "okrDecisionText muted"}>
-												{summary.decision || "—"}
-											</p>
-											<div className="okrRowActions">
-												{summary.decision
-													? discuss(decisionTarget)
-													: goal.status !== "archived" && (
-															<ClearedDraft id={decisionId} comment={comment} />
-														)}
-											</div>
+											<p className="okrDecisionText">{summary.decision}</p>
+											<div className="okrRowActions">{discuss(decisionTarget)}</div>
 										</div>
 									)}
 								</div>

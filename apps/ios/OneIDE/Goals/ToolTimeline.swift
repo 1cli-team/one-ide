@@ -30,10 +30,7 @@ private struct TraceStep: Decodable, Identifiable, Equatable {
   }
 }
 
-private struct ForcedOpen: Equatable {
-  let open: Bool
-  let seq: Int
-}
+private let groupPageSize = 40
 
 private enum ActionCategory {
   case goalQuery, run, read, edit, delete, search, fetch, record, memory, other
@@ -684,8 +681,12 @@ struct ToolTimeline: View {
   @State private var receivedAt: Date = .now
   @State private var issue: String?
   @State private var retry = 0
-  @State private var onlyFailed = false
-  @State private var expandAll: ForcedOpen? = nil
+  // The failure filter removes whole groups. Keep the original disclosure and page state per turn.
+  @State private var defaultOpen = false
+  @State private var openBlocks: [String: Bool] = [:]
+  @State private var limits: [String: Int] = [:]
+  @State private var failureBlocks: [String: Bool]?
+  private var onlyFailed: Bool { failureBlocks != nil }
 
   private var pollTaskID: String {
     "\(phase == .active)|\(entry.id)|\(entry.status)|\(entry.callCount)|\(retry)"
@@ -700,7 +701,17 @@ struct ToolTimeline: View {
   private var toolSteps: [TraceStep] { steps.filter { $0.kind == "tool" } }
   private var failedCount: Int { toolSteps.filter { $0.status == "failed" }.count }
   private var interruptedCount: Int { toolSteps.filter { $0.status == "interrupted" }.count }
-  private var hasExpandable: Bool { steps.contains { $0.kind == "thought" || $0.kind == "tool" } }
+
+  private func disclosure(_ id: String) -> Binding<Bool> {
+    if onlyFailed {
+      return Binding(
+        get: { failureBlocks?[id] ?? true },
+        set: { failureBlocks?[id] = $0 })
+    }
+    return Binding(
+      get: { openBlocks[id] ?? defaultOpen },
+      set: { openBlocks[id] = $0 })
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space4) {
@@ -715,7 +726,12 @@ struct ToolTimeline: View {
             Text(tr("尚无执行过程")).font(.subheadline).foregroundStyle(.inkTertiary)
           }
         } else {
-          if !toolSteps.isEmpty || hasExpandable {
+          let blocks = groupSteps(steps, onlyFailed: onlyFailed)
+          let expandable = blocks.filter { block in
+            if case .message = block { return false }
+            return true
+          }
+          if !toolSteps.isEmpty || !expandable.isEmpty {
             let counts = Group {
               if !toolSteps.isEmpty {
                 ToolCounts(
@@ -727,7 +743,7 @@ struct ToolTimeline: View {
             let controls = HStack(spacing: Deernova.space3) {
               if failedCount > 0 {
                 Button {
-                  onlyFailed.toggle()
+                  failureBlocks = onlyFailed ? nil : [:]
                 } label: {
                   Text(tr("只看失败 (%@)", failedCount))
                     .font(.caption.weight(onlyFailed ? .medium : .regular))
@@ -741,12 +757,13 @@ struct ToolTimeline: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(onlyFailed ? .isSelected : [])
               }
-              if hasExpandable && !onlyFailed {
+              if !expandable.isEmpty && !onlyFailed {
+                let allOpen = expandable.allSatisfy { openBlocks[$0.id] ?? defaultOpen }
                 Button {
-                  expandAll = ForcedOpen(
-                    open: !(expandAll?.open ?? false), seq: (expandAll?.seq ?? 0) + 1)
+                  defaultOpen = !allOpen
+                  openBlocks.removeAll()
                 } label: {
-                  Text(tr((expandAll?.open ?? false) ? "全部收起" : "全部展开"))
+                  Text(tr(allOpen ? "全部收起" : "全部展开"))
                     .font(.caption).foregroundStyle(.inkTertiary)
                 }
                 .buttonStyle(.plain)
@@ -765,17 +782,17 @@ struct ToolTimeline: View {
             }
           }
 
-          let blocks = groupSteps(steps, onlyFailed: onlyFailed)
           ForEach(blocks) { block in
             switch block {
             case .thought(let step):
               ThinkingBlockView(
-                step: step, liveNow: step.isLive ? now : nil, forcedOpen: expandAll)
+                step: step, liveNow: step.isLive ? now : nil, open: disclosure(block.id))
             case .tools(_, let group):
               ToolGroupView(
                 steps: group, liveNow: group.contains(where: \.isLive) ? now : nil,
-                forcedOpen: expandAll, onlyFailed: onlyFailed,
-                detailView: $detailView)
+                onlyFailed: onlyFailed, detailView: $detailView, open: disclosure(block.id),
+                visibleCount: limits[block.id] ?? groupPageSize,
+                showMore: { limits[block.id, default: groupPageSize] += groupPageSize })
             case .message(let step):
               ReportText(bodyText: step.output)
                 .font(.deernovaBody)
@@ -795,7 +812,7 @@ struct ToolTimeline: View {
       }
     }
     .onChange(of: failedCount) { _, newValue in
-      if newValue == 0 && onlyFailed { onlyFailed = false }
+      if newValue == 0 { failureBlocks = nil }
     }
     .task(id: pollTaskID) {
       guard phase == .active else { return }
@@ -831,15 +848,7 @@ struct ToolTimeline: View {
 private struct ThinkingBlockView: View {
   let step: TraceStep
   let liveNow: Int?
-  let forcedOpen: ForcedOpen?
-  @State private var open: Bool
-
-  init(step: TraceStep, liveNow: Int?, forcedOpen: ForcedOpen?) {
-    self.step = step
-    self.liveNow = liveNow
-    self.forcedOpen = forcedOpen
-    _open = State(initialValue: forcedOpen?.open ?? false)
-  }
+  @Binding var open: Bool
 
   private var label: String {
     if step.isLive { return tr("正在思考") }
@@ -867,6 +876,7 @@ private struct ThinkingBlockView: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityValue(open ? tr("已展开") : tr("已收起"))
 
       if open {
         let content = step.output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -886,32 +896,17 @@ private struct ThinkingBlockView: View {
         .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
     }
-    .onChange(of: forcedOpen) { _, next in
-      if let next { open = next.open }
-    }
   }
 }
 
 private struct ToolGroupView: View {
   let steps: [TraceStep]
   let liveNow: Int?
-  let forcedOpen: ForcedOpen?
   let onlyFailed: Bool
   @Binding var detailView: String
-  @State private var open: Bool
-  @State private var visibleCount = 40
-
-  init(
-    steps: [TraceStep], liveNow: Int?, forcedOpen: ForcedOpen?, onlyFailed: Bool,
-    detailView: Binding<String>
-  ) {
-    self.steps = steps
-    self.liveNow = liveNow
-    self.forcedOpen = forcedOpen
-    self.onlyFailed = onlyFailed
-    self._detailView = detailView
-    _open = State(initialValue: onlyFailed || forcedOpen?.open == true)
-  }
+  @Binding var open: Bool
+  let visibleCount: Int
+  let showMore: () -> Void
 
   private var failedCount: Int { steps.filter { $0.status == "failed" }.count }
 
@@ -943,6 +938,7 @@ private struct ToolGroupView: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityValue(open ? tr("已展开") : tr("已收起"))
 
       if open {
         let shown = onlyFailed ? steps : Array(steps.prefix(visibleCount))
@@ -953,9 +949,7 @@ private struct ToolGroupView: View {
               step: step, liveNow: step.isLive ? liveNow : nil, detailView: $detailView)
           }
           if remaining > 0 {
-            Button {
-              visibleCount += 40
-            } label: {
+            Button(action: showMore) {
               Text(tr("显示其余 %@ 步", remaining))
                 .font(.caption).foregroundStyle(.inkSecondary)
                 .padding(.vertical, 6).padding(.horizontal, 6)
@@ -969,12 +963,6 @@ private struct ToolGroupView: View {
         }
         .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
-    }
-    .onChange(of: onlyFailed) { _, flag in
-      open = flag ? true : (forcedOpen?.open == true)
-    }
-    .onChange(of: forcedOpen) { _, next in
-      if let next, !onlyFailed { open = next.open }
     }
   }
 }
@@ -1002,13 +990,23 @@ private struct StepRowView: View {
     return [state, formatElapsed(ms)].filter { !$0.isEmpty }.joined(separator: " ")
   }
 
+  private var spokenStatus: String {
+    switch step.status {
+    case "completed": tr("已完成")
+    case "failed": tr("失败")
+    case "pending": tr("等待中")
+    case "in_progress": tr("执行中")
+    default: ""  // Interrupted is already part of the duration.
+    }
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 4) {
       Button {
         if step.hasDetail { expanded.toggle() }
       } label: {
         let action = HStack(spacing: Deernova.space2) {
-          statusGlyph
+          statusGlyph.accessibilityHidden(true)
           Text(meta.verb)
             .font(.deernovaCallout.weight(.semibold))
             .foregroundStyle(step.status == "interrupted" ? .inkTertiary : .ink)
@@ -1047,6 +1045,9 @@ private struct StepRowView: View {
       }
       .buttonStyle(.plain)
       .disabled(!step.hasDetail)
+      .accessibilityValue(
+        [spokenStatus, step.hasDetail ? (expanded ? tr("已展开") : tr("已收起")) : ""]
+          .filter { !$0.isEmpty }.joined(separator: " "))
 
       if expanded && step.hasDetail {
         ToolDetailView(step: step, meta: meta, detailView: $detailView)

@@ -267,7 +267,6 @@ struct GoalPage: View {
               return
             }
             // Materialize the lazy row before targeting a button inside it.
-            returningToDiscussion = true
             scrollTarget = discussionOrigin.rootID
             return
           }
@@ -309,9 +308,15 @@ struct GoalPage: View {
           guard let target = scrollTarget else { return }
           await Task.yield()
           guard !Task.isCancelled else { return }
-          proxy.scrollTo(
-            target,
-            anchor: target == OKRBoard.summaryAnchor || target == "goal-top" ? .top : .center)
+          if let origin = discussionOrigin, origin.rootID == target {
+            // Wait for the moved thread to lay out before addressing a button inside it.
+            proxy.scrollTo(target, anchor: .top)
+            returningToDiscussion = true
+          } else {
+            proxy.scrollTo(
+              target,
+              anchor: target == OKRBoard.summaryAnchor || target == "goal-top" ? .top : .center)
+          }
           if section == .overview { readingAnchor = target }
           scrollTarget = nil
         }
@@ -918,12 +923,15 @@ struct GoalPage: View {
         focusTick += 1
       }
     )
-    .task(id: returningToDiscussion) {
-      guard returningToDiscussion, let discussionOrigin, discussionOrigin.rootID == item.id
-      else { return }
-      returningToDiscussion = false
-      self.discussionOrigin = nil
-      scrollTarget = CommentThread.runAnchor(discussionOrigin.runID)
+    .background {
+      if returningToDiscussion, let origin = discussionOrigin, origin.rootID == item.id {
+        Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+          guard height > 0, returningToDiscussion, discussionOrigin?.runID == origin.runID else { return }
+          returningToDiscussion = false
+          discussionOrigin = nil
+          scrollTarget = CommentThread.runAnchor(origin.runID)
+        }
+      }
     }
   }
 

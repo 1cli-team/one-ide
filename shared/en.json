@@ -416,6 +416,7 @@
     "重新加载模板": "Reload templates",
     "创建项目": "Create project",
     "已完成": "Completed",
+    "等待中": "Pending",
     "等待授权": "Awaiting approval",
     "与 Agent 连接中断，已完成记录已保留": "Connection to the agent dropped. Completed progress was kept.",
     "等待 Agent 响应超时": "Timed out waiting for the agent.",

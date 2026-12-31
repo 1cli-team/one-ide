@@ -301,7 +301,7 @@
     "用手机上的 One IDE 扫码": "Scan with One IDE on your phone",
     "剩余 %@，仅限一次，请勿分享。": "%@ left. One use only. Keep this code private.",
     "生成新配对码": "Generate new pairing code",
-    "生成新码后，原二维码和已复制的配对信息将失效。": "A new code invalidates the previous QR code and any pairing details you copied.",
+    "切换标签时倒计时继续。退出设置或生成新码后，当前二维码和已复制的配对信息将失效。": "The countdown continues when you switch tabs. Leaving Settings or generating a new code invalidates this QR code and any copied pairing details.",
     "配对码已过期": "Pairing code expired",
     "无法复制，请直接扫码": "Couldn’t copy. Scan the code instead.",
     "复制配对信息": "Copy pairing details",

@@ -146,7 +146,7 @@ function prepareAndroid() {
       }
 
       // Keep this client alive across the desktop restart. Never emit the pixels,
-      // invitation or token, even when the two displayed codes disagree.
+      // invitation or token, even when the displayed codes disagree.
       static void scanWindow(String port, BufferedReader in, PrintWriter out) throws Exception {
         // Windows PowerShell's redirected StandardInput may start with a UTF-8 BOM.
         in.mark(1);
@@ -169,6 +169,9 @@ function prepareAndroid() {
         String code = readWindowCode(screen, in, port);
         if (rejected.contains(code)) throw new AssertionError("Windows displayed a rejected code again");
         out.println("decoded");
+        if (!code.equals(readWindowCode(screen, in, port)))
+          throw new AssertionError("Switching settings tabs changed the invitation");
+        out.println("unchanged");
         if (!code.equals(readWindowCode(screen, in, port)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
         var saved = Desktop.pair(code, "Android");
@@ -1811,6 +1814,21 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
+        $before = Wait-PairingTime 121
+        $away = [Diagnostics.Stopwatch]::StartNew()
+        $agents = (Wait-Control 'Local agents').GetCurrentPattern([SelectionItemPattern]::Pattern)
+        $agents.Select()
+        # Stay away for several ticks to distinguish a running countdown from a paused one.
+        Start-Sleep -Seconds 5
+        if (!$agents.Current.IsSelected) { throw 'Local agents tab did not open' }
+        (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+        $after = Wait-PairingTime 121
+        if ([Math]::Abs(($before - $after) - $away.Elapsed.TotalSeconds) -gt 2) {
+          throw "Pairing countdown paused or reset across tabs ($before to $after seconds)"
+        }
+        $qr = Wait-PairingImage
+        if ((Read-PairingCode $phone $qr) -ne 'unchanged') { throw 'Expected the same QR after switching tabs' }
+        Write-Output "Windows kept the same QR across settings tabs and the countdown went from $before to $after seconds"
         $large = Wait-PairingImage -enlarged
         if ($large.Width -le $qr.Width) { throw 'Pairing code did not enlarge' }
         $id = Read-PairingCode $phone $large

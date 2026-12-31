@@ -80,7 +80,9 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
 				</h3>
 				{timer}
-				<small>{tr("生成新码后，原二维码和已复制的配对信息将失效。")}</small>
+				<small>
+					{tr("切换标签时倒计时继续。退出设置或生成新码后，当前二维码和已复制的配对信息将失效。")}
+				</small>
 				<div className="actions">
 					<button
 						className="secondary"

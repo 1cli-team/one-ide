@@ -630,20 +630,30 @@ async function pairFromCamera(exchange, lanAddress) {
     );
   }
 
-  // Insert text into the focused password field of the disposable debug APK.
-  // Keep the invitation out of adb arguments, logs and the Android clipboard.
-  async function enterInvitation(code) {
-    assert.equal(pkg, appId, "Only the debug app accepts automated text entry");
-    tap(
-      await waitForControl(
-        "pairing field",
-        (node) =>
-          node.includes('package="' + pkg + '"') &&
-          node.includes('password="true"') &&
-          node.includes('enabled="true"'),
-        { stable: true },
-      ),
+  function waitForEntry(state) {
+    // Observe the form without reading or logging the password.
+    return waitForControl(
+      "manual pairing " + state,
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('password="true"') &&
+        node.includes('enabled="true"') &&
+        controlEnabled(tree, english.messages["连接电脑"], state === "ready") &&
+        tree.includes(english.messages[invalidInvitation]) === (state === "expired"),
+      { stable: state !== "ready" },
     );
+  }
+
+  async function openManualPairing() {
+    await control("扫码连接电脑");
+    tap(await control("粘贴配对信息"));
+    return waitForEntry("empty");
+  }
+
+  // Keep the invitation out of adb arguments, logs and the Android clipboard.
+  async function enterInvitation(field, code) {
+    assert.equal(pkg, appId, "Only the debug app accepts automated text entry");
+    tap(field);
     const pid = shell("pidof", "-s", pkg);
     assert.match(pid, /^\d+$/);
     const local = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid);
@@ -667,33 +677,10 @@ async function pairFromCamera(exchange, lanAddress) {
     } finally {
       adb("forward", "--remove", "tcp:" + local);
     }
+    await waitForEntry("ready");
   }
 
-  async function pairDebugApp(preview, { retryCancelled = false } = {}) {
-    await control("扫码连接电脑");
-    tap(await control("粘贴配对信息"));
-    const connect = english.messages["连接电脑"];
-    const waitForEntry = (expired) =>
-      waitForControl(connect, (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + connect + '"') &&
-        node.includes('enabled="' + !expired + '"') &&
-        tree.includes(english.messages[invalidInvitation]) === expired,
-      );
-    if (retryCancelled) {
-      const cancelled = await request("/mobile/invite", {});
-      await request("/mobile/cancel", {});
-      await enterInvitation(cancelled.code);
-      shell("input", "keyevent", "KEYCODE_ENTER");
-      await waitForEntry(true);
-      const { devices, inviting } = await request("/mobile");
-      assert.ok(!inviting && devices.length === 1 && devices[0].id === preview.id);
-      console.log("Android rejected the cancelled manual code and disabled Connect with only the preview paired");
-    }
-    const { code } = await request("/mobile/invite", {});
-    await enterInvitation(code);
-    await waitForEntry(false);
-    if (retryCancelled) console.log("Android cleared the previous error and enabled Connect before submitting the new code");
+  async function submitManualPairing(preview) {
     shell("input", "keyevent", "KEYCODE_ENTER");
     await control("设置");
     const { devices, inviting } = await request("/mobile");
@@ -901,7 +888,18 @@ async function pairFromCamera(exchange, lanAddress) {
     pkg = appId;
     adb("install", debugApk);
     start();
-    const debug = await pairDebugApp(preview, { retryCancelled: true });
+    const field = await openManualPairing();
+    const cancelledInvite = await request("/mobile/invite", {});
+    await request("/mobile/cancel", {});
+    await enterInvitation(field, cancelledInvite.code);
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    const retryField = await waitForEntry("expired");
+    const rejected = await request("/mobile");
+    assert.ok(!rejected.inviting && rejected.devices.length === 1 && rejected.devices[0].id === preview.id);
+    console.log("Android rejected the cancelled manual code and disabled Connect with only the preview paired");
+    await enterInvitation(retryField, (await request("/mobile/invite", {})).code);
+    console.log("Android cleared the previous error and enabled Connect before submitting the new code");
+    const debug = await submitManualPairing(preview);
     console.log("Android accepted a fresh code on the same manual pairing form with a separate ID and no grants");
     await request("/mobile/access", { id: debug.id, root, commands: true });
     await checkGrantedFolder(root);
@@ -935,10 +933,28 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("am", "force-stop", pkg);
     await request("/mobile/start", { path: address });
     start();
-    const replacement = await pairDebugApp(preview);
+    const newField = await openManualPairing();
+    const { code } = await request("/mobile/invite", {});
+    await enterInvitation(newField, code);
+    back();
+    // Back may only dismiss the keyboard. Never press it again on the scanner page.
+    await sleep(800);
+    const afterEntryBack = readControls();
+    if (
+      controlEnabled(afterEntryBack, english.messages["返回扫码"], true) &&
+      controlEnabled(afterEntryBack, english.messages["连接电脑"], true)
+    ) back();
+    const reopenedField = await openManualPairing();
+    const unsubmitted = await request("/mobile");
+    assert.ok(unsubmitted.inviting && unsubmitted.devices.length === 1);
+    const [pairedPreview] = unsubmitted.devices;
+    assert.ok(pairedPreview.id === preview.id && pairedPreview.root === nextRoot && pairedPreview.commands === 1);
+    console.log("Android reopened manual pairing with Connect disabled and the unsubmitted invitation still active");
+    await enterInvitation(reopenedField, code);
+    const replacement = await submitManualPairing(preview);
     assert.notEqual(replacement.id, debug.id);
     assert.notEqual(replacement.pairingRef, debug.pairingRef);
-    console.log("Manual pairing after removal created a new device without the old permissions");
+    console.log("Manual pairing after removal reused the same code once with a new ID and no previous permissions");
 
     shell("am", "force-stop", pkg);
     pkg = previewId;

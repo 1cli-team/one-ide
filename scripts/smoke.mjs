@@ -951,13 +951,15 @@ async function pairFromCamera(exchange, lanAddress) {
     const revisedText = "Revised desktop file";
     writeFileSync(join(other, previewName), desktopText);
     writeFileSync(join(created, previewName), phoneText);
-    async function previewVisible(expected, previous) {
+    async function previewVisible(expected, previous, saved = false) {
       await waitForControl(
         "selected project's file contents",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes(expected) &&
           !tree.includes(previous) &&
+          !tree.includes(english.messages["下载文件失败"]) &&
+          tree.includes(english.messages["文件已保存"]) === saved &&
           controlEnabled(tree, english.messages["复制内容"], true) &&
           controlEnabled(tree, english.messages["下载文件"], true),
       );
@@ -979,8 +981,8 @@ async function pairFromCamera(exchange, lanAddress) {
           previewHidden(tree, previous),
       );
     }
-    async function checkPreview(path, expected, previous) {
-      await previewVisible(expected, previous);
+    async function checkPreview(path, expected, previous, saved = false) {
+      await previewVisible(expected, previous, saved);
       back();
       await waitForControl(
         "Back returned to the same project's files",
@@ -1070,9 +1072,41 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(created);
     await appText("one.manifest.toml");
     tap(await appText(previewName, true));
-    await checkPreview(created, phoneText, resumedText);
+    await previewVisible(phoneText, resumedText);
     console.log("Android previewed distinct contents for the same filename in two same-name projects");
     console.log("Android showed the full project path and manifest after folder access was removed");
+
+    // Use only the disposable AVD's DocumentsUI and its empty Downloads folder.
+    const documents = /package="com\.(?:google\.)?android\.documentsui"/;
+    async function saveDialog() {
+      tap(await control("下载文件", true));
+      return waitForControl(
+        "system Save button with the original filename",
+        (node, tree) =>
+          documents.test(node) &&
+          tree.includes(previewName) &&
+          /(?:text|content-desc)="save"/i.test(node) &&
+          node.includes('enabled="true"') &&
+          node.includes('clickable="true"'),
+        { stable: true },
+      );
+    }
+    const downloads = () => shell("ls -1 /sdcard/Download");
+    const beforeSave = downloads();
+    await saveDialog();
+    back();
+    // Back can dismiss the keyboard first. Never send an extra Back to the app.
+    await sleep(800);
+    const afterBack = readControls();
+    if (documents.test(afterBack) && afterBack.includes(previewName)) back();
+    await previewVisible(phoneText, resumedText);
+    assert.equal(downloads(), beforeSave, "Cancelling Save created a file");
+    console.log("Android cancelled system Save and returned to the same preview without writing a file");
+    tap(await saveDialog());
+    await checkPreview(created, phoneText, resumedText, true);
+    const savedHash = shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
+    assert.equal(savedHash, createHash("sha256").update(readFileSync(join(created, previewName))).digest("hex"));
+    console.log("Android saved the original filename and verified the downloaded bytes against the selected project");
 
     // The file list is still open when the desktop renames the file. Try
     // both ways out of the missing preview without re-granting the share.

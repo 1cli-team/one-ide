@@ -1,6 +1,9 @@
 package dev.onecli.ide;
 
 import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,6 +26,7 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,28 +70,41 @@ public final class MainActivity extends ComponentActivity {
                 upload = null;
             });
 
+    // Give DocumentsUI the matching type even for names with spaces, + or #.
+    private static final class SaveDocument extends CreateDocument {
+        SaveDocument() { super("application/octet-stream"); }
+
+        @Override public Intent createIntent(Context context, String name) {
+            Intent intent = super.createIntent(context, name);
+            int dot = name.lastIndexOf('.');
+            if (dot > 0) {
+                String extension = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+                String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+                if (type != null) intent.setType(type);
+            }
+            return intent;
+        }
+    }
+
     private final ActivityResultLauncher<String> saver = registerForActivityResult(
-            new CreateDocument("application/octet-stream"), uri -> {
+            new SaveDocument(), uri -> {
                 Download pending = download;
                 download = null;
                 if (pending == null) return;
                 Reply reply = pending.reply();
                 if (uri == null) {
-                    reply.send(null, null);
+                    reply.send(false, null);
                     return;
                 }
                 pool.execute(() -> {
-                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    // The desktop may have revoked access while the picker was open.
+                    // Get the authorized stream before opening the destination for writing.
+                    try (var body = pending.fileQuery() != null
+                                ? pending.source().openProjectFile(pending.fileQuery(), null).body()
+                                : pending.source().openAttachment(pending.attachment(), true);
+                         OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new IOException();
-                        if (pending.fileQuery() != null) {
-                            try (var response = pending.source().openProjectFile(pending.fileQuery(), null)) {
-                                copyStream(response.body().byteStream(), out);
-                            }
-                        } else {
-                            try (var body = pending.source().openAttachment(pending.attachment(), true)) {
-                                copyStream(body.byteStream(), out);
-                            }
-                        }
+                        copyStream(body.byteStream(), out);
                     } catch (Exception e) {
                         reply.send(null, "download");
                         return;
@@ -265,7 +282,12 @@ public final class MainActivity extends ComponentActivity {
                     fileQuery.isEmpty() ? input.getString("attachment") : null,
                     fileQuery.isEmpty() ? null : fileQuery,
                     reply);
-            saver.launch(input.getString("name"));
+            try {
+                saver.launch(input.getString("name"));
+            } catch (ActivityNotFoundException | SecurityException e) {
+                download = null;
+                reply.send(null, "download");
+            }
             return;
         }
         pool.execute(() -> {

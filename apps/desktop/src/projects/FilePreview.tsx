@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
 	api,
 	ApiError,
@@ -480,20 +480,21 @@ export function FilePreview({
 		}
 	}
 
-	async function downloadFile() {
-		setActionError(undefined);
-		try {
+	// The Android picker backgrounds the app. Keep its result across the
+	// ensuing metadata refresh, but never show it on a different preview.
+	const download = useMutation({
+		gcTime: 0,
+		mutationFn: async ({ path }: PreviewTarget) => {
 			if (phone) {
 				const query =
 					"project=" +
 					encodeURIComponent(project.id) +
 					"&path=" +
-					encodeURIComponent(target.path) +
+					encodeURIComponent(path) +
 					"&download=1";
-				await send({ action: "download", fileQuery: query, name: fileName });
-				return;
+				return send<boolean>({ action: "download", fileQuery: query, name: fileName });
 			}
-			const blob = await fetchProjectFileBlob(project.id, target.path);
+			const blob = await fetchProjectFileBlob(project.id, path);
 			const url = URL.createObjectURL(blob);
 			const link = document.createElement("a");
 			link.href = url;
@@ -502,9 +503,15 @@ export function FilePreview({
 			link.click();
 			link.remove();
 			window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
-		} catch {
-			setActionError(tr("下载文件失败"));
-		}
+		},
+	});
+	const currentDownload = download.variables === target;
+	const downloadError = currentDownload && download.isError ? tr("下载文件失败") : undefined;
+
+	function downloadFile() {
+		if (!meta || download.isPending) return;
+		setActionError(undefined);
+		download.mutate(target);
 	}
 
 	function revealInFinder() {
@@ -642,7 +649,7 @@ export function FilePreview({
 						src={mediaUrlQuery.data}
 						name={fileName}
 						size={meta.size}
-						onDownload={() => void downloadFile()}
+						onDownload={downloadFile}
 					/>
 				);
 			}
@@ -660,7 +667,12 @@ export function FilePreview({
 											: tr("在文件管理器中打开")}
 									</Button>
 								)}
-								<Button type="button" className="secondary" onClick={() => void downloadFile()}>
+								<Button
+									type="button"
+									className="secondary"
+									onClick={downloadFile}
+									busy={download.isPending}
+								>
 									<Icon name="download" />
 									{tr("下载文件")}
 								</Button>
@@ -702,13 +714,23 @@ export function FilePreview({
 										? tr("在访达中打开")
 										: tr("在文件管理器中打开")}
 								</Button>
-								<Button type="button" className="secondary" onClick={() => void downloadFile()}>
+								<Button
+									type="button"
+									className="secondary"
+									onClick={downloadFile}
+									busy={download.isPending}
+								>
 									<Icon name="download" />
 									{tr("下载文件")}
 								</Button>
 							</>
 						) : (
-							<Button type="button" className="primary" onClick={() => void downloadFile()}>
+							<Button
+								type="button"
+								className="primary"
+								onClick={downloadFile}
+								busy={download.isPending}
+							>
 								<Icon name="download" />
 								{tr("下载文件")}
 							</Button>
@@ -870,7 +892,8 @@ export function FilePreview({
 							name="download"
 							label={tr("下载文件")}
 							disabled={!meta}
-							run={() => void downloadFile()}
+							busy={download.isPending}
+							run={downloadFile}
 						/>
 						<Tip label={tr("关闭")}>
 							<Dialog.Close aria-label={tr("关闭")} className="icon">
@@ -892,6 +915,9 @@ export function FilePreview({
 							</span>
 						)}
 						<div className="previewSubbarMeta">
+							{currentDownload && download.data === true && (
+								<span role="status">{tr("文件已保存")}</span>
+							)}
 							{meta && <span>{formatBytes(meta.size)}</span>}
 							{target.artifact?.updatedAt ? <span>{date(target.artifact.updatedAt)}</span> : null}
 							{target.artifact?.turn ? (
@@ -915,7 +941,7 @@ export function FilePreview({
 					</div>
 				)}
 
-				<Problem error={actionError} />
+				<Problem error={actionError ?? downloadError} />
 				<div className="previewBody">{renderBody()}</div>
 			</>
 		);

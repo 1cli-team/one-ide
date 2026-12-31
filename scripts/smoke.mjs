@@ -208,14 +208,15 @@ function prepareAndroid() {
         while (args.length > 0 && png != null && png.startsWith("frame:")) {
           // The Pixel 5 emulator rotates and crops imagefile input. The portrait
           // viewfinder covers the left 540 pixels of a 1280-pixel square.
-          var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png.substring(6))));
+          String[] frameInput = png.split(":", 3);
+          var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(frameInput[2])));
           var frame = new BufferedImage(1280, 1280, BufferedImage.TYPE_INT_ARGB);
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
-          // Leave space around the code inside the scanner crop. The desktop
-          // PNG uses eight pixels per module, so six remain in the camera input.
-          int size = image.getWidth() * 3 / 4;
+          // The desktop PNG uses eight pixels per module. Keep whole modules
+          // and leave room around the code at either camera distance.
+          int size = image.getWidth() / 8 * Integer.parseInt(frameInput[1]);
           g.drawImage(image, (540 - size) / 2, (frame.getHeight() - size) / 2, size, size, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
@@ -345,14 +346,16 @@ async function pairFromCamera(exchange, lanAddress) {
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
+  const readControls = () =>
+    shell(
+      "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
+    );
   async function waitForControl(label, matches, { stable = false } = {}) {
     const deadline = Date.now() + 45_000;
     let tree = "";
     let previous;
     while (Date.now() < deadline) {
-      tree = shell(
-        "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
-      );
+      tree = readControls();
       let current;
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
         if (!matches(node, tree)) continue;
@@ -423,9 +426,34 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const resumeApp = () =>
     shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
-  async function showInvitation(png) {
+  async function showInvitation(png, scale = 6) {
     png ??= (await request("/mobile/invite", {})).png;
-    assert.equal(await exchange("frame:" + png), "ready");
+    assert.equal(await exchange("frame:" + scale + ":" + png), "ready");
+    return png;
+  }
+  async function scanInvitation(png, { allowCamera = false } = {}) {
+    tap(await control("扫码连接电脑"));
+    if (allowCamera) {
+      tap(await permissionButton("permission_allow_foreground_only_button"));
+      console.log("Allowed camera access while using the Android app");
+    }
+    // A static AVD image never changes distance. Only reopen a stuck
+    // viewfinder, once, with the exact same invitation at a different scale.
+    const prompt = english.messages["对准电脑上的配对二维码"];
+    const started = Date.now();
+    while (Date.now() - started < 18_000) {
+      await sleep(600);
+      const tree = readControls();
+      if (!tree) continue;
+      if (!tree.includes(prompt)) return;
+      if (Date.now() - started < 10_000) continue;
+      back();
+      await control("扫码连接电脑");
+      await showInvitation(png, 7);
+      console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
+      tap(await control("扫码连接电脑"));
+      return;
+    }
   }
   async function checkUnreachable(message, address) {
     await appText(english.messages[message].replace("%@", address));
@@ -637,7 +665,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(hostedVersion());
     console.log("Android preview showed the installed version and checkout revision before scanning");
     // Keep boot, installation and version checks outside the two-minute invitation.
-    await showInvitation();
+    const loopbackImage = await showInvitation();
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_deny_button"));
     await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
@@ -648,9 +676,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const pending = await request("/mobile");
     assert.ok(pending.inviting && pending.devices.length === 0, "Expected unused invitation");
     console.log("Camera denial kept the invitation and manual pairing available");
-    tap(await control("扫码连接电脑"));
-    tap(await permissionButton("permission_allow_foreground_only_button"));
-    console.log("Allowed camera access while using the Android app");
+    await scanInvitation(loopbackImage, { allowCamera: true });
     // A desktop loopback invitation points back to the phone without port forwarding.
     await checkUnreachable(
       "无法连接 %@。此地址指向手机本机。请在电脑「设置 → 手机连接」中改选与手机同网的地址，重新生成配对码。",
@@ -661,24 +687,24 @@ async function pairFromCamera(exchange, lanAddress) {
     // The user switches to the LAN adapter, but the desktop stops before the scan.
     await request("/mobile/stop", {});
     await request("/mobile/start", { path: lanAddress });
-    await showInvitation();
+    const stoppedImage = await showInvitation();
     await request("/mobile/stop", {});
-    tap(await control("扫码连接电脑"));
+    await scanInvitation(stoppedImage);
     await checkUnreachable(
       "无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。",
       lanAddress,
     );
     console.log("Android showed the unreachable private address and port before pairing");
     await request("/mobile/start", { path: lanAddress });
-    await showInvitation();
+    const oldImage = await showInvitation();
     // Keep the old frame in the camera while the desktop replaces the invitation.
     const { png: replacementImage } = await request("/mobile/invite", {});
-    tap(await control("扫码连接电脑"));
+    await scanInvitation(oldImage);
     await control("配对信息已失效，请使用电脑上的最新配对码或重新生成。");
     const unused = await request("/mobile");
     assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
     await showInvitation(replacementImage);
-    tap(await control("扫码连接电脑"));
+    await scanInvitation(replacementImage);
     await control("设置");
     const { devices, address } = await request("/mobile");
     assert.equal(devices.length, 1);

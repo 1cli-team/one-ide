@@ -67,11 +67,19 @@ export default function App() {
 	const panel = pane === "auto" ? (overlay ? "closed" : "comments") : pane;
 	const drawer = overlay && panel !== "closed";
 	const opener = useRef<HTMLButtonElement | null>(null);
+	const commentButton = useRef<HTMLButtonElement>(null);
+	const wasDrawer = useRef(false);
 	useEffect(() => {
-		if (!drawer) return;
-		const button = opener.current;
-		document.querySelector<HTMLElement>('.rightPane[data-open="true"] .rightPaneClose')?.focus();
-		return () => button?.focus();
+		// Resizing can undock or dock the same editor without closing it.
+		if (drawer) {
+			const pane = document.querySelector<HTMLElement>('.rightPane[data-open="true"]');
+			if (pane && !pane.contains(document.activeElement)) {
+				pane.querySelector<HTMLElement>(".rightPaneClose")?.focus();
+			}
+		} else if (wasDrawer.current && panel === "closed") {
+			opener.current?.focus();
+		}
+		wasDrawer.current = drawer;
 	}, [drawer, panel]);
 	useEffect(subscribe, []);
 	function manage() {
@@ -247,9 +255,11 @@ export default function App() {
 			!!d?.comments.some((c) => c.goal === id && !c.thread && !c.resolved && c.turnId === round);
 		setPanel(hasOpenTurnComments ? "auto" : "closed");
 	}
-	function comment(next: CommentTarget) {
-		opener.current = document.querySelector<HTMLButtonElement>(".commentToggle");
-		setTarget(next);
+	function comment(next?: CommentTarget) {
+		opener.current = commentButton.current;
+		// The default goal can be visible on desktop before any explicit selection.
+		setList(false);
+		if (next) setTarget(next);
 		setPanel("comments");
 	}
 	const back = (
@@ -260,14 +270,12 @@ export default function App() {
 	const tools = (
 		<div className="actions detailActions">
 			<Button
+				ref={commentButton}
 				className="commentToggle"
 				aria-label={tr("评论")}
 				tip={tr("评论")}
 				aria-pressed={commentsOpen}
-				onClick={(event) => {
-					opener.current = event.currentTarget;
-					setPanel(commentsOpen ? "closed" : "comments");
-				}}
+				onClick={() => (commentsOpen ? closePanel() : comment())}
 			>
 				<Icon name="comment" />
 				{anchors.length > 0 && <span className="toolbarCount">{anchors.length}</span>}

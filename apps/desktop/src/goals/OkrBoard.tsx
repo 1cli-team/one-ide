@@ -172,12 +172,13 @@ export function OkrBoard({
 			needsResultKey(board, target) ? target.key + " · " + target.text : target.text,
 		);
 		if (count > 0) {
+			const threads = count === 1 ? tr("1 条未解决讨论") : tr("%@ 条未解决讨论", count);
 			return (
 				<Button
 					type="button"
 					className="okrDiscuss linked"
 					tip={label}
-					aria-label={label}
+					aria-label={label + " · " + threads}
 					onClick={open}
 				>
 					<Icon name="comment" />

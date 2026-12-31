@@ -475,12 +475,7 @@ struct OKRBoard: View {
                   }
                   if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
                   if count > 0 {
-                    HStack(spacing: 3) {
-                      Image(systemName: "text.bubble")
-                      Text("\(count)")
-                    }
-                    .font(.caption2).monospacedDigit()
-                    .foregroundStyle(.inkSecondary)
+                    threadCountBadge(count)
                   }
                 }
               }
@@ -553,6 +548,7 @@ struct OKRBoard: View {
                   }
                   .buttonStyle(.plain)
                   .accessibilityLabel(tr("评论 %@", repeated ? result.key + " · " + target.text : target.text))
+                  .accessibilityValue(openThreadCount(count))
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
               }
@@ -637,15 +633,11 @@ struct OKRBoard: View {
               Text(target.text)
                 .font(.caption)
                 .lineLimit(1)
+                .layoutPriority(-1)
             }
             Spacer(minLength: 0)
             if count > 0 && !goal.isArchived && !isDecisionOpen {
-              HStack(spacing: 3) {
-                Image(systemName: "text.bubble")
-                Text("\(count)").monospacedDigit()
-              }
-              .font(.caption2)
-              .foregroundStyle(.inkSecondary)
+              threadCountBadge(count)
             }
           }
           .foregroundStyle(.inkTertiary)
@@ -688,6 +680,22 @@ struct OKRBoard: View {
     }
   }
 
+  private func openThreadCount(_ count: Int) -> String {
+    guard count > 0 else { return "" }
+    return count == 1 ? tr("1 条未解决讨论") : tr("%@ 条未解决讨论", count)
+  }
+
+  private func threadCountBadge(_ count: Int) -> some View {
+    HStack(spacing: 3) {
+      Image(systemName: "text.bubble")
+      Text("\(count)").monospacedDigit()
+    }
+    .font(.caption2)
+    .foregroundStyle(.inkSecondary)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(openThreadCount(count))
+  }
+
   private func inlineCommentBadge(
     count: Int, target: OKRTarget, showLabel: Bool = false
   ) -> some View {
@@ -706,6 +714,7 @@ struct OKRBoard: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel(tr("评论 %@", target.text))
+    .accessibilityValue(openThreadCount(count))
   }
 
   private func resumeDraftButton(_ target: OKRTarget) -> some View {

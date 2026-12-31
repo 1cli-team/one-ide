@@ -243,6 +243,8 @@
     "等待 %@ 空闲": "Waiting for %@",
     "新评论": "New comment",
     "已解决 %@": "Resolved %@",
+    "1 条未解决讨论": "1 open thread",
+    "%@ 条未解决讨论": "%@ open threads",
     "讨论已关闭或不存在": "Thread is closed or missing",
     "项目列表": "Projects",
     "外观": "Appearance",

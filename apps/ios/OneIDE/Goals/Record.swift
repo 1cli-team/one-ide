@@ -412,8 +412,48 @@ struct CommentThread: View {
   let context: String?
   let replies: [Entry]
   let turnsByComment: [String: ExecutionTurn]
+  let openRun: (ExecutionTurn) -> Void
   let reveal: (OKRTarget) -> Void
   let reply: () -> Void
+  static func runAnchor(_ id: String) -> String { "comment-run-" + id }
+
+  private func runButton(_ run: ExecutionTurn) -> some View {
+    let details = [run.callCount > 0 ? tr("%@ 次调用", run.callCount) : nil, run.elapsedText]
+      .compactMap { $0 }
+    let title = tr("查看执行")
+    let metrics = HStack(spacing: Deernova.space2) {
+      ForEach(details, id: \.self) { Text($0) }
+    }
+    return Button {
+      openRun(run)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+        Image(systemName: "wrench.adjustable").font(.caption2)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            if !details.isEmpty { metrics }
+            Text(title)
+          }.fixedSize()
+          if details.count > 1 {
+            VStack(alignment: .leading, spacing: 0) {
+              metrics
+              Text(title)
+            }.fixedSize()
+          }
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(details, id: \.self) { Text($0) }
+            Text(title)
+          }.fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+      .padding(.top, 2)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .id(Self.runAnchor(run.id))
+  }
+
   private var closed: Bool { root.resolved == 1 }
   private func change(_ action: String, _ item: Entry) {
     board.action("/comments/" + action, ["id": goal.id, "comment": item.id])
@@ -518,26 +558,7 @@ struct CommentThread: View {
                 SavedAttachmentStrip(api: board.api, items: attachments)
               }
               if let run = runs[item.id] {
-                let parts: [String] = {
-                  var list: [String] = []
-                  if run.callCount > 0 { list.append(tr("%@ 次调用", run.callCount)) }
-                  if let elapsed = run.elapsedText { list.append(elapsed) }
-                  list.append(tr("查看执行"))
-                  return list
-                }()
-                NavigationLink(
-                  value: Screen.goal(
-                    goal.id, project: goal.project, turnId: run.id, showTools: run.callCount > 0)
-                ) {
-                  HStack(spacing: Deernova.space2) {
-                    Image(systemName: "wrench.adjustable").font(.caption2)
-                    ForEach(parts, id: \.self) { part in
-                      Text(part)
-                    }
-                  }
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-                  .padding(.top, 2)
-                }
+                runButton(run)
               }
               Group {
                 if item.delivery == "failed" {

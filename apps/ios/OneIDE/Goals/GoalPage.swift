@@ -57,7 +57,7 @@ struct GoalPage: View {
   let goal: Goal
   let data: Snapshot
   let thread: String?
-  let openTurn: (String) -> Void
+  let openTurn: (String, Bool) -> Void
   var onDeleted: () -> Void = {}
 
   @Environment(\.dismiss) private var dismiss
@@ -81,6 +81,9 @@ struct GoalPage: View {
   @State private var readingAnchor: String?
   @State private var historyPosition: String?
   @State private var historyOrigin: (turnID: String, dayID: String)?
+  @State private var discussionOrigin: (rootID: String, runID: String)?
+  @State private var returningToDiscussion = false
+  @State private var showResolved = false
   @State private var replying = ""
   @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
@@ -90,7 +93,7 @@ struct GoalPage: View {
 
   init(
     board: Board, goal: Goal, data: Snapshot, thread: String?, initialTools: Bool = false,
-    openTurn: @escaping (String) -> Void,
+    openTurn: @escaping (String, Bool) -> Void,
     onDeleted: @escaping () -> Void = {}
   ) {
     self.board = board
@@ -177,12 +180,8 @@ struct GoalPage: View {
     if !goal.hasSession { return tr("发送并启动 %@", goal.label) }
     return goal.isResting ? tr("发给 %@ 并恢复", goal.label) : tr("发给 %@", goal.label)
   }
-  private var showComposer: Bool {
-    guard !goal.isArchived else { return false }
+  private var showingComments: Bool {
     return thread == nil ? section == .comments : turnSection == .comments
-  }
-  private var showArchivedBanner: Bool {
-    goal.isArchived && (thread == nil ? section == .comments : turnSection == .comments)
   }
   private var nextReminderTime: String? {
     guard goal.isActive, goal.busy != true, goal.minutes > 0, let next = goal.next, next > 0
@@ -265,6 +264,22 @@ struct GoalPage: View {
         }
         .scrollPosition(id: $historyPosition, anchor: .top)
         .task {
+          // The discussion may have moved, and the run may now be attached to a reply.
+          if let discussionOrigin {
+            guard showingComments else { return }
+            if index.closed.contains(where: { $0.id == discussionOrigin.rootID }) {
+              showResolved = true
+              proxy.scrollTo("resolved-discussions", anchor: .top)
+            } else if index.open.contains(where: { $0.id == discussionOrigin.rootID }) {
+              // Materialize the lazy row before targeting a button inside it.
+              proxy.scrollTo(discussionOrigin.rootID, anchor: .center)
+            } else {
+              self.discussionOrigin = nil
+              return
+            }
+            returningToDiscussion = true
+            return
+          }
           // A time zone change can move the open turn into a collapsed day.
           if let historyOrigin {
             self.historyOrigin = nil
@@ -315,6 +330,13 @@ struct GoalPage: View {
         if section != .turns {
           historyPosition = nil
           readingDays.removeAll()
+        }
+      }
+      .onChange(of: showingComments) { _, visible in
+        if !visible {
+          showResolved = false
+          discussionOrigin = nil
+          returningToDiscussion = false
         }
       }
       .scrollDismissesKeyboard(.interactively)
@@ -450,7 +472,7 @@ struct GoalPage: View {
       }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
-      if showComposer {
+      if showingComments && !goal.isArchived {
         @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft?.id ?? activeReply)
         CommentComposer(
           board: board,
@@ -475,7 +497,7 @@ struct GoalPage: View {
           recipient: recipient,
           focusTick: focusTick
         )
-      } else if showArchivedBanner {
+      } else if showingComments {
         let notice = tr("已归档目标为只读，取消归档后可继续讨论")
         HStack(spacing: Deernova.space2) {
           ViewThatFits(in: .horizontal) {
@@ -631,7 +653,7 @@ struct GoalPage: View {
         openSource: { turnID, anchor in
           readingAnchor = nil
           sourceAnchor = anchor
-          openTurn(turnID)
+          openTurn(turnID, false)
         }
       ) { target in
         let draft = commentDrafts.draft(for: target)
@@ -827,7 +849,7 @@ struct GoalPage: View {
               // A reused row can outlive the group that created its action.
               let date = Date(timeIntervalSince1970: item.timestamp)
               historyOrigin = (item.id, DayGroup.key(for: date, in: today.calendar))
-              openTurn(item.id)
+              openTurn(item.id, false)
             }
             if item.id != group.turns.last?.id { Divider() }
           }
@@ -841,12 +863,13 @@ struct GoalPage: View {
   {
     let byComment = turnsByComment(goalTurns)
     if !index.closed.isEmpty {
-      DisclosureGroup(tr("已解决 %@", index.closed.count)) {
+      DisclosureGroup(tr("已解决 %@", index.closed.count), isExpanded: $showResolved) {
         ForEach(index.closed) { item in
           discussion(item, index: index, byComment: byComment)
           if item.id != index.closed.last?.id { Divider() }
         }
       }
+      .id("resolved-discussions")
       .font(.footnote).foregroundStyle(.inkSecondary)
       .padding(.vertical, Deernova.space2)
       Divider()
@@ -869,6 +892,10 @@ struct GoalPage: View {
     CommentThread(
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
+      openRun: { run in
+        discussionOrigin = (item.id, run.id)
+        openTurn(run.id, run.callCount > 0)
+      },
       reveal: { target in
         if target.kind == "keyResult" {
           expandedOKRKeys.insert(target.key)
@@ -887,6 +914,13 @@ struct GoalPage: View {
         focusTick += 1
       }
     )
+    .task(id: returningToDiscussion) {
+      guard returningToDiscussion, let discussionOrigin, discussionOrigin.rootID == item.id
+      else { return }
+      returningToDiscussion = false
+      self.discussionOrigin = nil
+      scrollTarget = CommentThread.runAnchor(discussionOrigin.runID)
+    }
   }
 
   // A reply inherits the snapshot on its original discussion, even after resolution.

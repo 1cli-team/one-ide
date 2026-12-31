@@ -894,7 +894,7 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("创建项目", true));
     await control("这个项目还没有目标");
     const created = join(root, folder, draft);
-    await checkPhoneProject(created);
+    const createdID = await checkPhoneProject(created);
     const other = join(nextRoot, folder, draft);
     assert.ok(!existsSync(other), "Project also created in the old share");
     console.log("Android kept the draft on Back and created the project in the reselected subfolder");
@@ -1005,7 +1005,9 @@ async function pairFromCamera(exchange, lanAddress) {
     back();
     await draftWorkspace(selected);
     assert.ok(existsSync(selected), "Missing new workspace folder");
-    assert.equal((await request("/state?overview=1")).goals.length, 0, "Folder saved the goal");
+    // Desktop /state is scoped to one project. /usage lists every goal,
+    // including drafts with zero turns, across both same-name projects.
+    assert.deepEqual(await request("/usage"), [], "Folder saved the goal");
     console.log("Android reopened the selected workspace and kept the folder and goal draft on Back");
 
     await request("/mobile/stop", {});
@@ -1023,7 +1025,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await draftWorkspace(selected, { ...revised, notice: offlineAccess });
     await request("/mobile/start", { path: address });
     await draftWorkspace(selected, revised);
-    assert.equal((await request("/state?overview=1")).goals.length, 0, "Reconnect submitted the draft");
+    assert.deepEqual(await request("/usage"), [], "Reconnect submitted the draft");
     console.log("Android paused goal submission and workspace selection until reconnect without auto-saving");
     await backgroundApp();
     await delaySnapshot(async () => {
@@ -1031,19 +1033,17 @@ async function pairFromCamera(exchange, lanAddress) {
       await draftWorkspace(selected, { ...revised, notice: checkingAccess });
     });
     await draftWorkspace(selected, revised);
-    assert.equal((await request("/state?overview=1")).goals.length, 0, "Resume submitted the draft");
+    assert.deepEqual(await request("/usage"), [], "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
     // The long goal sheet should keep Save reachable without scrolling.
     tap(await control("保存目标", true));
-    const returnToList = await control("返回列表", true);
-    // The desktop last opened the other same-name project. Read the one
-    // selected on the phone, and count submissions across both projects.
-    const overview = await request("/state?overview=1");
-    const project = overview.projects.find((p) => p.path === created);
-    assert.ok(project, "Missing phone-created project");
-    assert.deepEqual(overview.goals.map((g) => g.project), [project.id]);
-    const saved = await request("/state?project=" + project.id);
+    tap(await control("返回列表", true));
+    const usage = await request("/usage");
+    assert.deepEqual(usage.map((g) => g.project), [createdID]);
+    const saved = await request("/state?project=" + createdID);
+    assert.equal(saved.project, createdID);
     const [goal] = saved.goals;
+    assert.equal(goal.id, usage[0].id);
     assert.equal(goal.title, revised.title);
     assert.equal(goal.prompt, revised.prompt);
     assert.equal(goal.execution.cwd, selected);
@@ -1051,7 +1051,6 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(goal.next, 0);
     assert.deepEqual(saved.turns, []);
     console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
-    tap(returnToList);
     tap(await control("产物与目录", true));
     await appText(notes, true);
     back();
@@ -1077,7 +1076,7 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(notes),
     );
     await checkSavedComputer(preview, address);
-    assert.deepEqual((await request("/state?overview=1")).goals.map((g) => g.id), [goal.id]);
+    assert.deepEqual(await request("/usage"), usage, "Revocation changed the saved goal list");
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
@@ -1515,6 +1514,7 @@ async function checkPhoneProject(path, ...existing) {
   const { projects } = await request("/state");
   assert.deepEqual(projects.map((p) => p.path), [path, ...existing]);
   assert.ok(existsSync(join(path, "one.manifest.toml")), "Missing phone-created workspace");
+  return projects[0].id;
 }
 async function waitFor(predicate, path = "/state") {
   for (let i = 0; i < 100; i++) {

@@ -219,7 +219,7 @@ function TurnCitation({ quoted, board }: { quoted: OkrTarget; board: Goal["okr"]
 				<Icon name="chevron-right" />
 			</button>
 			{reading && (
-				<Sheet title={tr("核对评论引用")} close={() => setReading(false)}>
+				<Sheet title={tr("核对评论引用")} focusTitle close={() => setReading(false)}>
 					<dl className="turnCitation">
 						<dt>
 							{previous ? tr("上次摘要") : tr("当前值")}

@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
 import {
 	api,
+	ApiError,
 	fetchProjectFileBlob,
 	projectFileMediaUrl,
 	type GoalArtifact,
@@ -344,7 +345,7 @@ export function FilePreview({
 }: {
 	project: Project;
 	target: PreviewTarget;
-	onClose: () => void;
+	onClose: (missing: boolean) => void;
 	onNavigate?: (dir: -1 | 1) => void;
 	hasPrev?: boolean;
 	hasNext?: boolean;
@@ -373,7 +374,9 @@ export function FilePreview({
 
 	// On a phone, the desktop may have changed the file since the last
 	// preview. Wait for this opening's metadata before exposing cached data.
-	const checkingFile = phone && !metaQuery.isFetchedAfterMount;
+	const checkingFile =
+		(phone && !metaQuery.isFetchedAfterMount) || (metaQuery.isError && metaQuery.isFetching);
+	const missing = metaQuery.error instanceof ApiError && metaQuery.error.status === 404;
 	const meta = checkingFile || metaQuery.isError ? undefined : metaQuery.data;
 	const kind = meta?.kind ?? target.artifact?.kind ?? "file";
 	const isMedia = kind === "audio" || kind === "video";
@@ -596,6 +599,9 @@ export function FilePreview({
 			return (
 				<div className="previewEmpty">
 					<Problem error={metaQuery.error} />
+					{missing && (
+						<p className="muted">{tr("将文件放回原位置后重试，或关闭预览查看最新目录。")}</p>
+					)}
 					<Button type="button" className="secondary" onClick={() => void metaQuery.refetch()}>
 						{tr("重试")}
 					</Button>
@@ -793,7 +799,7 @@ export function FilePreview({
 			open={open}
 			onOpenChange={setOpen}
 			onOpenChangeComplete={(visible) => {
-				if (!visible) onClose();
+				if (!visible) onClose(missing);
 			}}
 		>
 			<Dialog.Portal>
@@ -852,7 +858,7 @@ export function FilePreview({
 							<Action
 								name="download"
 								label={tr("下载文件")}
-								disabled={phone && !meta}
+								disabled={!meta}
 								run={() => void downloadFile()}
 							/>
 							<Tip label={tr("关闭")}>
@@ -884,7 +890,7 @@ export function FilePreview({
 											className="okrSource"
 											onClick={() => {
 												const turn = target.artifact!.turn;
-												onClose();
+												onClose(missing);
 												onJumpTurn(turn);
 											}}
 										>

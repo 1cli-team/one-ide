@@ -206,6 +206,15 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
 		signal,
 	});
 }
+export class ApiError extends Error {
+	readonly status: number;
+
+	constructor(status: number, message: string) {
+		super(message);
+		this.status = status;
+	}
+}
+
 export async function api<T = { id: string }>(
 	path: string,
 	body?: unknown,
@@ -218,11 +227,11 @@ export async function api<T = { id: string }>(
 		try {
 			data = JSON.parse(raw);
 		} catch {
-			if (!res.ok) throw Error(raw.trim() || "操作失败");
+			if (!res.ok) throw new ApiError(res.status, raw.trim() || "操作失败");
 			throw Error("操作失败");
 		}
 	}
-	if (!res.ok) throw Error(data?.error || "操作失败");
+	if (!res.ok) throw new ApiError(res.status, data?.error || "操作失败");
 	if (
 		body &&
 		path !== "/agents/options" &&

@@ -580,7 +580,13 @@ export function Structure({
 				<FilePreview
 					project={project}
 					target={preview}
-					onClose={() => setPreview(undefined)}
+					onClose={(missing) => {
+						setPreview(undefined);
+						if (missing) {
+							const parent = preview.path.split("/").slice(0, -1).join("/");
+							void client.invalidateQueries({ queryKey: ["tree", id, parent], exact: true });
+						}
+					}}
 					hasPrev={previewIndex > 0}
 					hasNext={previewIndex >= 0 && previewIndex < allArtifacts.length - 1}
 					onNavigate={

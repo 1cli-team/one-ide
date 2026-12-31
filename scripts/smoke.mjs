@@ -14,6 +14,7 @@ import {
   realpathSync,
   readFileSync,
   readdirSync,
+  renameSync,
   writeFileSync,
   existsSync,
   rmSync,
@@ -29,6 +30,7 @@ import english from "../shared/en.json" with { type: "json" };
 import desktop from "../apps/desktop/src-tauri/tauri.conf.json" with { type: "json" };
 import { attachmentForm, streamForm } from "../apps/desktop/src/uploads.ts";
 
+const previewName = "说明 + #1.txt";
 let count = 0;
 function passed(name) {
   console.log(`${++count}. ${name}`);
@@ -944,7 +946,6 @@ async function pairFromCamera(exchange, lanAddress) {
     // its full path, then verify the project that actually opened.
     mkdirSync(other);
     writeFileSync(join(other, "desktop-only.txt"), "Desktop project\n");
-    const previewName = "说明 + #1.txt";
     const desktopText = "Desktop file";
     const phoneText = "Phone file";
     const revisedText = "Revised desktop file";
@@ -1044,6 +1045,46 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkPreview(created, phoneText, revisedText);
     console.log("Android previewed distinct contents for the same filename in two same-name projects");
     console.log("Android showed the full project path and manifest after folder access was removed");
+
+    // The file list is still open when the desktop renames the file. Try
+    // both ways out of the missing preview without re-granting the share.
+    const originalFile = join(created, previewName);
+    const movedName = "Renamed + #2.txt";
+    const movedFile = join(created, movedName);
+    async function openMissingPreview(previous) {
+      const row = await appText(previewName, true);
+      renameSync(originalFile, movedFile);
+      tap(row);
+      return waitForControl(
+        "missing file offered Retry without exposing cached content",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + english.messages["重试"] + '"') &&
+          node.includes('clickable="true"') &&
+          tree.includes(english.messages["文件不存在"]) &&
+          controlEnabled(tree, english.messages["下载文件"], false) &&
+          !tree.includes(english.messages["复制内容"]) &&
+          !tree.includes(previous),
+        { stable: true },
+      );
+    }
+    const retryFile = await openMissingPreview(phoneText);
+    const restoredText = "Restored file";
+    writeFileSync(movedFile, restoredText);
+    renameSync(movedFile, originalFile);
+    tap(retryFile);
+    await checkPreview(created, restoredText, phoneText);
+    await openMissingPreview(restoredText);
+    back();
+    await waitForControl(
+      "Back refreshed the renamed file in the same project",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes(created) &&
+        tree.includes(movedName) &&
+        !tree.includes(previewName),
+    );
+    console.log("Android retried a restored preview and refreshed the renamed file on Back");
     back();
 
     // An open project has its own workspace picker. Creating a folder in it
@@ -1947,6 +1988,24 @@ try {
     ),
   );
   await assert.rejects(request("/projects/tree?project=" + project + "&path=.."));
+  const nestedFile = join(path, "apps", "docs", previewName);
+  const fileQuery =
+    "/projects/file?project=" + project + "&path=" + encodeURIComponent("apps/docs/" + previewName);
+  const readNote = async () => {
+    const result = await androidRequest(fileQuery);
+    assert.equal(result.status, 200);
+    return result.data;
+  };
+  writeFileSync(nestedFile, "First version");
+  assert.equal(await readNote(), "First version");
+  renameSync(nestedFile, nestedFile + ".moved");
+  assert.equal((await androidRequest(fileQuery + "&meta=1")).status, 404);
+  assert.equal((await androidRequest(fileQuery)).status, 404);
+  writeFileSync(nestedFile + ".moved", "Restored version");
+  renameSync(nestedFile + ".moved", nestedFile);
+  assert.equal((await phoneAPI(fileQuery + "&meta=1")).name, previewName);
+  assert.equal(await readNote(), "Restored version");
+  console.log("Android received 404 for the moved file and read the restored version in the nested folder");
   appendFileSync(
     join(path, "mise.toml"),
     `\n[tasks.dev]\nrun = 'echo workspace-ready && "${process.execPath}" -e "setTimeout(()=>{},25000)"'\n`,

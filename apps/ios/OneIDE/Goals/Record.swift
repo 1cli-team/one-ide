@@ -451,6 +451,7 @@ struct CommentThread: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(([tr("第 %@ 轮", run.turn)] + details + [title]).joined(separator: " "))
     .id(Self.runAnchor(run.id))
   }
 

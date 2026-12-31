@@ -680,6 +680,7 @@ export function Comments({
 											type="button"
 											className="commentRun"
 											id={"comment-run-" + run.id}
+											aria-label={[tr("第 %@ 轮", run.turn), ...runParts].join(" ")}
 											onClick={() =>
 												view(
 													run.id,

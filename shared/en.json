@@ -552,7 +552,7 @@
     "取消扫描": "Stop scanning",
     "扫码连接电脑": "Scan to connect",
     "返回扫码": "Back to scanner",
-    "提交后按返回键，配对会在后台继续。": "If you press Back after submitting, pairing continues in the background.",
+    "正在等待电脑回复。按返回键后，配对会在后台继续。": "Waiting for your computer. If you press Back, pairing continues in the background.",
     "连接设置与帮助": "Connection settings and help",
     "设备名称": "Device name",
     "如何连接": "How to connect",

@@ -506,6 +506,7 @@ async function pairFromCamera(exchange, lanAddress) {
       node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
     );
   }
+  const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
   const resumeApp = () =>
     shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
   async function showInvitation(png, framing = "normal") {
@@ -515,6 +516,7 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const cameraDenied = "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。";
   const invalidInvitation = "配对信息已失效，请使用电脑上的最新配对码或重新生成。";
+  const pairingPending = english.messages["正在等待电脑回复。按返回键后，配对会在后台继续。"];
   async function scanInvitation(png, { allowCamera = false, cancelFrom } = {}) {
     if (cancelFrom) await showInvitation(png, "partial");
     tap(await control("扫码连接电脑"));
@@ -549,6 +551,7 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('package="' + pkg + '"') &&
           node.includes('="' + scan + '"') &&
           node.includes('enabled="true"') &&
+          !tree.includes(pairingPending) &&
           !tree.includes(english.messages[cameraDenied]) &&
           !tree.includes(english.messages[invalidInvitation]),
         { stable: true },
@@ -561,6 +564,8 @@ async function pairFromCamera(exchange, lanAddress) {
       }
       await showInvitation(png, "close");
       console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
+      // For deliberate cancellations the caller controls when to rescan.
+      if (cancelFrom) return retry;
       tap(retry);
       return;
     }
@@ -590,10 +595,21 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(appName() + " " + hostedVersion());
     await checkPairingID(device);
   }
-  async function checkNewPairing(device) {
+  async function checkNewPairing({ existing, background = false } = {}) {
+    // Check the desktop before resuming the phone. Reopening must not be
+    // required to submit an invitation or to finish the desktop pairing.
+    const { devices, address } = await waitFor((s) => !s.inviting, "/mobile");
+    assert.equal(devices.length, existing ? 2 : 1);
+    const device = devices.find((d) => d.id !== existing?.id);
+    if (existing) {
+      assert.ok(devices.some((d) => d.id === existing.id));
+      assert.notEqual(device.pairingRef, existing.pairingRef);
+    }
     assert.equal(device.name, "Android");
     assert.equal(device.root, "");
     assert.equal(device.commands, 0);
+    if (background) resumeApp();
+    await control("设置");
     // Verify the identity on the welcome page before looking in settings.
     await appText(appName());
     await appText(hostedVersion());
@@ -601,6 +617,17 @@ async function pairFromCamera(exchange, lanAddress) {
     await openPhoneAccess(device);
     await control("未授权项目目录");
     await control("未授权运行命令和查看日志");
+    if (background) {
+      shell("am", "force-stop", pkg);
+      start();
+      await waitingForFolder();
+      await checkPairingID(device);
+      const restored = await request("/mobile");
+      assert.equal(restored.inviting, false);
+      const ids = (list) => list.map((d) => d.id).sort();
+      assert.deepEqual(ids(restored.devices), ids(devices));
+    }
+    return { device, address };
   }
   const waitingForFolder = () => control("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。");
   async function checkWelcomeFolder(device, root) {
@@ -727,9 +754,11 @@ async function pairFromCamera(exchange, lanAddress) {
     await waitForEntry("ready");
   }
 
-  async function backDuringPairing() {
+  async function backDuringPairing(scanButton) {
     await delayDesktop(async () => {
-      shell("input", "keyevent", "KEYCODE_ENTER");
+      if (scanButton) tap(scanButton);
+      else shell("input", "keyevent", "KEYCODE_ENTER");
+      const otherMethod = english.messages[scanButton ? "粘贴配对信息" : "返回扫码"];
       await waitForControl(
         "submitted pairing with a locked device name",
         (node, tree) =>
@@ -737,23 +766,11 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('class="android.widget.EditText"') &&
           node.includes('text="Android"') &&
           node.includes('enabled="false"') &&
-          tree.includes(english.messages["提交后按返回键，配对会在后台继续。"]) &&
-          controlEnabled(tree, english.messages["返回扫码"], false),
+          tree.includes(pairingPending) &&
+          controlEnabled(tree, otherMethod, false),
       );
       await backgroundApp("KEYCODE_BACK");
     });
-  }
-
-  async function checkManualPairing(preview) {
-    await control("设置");
-    const { devices, inviting } = await request("/mobile");
-    assert.equal(inviting, false);
-    assert.equal(devices.length, 2);
-    assert.ok(devices.some((d) => d.id === preview.id));
-    const debug = devices.find((d) => d.id !== preview.id);
-    assert.notEqual(debug.pairingRef, preview.pairingRef);
-    await checkNewPairing(debug);
-    return debug;
   }
 
   adb("start-server");
@@ -803,7 +820,6 @@ async function pairFromCamera(exchange, lanAddress) {
     const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
     assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
     console.log("Android emulator booted and non-debuggable preview APK installed");
-    const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
     start();
     await appText("One IDE Preview");
     await appText(hostedVersion());
@@ -847,22 +863,20 @@ async function pairFromCamera(exchange, lanAddress) {
     await control(invalidInvitation);
     const unused = await request("/mobile");
     assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
-    await scanInvitation(replacementImage, { cancelFrom: "desktop" });
+    const cancelledScan = await scanInvitation(replacementImage, { cancelFrom: "desktop" });
+    await backDuringPairing(cancelledScan);
+    resumeApp();
     await control(invalidInvitation);
     const cancelled = await request("/mobile");
     assert.ok(!cancelled.inviting && cancelled.devices.length === 0, "Cancelled QR paired a device");
     console.log("Android rejected the QR cancelled on the desktop during framing");
+    console.log("Android returned from Back after scanning the cancelled QR with no paired device");
     const { png: freshImage } = await request("/mobile/invite", {});
-    await scanInvitation(freshImage, { cancelFrom: "phone" });
-    await control("设置");
-    const { devices, address, inviting } = await request("/mobile");
-    assert.equal(inviting, false);
-    assert.equal(devices.length, 1);
+    const validScan = await scanInvitation(freshImage, { cancelFrom: "phone" });
+    await backDuringPairing(validScan);
+    const { device: preview, address } = await checkNewPairing({ background: true });
     console.log("Android kept the fresh invitation on Back and paired exactly once on rescan");
-    const [preview] = devices;
-    await checkNewPairing(preview);
-    back();
-    await waitingForFolder();
+    console.log("Android paired in the background after scanning and retained the same ID on resume and cold start");
     const root = join(work, "手机项目 + #1");
     const prefix = "Demo workspace with a long shared folder name";
     const folder = prefix + " B";
@@ -966,7 +980,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await enterInvitation(retryField, (await request("/mobile/invite", {})).code);
     console.log("Android cleared the previous error and enabled Connect before submitting the new code");
     shell("input", "keyevent", "KEYCODE_ENTER");
-    const debug = await checkManualPairing(preview);
+    const { device: debug } = await checkNewPairing({ existing: preview });
     console.log("Android accepted a fresh code on the same manual pairing form with a separate ID and no grants");
     await request("/mobile/access", { id: debug.id, root, commands: true });
     await checkGrantedFolder(root);
@@ -1019,23 +1033,10 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android reopened manual pairing with Connect disabled and the unsubmitted invitation still active");
     await enterInvitation(reopenedField, code);
     await backDuringPairing();
-    // Observe the desktop result before bringing the phone back. Resume must
-    // restore this pairing, not submit the invitation a second time.
-    const joined = await waitFor((s) => !s.inviting, "/mobile");
-    assert.equal(joined.devices.length, 2);
-    const added = joined.devices.find((d) => d.id !== preview.id);
-    assert.ok(added && joined.devices.some((d) => d.id === preview.id));
-    resumeApp();
-    const replacement = await checkManualPairing(preview);
-    assert.equal(replacement.id, added.id);
+    const { device: replacement } = await checkNewPairing({ existing: preview, background: true });
     assert.notEqual(replacement.id, debug.id);
     assert.notEqual(replacement.pairingRef, debug.pairingRef);
     console.log("Android kept one new pairing through Back while awaiting the desktop and resumed the same ID");
-    shell("am", "force-stop", pkg);
-    start();
-    await waitingForFolder();
-    await checkPairingID(replacement);
-    assert.equal((await request("/mobile")).devices.length, 2);
     console.log("Android restored the background pairing ID on a cold start without another device");
     console.log("Manual pairing after removal reused the same code once with a new ID and no previous permissions");
 

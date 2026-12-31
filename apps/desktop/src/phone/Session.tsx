@@ -84,6 +84,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 	const [name, setName] = useState("Android");
 	const [paste, setPaste] = useState(false);
 	const [code, setCode] = useState("");
+	const [waitingForComputer, setWaitingForComputer] = useState(false);
 	const [error, setError] = useState<unknown>();
 	useEffect(() => {
 		send<Computer | undefined>({ action: "restore" }).then(
@@ -115,6 +116,8 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				: await send<string>({ action: "scan", prompt: tr("对准电脑上的配对二维码") });
 			if (!invitation) return;
 			setCode("");
+			// Back still cancels the viewfinder until it returns an invitation.
+			setWaitingForComputer(true);
 			return send<Computer>({ action: "pair", name: name.trim() || "Android", code: invitation });
 		},
 		onSuccess: (paired) => {
@@ -123,6 +126,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				setComputer(paired);
 			}
 		},
+		onSettled: () => setWaitingForComputer(false),
 	});
 	const { reset, isPending } = pair;
 	const missingCode = paste && !code.trim();
@@ -213,8 +217,8 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 							{paste ? tr("返回扫码") : tr("粘贴配对信息")}
 						</button>
 						<Problem error={pair.error || error} />
-						{isPending ? (
-							<small role="status">{tr("提交后按返回键，配对会在后台继续。")}</small>
+						{waitingForComputer ? (
+							<small role="status">{tr("正在等待电脑回复。按返回键后，配对会在后台继续。")}</small>
 						) : (
 							<small>
 								{tr(

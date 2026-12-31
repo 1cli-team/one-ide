@@ -135,11 +135,14 @@ function prepareAndroid() {
         return root;
       }
 
-      static String readWindowCode(Robot screen, BufferedReader in) throws Exception {
+      static String readWindowCode(Robot screen, BufferedReader in, String port) throws Exception {
         String[] rect = in.readLine().split(" ");
         var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
                                    Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
-        return new QRCodeReader().decode(bitmap(screen.createScreenCapture(bounds))).getText();
+        String code = new QRCodeReader().decode(bitmap(screen.createScreenCapture(bounds))).getText();
+        if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
+          throw new AssertionError("Rendered code did not identify the temporary listener");
+        return code;
       }
 
       // Keep this client alive across the desktop restart. Never emit the pixels,
@@ -149,11 +152,20 @@ function prepareAndroid() {
         in.mark(1);
         if (in.read() != 0xfeff) in.reset();
         var screen = new Robot();
-        String code = readWindowCode(screen, in);
-        if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
-          throw new AssertionError("Rendered code did not identify the temporary listener");
+        String cancelled = readWindowCode(screen, in, port);
         out.println("decoded");
-        if (!code.equals(readWindowCode(screen, in)))
+        if (!"cancelled".equals(in.readLine())) throw new EOFException("Missing desktop cancellation");
+        try {
+          Desktop.pair(cancelled, "Android");
+          throw new AssertionError("Windows accepted a cancelled invitation");
+        } catch (IOException denied) {
+          if (!"expired".equals(denied.getMessage())) throw denied;
+        }
+        out.println("rejected");
+        String code = readWindowCode(screen, in, port);
+        if (code.equals(cancelled)) throw new AssertionError("Windows displayed the cancelled code again");
+        out.println("decoded");
+        if (!code.equals(readWindowCode(screen, in, port)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
         var saved = Desktop.pair(code, "Android");
         var revocations = new java.util.concurrent.atomic.AtomicInteger();
@@ -460,8 +472,8 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const cameraDenied = "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。";
   const invalidInvitation = "配对信息已失效，请使用电脑上的最新配对码或重新生成。";
-  async function scanInvitation(png, { allowCamera = false, partial = false } = {}) {
-    if (partial) await showInvitation(png, "partial");
+  async function scanInvitation(png, { allowCamera = false, cancelFrom } = {}) {
+    if (cancelFrom) await showInvitation(png, "partial");
     tap(await control("扫码连接电脑"));
     if (allowCamera) {
       tap(await permissionButton("permission_allow_foreground_only_button"));
@@ -477,12 +489,15 @@ async function pairFromCamera(exchange, lanAddress) {
       const tree = readControls();
       if (!tree) continue;
       if (!tree.includes(prompt)) {
-        if (!partial) return;
+        if (!cancelFrom) return;
         visibleSince = undefined;
         continue;
       }
       visibleSince ??= Date.now();
       if (Date.now() - visibleSince < 10_000) continue;
+      // Cancel while the viewfinder is still active. The AVD loads the complete
+      // frame only when the camera reopens, so Back is needed in both cases.
+      if (cancelFrom === "desktop") await request("/mobile/cancel", {});
       back();
       const scan = english.messages["扫码连接电脑"];
       const retry = await waitForControl(
@@ -495,17 +510,18 @@ async function pairFromCamera(exchange, lanAddress) {
           !tree.includes(english.messages[invalidInvitation]),
         { stable: true },
       );
-      if (partial) {
-        const { inviting, devices } = await request("/mobile");
-        assert.ok(inviting && devices.length === 0, "Cancelling must leave the invitation unused");
-        console.log("Android cancelled the partial scan with Back and kept the invitation unused");
+      if (cancelFrom) {
+        const { running, inviting, devices } = await request("/mobile");
+        assert.ok(running && devices.length === 0, "Unexpected listener or device after cancellation");
+        assert.equal(inviting, cancelFrom === "phone");
+        console.log("Android returned from the viewfinder after cancellation on the " + cancelFrom);
       }
       await showInvitation(png, "close");
       console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
       tap(retry);
       return;
     }
-    assert.ok(!partial, "Expected to cancel the partial scan from the Android viewfinder");
+    assert.ok(!cancelFrom, "Expected to cancel the partial scan from the Android viewfinder");
   }
   async function checkUnreachable(message, address) {
     await appText(english.messages[message].replace("%@", address));
@@ -755,12 +771,18 @@ async function pairFromCamera(exchange, lanAddress) {
     await control(invalidInvitation);
     const unused = await request("/mobile");
     assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
-    await scanInvitation(replacementImage, { partial: true });
+    await scanInvitation(replacementImage, { cancelFrom: "desktop" });
+    await control(invalidInvitation);
+    const cancelled = await request("/mobile");
+    assert.ok(!cancelled.inviting && cancelled.devices.length === 0, "Cancelled QR paired a device");
+    console.log("Android rejected the QR cancelled on the desktop during framing");
+    const { png: freshImage } = await request("/mobile/invite", {});
+    await scanInvitation(freshImage, { cancelFrom: "phone" });
     await control("设置");
     const { devices, address, inviting } = await request("/mobile");
     assert.equal(inviting, false);
     assert.equal(devices.length, 1);
-    console.log("Android rejected the old QR and paired exactly once after rescanning the replacement");
+    console.log("Android kept the fresh invitation on Back and paired exactly once on rescan");
     const [preview] = devices;
     await checkNewPairing(preview);
     back();
@@ -1684,6 +1706,13 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $phone.StartInfo.StandardOutputEncoding = [Text.Encoding]::UTF8
       $null = $phone.Start()
       try {
+        if ((Read-PairingCode $phone (Wait-PairingImage)) -ne 'decoded') { throw 'Cannot read the code before cancellation' }
+        (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control 'Pair phone'
+        $phone.StandardInput.WriteLine('cancelled')
+        if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected the cancelled code to fail' }
+        Write-Output 'Windows rejected the decoded QR after Cancel pairing and before issuing another code'
+        (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
         $large = Wait-PairingImage -enlarged
@@ -1771,9 +1800,6 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       (Wait-Control 'Generate new pairing code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Scan with One IDE on your phone'
       Scan-Invitation ([Console]::ReadLine())
-      (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control 'Cancel pairing').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control 'Pair phone'
       (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Turn on'
       (Wait-Control 'Connection options').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -1975,9 +2001,8 @@ try {
     assert.equal(changed.devices.length, 0);
     console.log("Confirmed port change retired the emulator pairing before pairing again");
   }
-  const previousInvitation = await request("/mobile/invite", {});
-  const invitation = await request("/mobile/invite", {});
-  const [, , , , pin, code] = invitation.code.split(":");
+  const pendingInvitation = await request("/mobile/invite", {});
+  const [, , , , pin, pendingCode] = pendingInvitation.code.split(":");
   const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
   const identity = storage.prepare("SELECT identity FROM mobile_listener").get().identity;
   storage.close();
@@ -2010,8 +2035,8 @@ try {
       req.on("error", reject);
       const payload = body ? JSON.stringify(body) : undefined;
       if (!beforeBody) return req.end(payload);
-      // The desktop sends Continue when it has accepted the phone and starts
-      // reading the action. Change the grant at that point without a timed race.
+      // Continue means the desktop is ready for the body. Change the invitation
+      // or grant at that point without a timed race.
       req.setHeader("Expect", "100-continue");
       req.setHeader("Content-Length", Buffer.byteLength(payload));
       req.once("continue", () => {
@@ -2020,6 +2045,15 @@ try {
       req.flushHeaders();
     });
   }
+  const interruptedPair = await phone("/pair", null, { code: pendingCode, name: "Android" }, () =>
+    request("/mobile/cancel", {}),
+  );
+  assert.equal(interruptedPair.status, 401);
+  const afterCancel = await request("/mobile");
+  assert.ok(afterCancel.running && !afterCancel.inviting && afterCancel.devices.length === 0);
+  console.log("Desktop cancellation during pairing returned 401 and left the listener ready");
+  const previousInvitation = await request("/mobile/invite", {});
+  const invitation = await request("/mobile/invite", {});
   const superseded = await phone("/pair", null, {
     code: previousInvitation.code.split(":").at(-1),
     name: "Android",
@@ -2033,6 +2067,7 @@ try {
     }
     return JSON.parse(await exchange(JSON.stringify({ path, body: JSON.stringify(body) })));
   };
+  const code = invitation.code.split(":").at(-1);
   assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
   assert.equal((await phone("/state", token)).status, 401);
   assert.equal((await androidRequest("/projects/run", {})).status, 403);

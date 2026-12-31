@@ -362,16 +362,33 @@ function PairedDevice({
 
 export function MobileSettings({ open, active }: { open: boolean; active: boolean }) {
 	const [invite, setInvite] = useState<Invitation>();
+	const [checkingInvite, setCheckingInvite] = useState(false);
 	const wantsInvite = useRef(false);
 	const status = useQuery({
 		queryKey: ["mobile"],
 		enabled: open && (active || !!invite),
-		queryFn: () => api<Status>("/mobile"),
+		queryFn: ({ signal }) => api<Status>("/mobile", undefined, signal),
 		refetchInterval: (query) => {
 			if (invite || query.state.data?.retrying) return 1500;
 			return query.state.data?.running ? 5000 : false;
 		},
 	});
+	const { refetch } = status;
+	useLayoutEffect(() => {
+		// A phone can finish pairing between polls while a different tab is open.
+		if (!open || !active || !wantsInvite.current) {
+			setCheckingInvite(false);
+			return;
+		}
+		let current = true;
+		setCheckingInvite(true);
+		void refetch().then(() => {
+			if (current) setCheckingInvite(false);
+		});
+		return () => {
+			current = false;
+		};
+	}, [open, active, refetch]);
 	const data = status.data;
 	const host = data?.address.split(":")[0] ?? "";
 	const adapters = data?.adapters?.[host]?.join(", ");
@@ -387,14 +404,14 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 			return pair && wantsInvite.current ? api<Invitation>("/mobile/invite", {}) : null;
 		},
 		onError: async (_, action) => {
-			const { data } = await status.refetch();
+			const { data } = await refetch();
 			// The live listener status owns the error until the address returns.
 			if (requestsInvite(action) && data?.retrying) manage.reset();
 		},
 		onSuccess: async (result) => {
 			if (result && !wantsInvite.current) return;
 			if (!result) wantsInvite.current = false;
-			await status.refetch();
+			await refetch();
 			setInvite(wantsInvite.current && result ? result : undefined);
 		},
 	});
@@ -419,6 +436,8 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 			mutate("cancel");
 		};
 	}, [open, mutate]);
+	const pairingBusy = manage.isPending || checkingInvite;
+	const showInvite = open && active && !pairingBusy && status.isSuccess && data?.inviting;
 	return (
 		<div>
 			<div className="mobileConfig">
@@ -445,11 +464,7 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 							)}
 						</div>
 						{data.running && (
-							<button
-								className="primary"
-								disabled={manage.isPending}
-								onClick={() => start("invite")}
-							>
+							<button className="primary" disabled={pairingBusy} onClick={() => start("invite")}>
 								{invite && data.inviting ? tr("生成新配对码") : tr("配对手机")}
 							</button>
 						)}
@@ -463,7 +478,7 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 							data={data}
 							busy={manage.isPending}
 							start={start}
-							refresh={() => void status.refetch()}
+							refresh={() => void refetch()}
 						/>
 					)
 				)}
@@ -485,12 +500,13 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 				{data?.problem && !data.retrying && (
 					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
-				{open && invite && data?.inviting && !manage.isPending && (
+				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
+				{showInvite && invite && (
 					<PairingInvite key={manage.submittedAt} invite={invite} cancel={() => mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((device) => (
-					<PairedDevice key={device.id} device={device} refresh={() => status.refetch()} />
+					<PairedDevice key={device.id} device={device} refresh={() => refetch()} />
 				))}
 				<Problem error={status.error || manage.error || data?.problem} />
 			</div>

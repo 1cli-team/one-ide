@@ -154,6 +154,34 @@ function prepareAndroid() {
         }
       }
 
+      static String newPhoneID(Desktop desktop, JSONObject saved) throws Exception {
+        var initial = access(desktop);
+        if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
+          throw new AssertionError("New phone inherited an existing grant");
+        String id = saved.getString("pairingRef");
+        if (!initial.getString("pairingRef").equals(id))
+          throw new AssertionError("Saved Android pairing ID differs from the workspace");
+        return id;
+      }
+
+      static void pairWhileAway(Robot screen, BufferedReader in, PrintWriter out, String port) throws Exception {
+        String code = readWindowCode(screen, in, out, port);
+        out.println("decoded");
+        if (!"away".equals(in.readLine())) throw new EOFException("Expected another settings tab");
+        var saved = Desktop.pair(code, "Android");
+        try (var phone = new Desktop(saved)) {
+          out.println(newPhoneID(phone, saved));
+          if (!"revoke".equals(in.readLine())) throw new EOFException("Expected Windows revocation");
+          for (int i = 0; i < 40; i++) {
+            int status = phone.request("/state", null).getInt("status");
+            if (status == 401) return;
+            if (status != 200) throw new AssertionError("Unexpected phone status " + status);
+            Thread.sleep(250);
+          }
+          throw new AssertionError("Phone paired on another tab still had access");
+        }
+      }
+
       // Keep this client alive across the desktop restart. Never emit the pixels,
       // invitation or token, even when the displayed codes disagree.
       static void scanWindow(String port, BufferedReader in, PrintWriter out) throws Exception {
@@ -186,12 +214,11 @@ function prepareAndroid() {
         var saved = Desktop.pair(code, "Android");
         var revocations = new java.util.concurrent.atomic.AtomicInteger();
         try (var desktop = new Desktop(saved, source -> revocations.incrementAndGet())) {
-          var initial = access(desktop);
-          if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
-            throw new AssertionError("New phone inherited an existing grant");
-          if (!initial.getString("pairingRef").equals(saved.getString("pairingRef")))
-            throw new AssertionError("Saved Android pairing ID differs from the workspace");
-          out.println(saved.getString("pairingRef"));
+          out.println(newPhoneID(desktop, saved));
+          pairWhileAway(screen, in, out, port);
+          if (desktop.request("/state", null).getInt("status") != 200)
+            throw new AssertionError("Revocation affected the previously scanned phone");
+          out.println("retained");
           if (in.readLine() == null) throw new EOFException("Windows did not confirm the shared folder");
           String root = browseShare(desktop, "Project B");
           out.println(root);
@@ -1596,6 +1623,16 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
       $tab.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control $build
     }
+    function Select-AgentsTab {
+      $agents = (Wait-Control 'Local agents').GetCurrentPattern([SelectionItemPattern]::Pattern)
+      $agents.Select()
+      $deadline = [DateTime]::UtcNow.AddSeconds(10)
+      while (!$agents.Current.IsSelected) {
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'Local agents tab did not open' }
+        Start-Sleep -Milliseconds 100
+      }
+      return $agents
+    }
     function Wait-PairingTime([int]$below) {
       $text = [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Text)
       $deadline = [DateTime]::UtcNow.AddSeconds(10)
@@ -1786,6 +1823,31 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       } while ($reply -eq 'recapture')
       return $reply
     }
+    function Revoke-Phone([string]$id) {
+      (Wait-Control "Revoke access for Android (Pairing ID $id)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Check pairing ID $id on the phone"
+      (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+    }
+    function Pair-WhileAway($phone, [string]$previous) {
+      (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      if ((Read-PairingCode $phone (Wait-PairingImage)) -ne 'decoded') { throw 'Cannot read the code before switching away' }
+      $agents = Select-AgentsTab
+      $phone.StandardInput.WriteLine('away')
+      $id = Read-PhoneReply $phone
+      if (!$agents.Current.IsSelected) { throw 'Pairing unexpectedly changed the selected tab' }
+      if ($id -cnotmatch '^[A-Z2-7]{8}$' -or $id -in @($first, $previous)) { throw 'Expected a distinct phone ID' }
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      if (Wait-Control 'Copy pairing details' -probe) { throw 'The used code could still be copied on return' }
+      $null = Wait-Control 'Pair phone'
+      $null = Wait-Control "Choose folder for Android (Pairing ID $id)"
+      $null = Wait-Control $firstRoot
+      Write-Output 'Windows returned from Local agents with the new Android ID, no inherited grants and no copy action for the used code'
+      Revoke-Phone $id
+      $phone.StandardInput.WriteLine('revoke')
+      if ((Read-PhoneReply $phone) -ne 'retained') { throw 'Expected independent revocation' }
+      $null = Wait-Control "Choose folder for Android (Pairing ID $previous)"
+      Write-Output 'Windows revoked only the phone paired on another tab, returning 401 for it and 200 for the previous phone'
+    }
     function Scan-Invitation([int]$port) {
       $phone = [Diagnostics.Process]::new()
       $phone.StartInfo.FileName = 'java'
@@ -1833,8 +1895,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
         $before = Wait-PairingTime 121
         $away = [Diagnostics.Stopwatch]::StartNew()
-        $agents = (Wait-Control 'Local agents').GetCurrentPattern([SelectionItemPattern]::Pattern)
-        $agents.Select()
+        $agents = Select-AgentsTab
         # Stay away for several ticks to distinguish a running countdown from a paused one.
         Start-Sleep -Seconds 5
         if (!$agents.Current.IsSelected) { throw 'Local agents tab did not open' }
@@ -1855,6 +1916,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $null = Wait-Control "Choose folder for $label"
         Write-Output 'Android decoded the same invitation in both Windows QR sizes and pairing dismissed the enlarged view'
         Grant-FirstPhoneCommands
+        Pair-WhileAway $phone $id
         $secondRoot = [Console]::ReadLine()
         if (!$secondRoot) { throw 'Missing temporary folder for the scanned phone' }
         Select-PhoneFolder $label -path $secondRoot
@@ -1893,9 +1955,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $null = Wait-Control "Change folder for Android (Pairing ID $first)"
         $null = Wait-Control $firstRoot
         Write-Output 'Windows removed only the second Android folder and Android read the full manifest and matching byte range'
-        (Wait-Control "Revoke access for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-        $null = Wait-Control "Check pairing ID $id on the phone"
-        (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        Revoke-Phone $id
         if (!$phone.WaitForExit(20000) -or $phone.ExitCode -ne 0) { throw 'Phone did not confirm revocation' }
         Write-Output 'Android detected revocation on the Windows download before polling and signalled it once across file and workspace 401s'
       } finally {

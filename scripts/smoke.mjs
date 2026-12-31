@@ -959,9 +959,10 @@ async function pairFromCamera(exchange, lanAddress) {
     const phoneText = "Phone file";
     const revisedText = "Revised desktop file";
     const notSaved = english.messages["文件未保存。请将文件放回原位置，重试预览后重新下载。"];
+    const incomplete = english.messages["保存未完成，需要手动重新下载。"];
     writeFileSync(join(other, previewName), desktopText);
     writeFileSync(join(created, previewName), phoneText);
-    async function previewVisible(expected, previous, saved = false) {
+    async function previewVisible(expected, previous, result) {
       await waitForControl(
         "selected project's file contents",
         (node, tree) =>
@@ -970,7 +971,8 @@ async function pairFromCamera(exchange, lanAddress) {
           !tree.includes(previous) &&
           !tree.includes(english.messages["下载文件失败"]) &&
           !tree.includes(notSaved) &&
-          tree.includes(english.messages["文件已保存"]) === saved &&
+          tree.includes(incomplete) === (result === "failed") &&
+          tree.includes(english.messages["文件已保存"]) === (result === "saved") &&
           controlEnabled(tree, english.messages["复制内容"], true) &&
           controlEnabled(tree, english.messages["下载文件"], true),
       );
@@ -984,17 +986,18 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(english.messages["下载文件"])
       );
     }
-    async function pausedPreview(notice, previous, name = previewName) {
+    async function pausedPreview(notice, previous, name = previewName, failed = false) {
       await waitForControl(
         "file hidden until the desktop confirms access",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes(notice) &&
+          tree.includes(incomplete) === failed &&
           previewHidden(tree, previous, name),
       );
     }
-    async function checkPreview(path, expected, previous, saved = false) {
-      await previewVisible(expected, previous, saved);
+    async function checkPreview(path, expected, previous, result) {
+      await previewVisible(expected, previous, result);
       back();
       await waitForControl(
         "Back returned to the same project's files",
@@ -1116,21 +1119,33 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android cancelled system Save and returned to the same preview without writing a file");
     tap(await saveDialog());
     await control("文件已保存");
-    const downloadedHash = () => shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
-    const savedHash = downloadedHash();
+    // Compare both the digest and the path. DocumentsUI can suffix duplicate names.
+    const copies = () => shell("sha256sum /sdcard/Download/*.txt").split("\n");
+    const digest = (text) => createHash("sha256").update(text).digest("hex");
+    function addedCopies(before) {
+      const after = copies();
+      assert.ok(before.every((item) => after.includes(item)), "A previous download changed");
+      return after.filter((item) => !before.includes(item));
+    }
+    function checkSavedCopy(before, text) {
+      const added = addedCopies(before);
+      assert.equal(added.length, 1);
+      assert.equal(added[0].split(/\s+/)[0], digest(text));
+    }
     // A provider can create an empty document before the app receives its URI.
     // Never delete it: another provider may have returned an existing destination.
     function checkFailedSave(before, name) {
-      assert.equal(downloadedHash(), savedHash, "Failed Save changed the previously saved copy");
-      const added = downloads().split("\n").filter((item) => !before.includes(item));
+      const added = addedCopies(before);
       if (!added.length) return "no new document";
-      assert.deepEqual(added, [name]);
-      assert.equal(shell("stat -c %s '/sdcard/Download/" + name + "'"), "0", "Failed Save wrote project contents");
+      assert.equal(added.length, 1);
+      if (name) assert.ok(added[0].endsWith("/" + name), "Unexpected document name");
+      assert.equal(added[0].split(/\s+/)[0], digest(""), "Failed Save wrote project contents");
       return "an empty system document";
     }
-    assert.equal(savedHash, createHash("sha256").update(readFileSync(join(created, previewName))).digest("hex"));
+    assert.equal(downloads(), previewName);
+    checkSavedCopy([], readFileSync(join(created, previewName)));
     console.log("Android saved the original filename and verified the downloaded bytes against the selected project");
-    await checkPreview(created, phoneText, resumedText, true);
+    await checkPreview(created, phoneText, resumedText, "saved");
     console.log("Android restored the current text, Copy and Download after system Save");
 
     // The file list is still open when the desktop renames the file. Try
@@ -1148,6 +1163,7 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('clickable="true"') &&
           tree.includes(english.messages["文件不存在"]) &&
           tree.includes(notSaved) === failedSave &&
+          !tree.includes(incomplete) &&
           !tree.includes(english.messages["文件已保存"]) &&
           !tree.includes(english.messages["下载文件失败"]) &&
           controlEnabled(tree, english.messages["下载文件"], false) &&
@@ -1181,31 +1197,45 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android retried a restored preview and refreshed the renamed file on Back");
     tap(await appText(movedName, true));
     await previewVisible(restoredText, phoneText);
-    const beforeMove = downloads().split("\n");
+    const beforeMove = copies();
     const saveMoved = await saveDialog(movedName);
     renameSync(movedFile, originalFile);
     tap(saveMoved);
     const retryPreview = await missingPreview(restoredText, true);
     const failedDocument = checkFailedSave(beforeMove, movedName);
-    const afterFailure = downloads();
+    const afterFailure = copies();
     const recoveredText = "Recovered during Save";
     writeFileSync(originalFile, recoveredText);
     renameSync(originalFile, movedFile);
     tap(retryPreview);
     await previewVisible(recoveredText, restoredText);
-    assert.equal(downloads(), afterFailure, "Retry preview created a document");
-    assert.equal(checkFailedSave(beforeMove, movedName), failedDocument);
+    assert.deepEqual(copies(), afterFailure, "Retry preview changed Downloads");
     console.log("Android restored the preview without saving after a missing source left " + failedDocument);
     tap(await saveDialog(movedName));
-    await previewVisible(recoveredText, restoredText, true);
-    // DocumentsUI may append a suffix if it already created an empty document.
-    const downloadedHashes = () => shell("sha256sum /sdcard/Download/*.txt")
-      .split("\n").map((line) => line.split(/\s+/)[0]);
-    const recoveredHash = createHash("sha256").update(recoveredText).digest("hex");
-    assert.equal(downloadedHashes().filter((hash) => hash === recoveredHash).length, 1);
-    assert.equal(downloadedHash(), savedHash);
-    const savedFiles = downloads().split("\n");
+    await previewVisible(recoveredText, restoredText, "saved");
+    checkSavedCopy(afterFailure, recoveredText);
     console.log("Android saved the restored source on manual download and preserved the first copy");
+
+    // Start with a successful save still visible. Lose the connection while
+    // DocumentsUI owns the screen and confirm Save before restoring the network.
+    const beforeDisconnect = copies();
+    const offlineSave = await saveDialog(movedName);
+    const editedText = "Edited during disconnection";
+    const reconnected = await whileDisconnected(async () => {
+      tap(offlineSave);
+      await pausedPreview(offlineAccess, recoveredText, movedName, true);
+      writeFileSync(movedFile, editedText);
+    });
+    assert.ok(reconnected.devices.some((device) => device.id === preview.id));
+    await previewVisible(editedText, recoveredText, "failed");
+    const offlineDocument = checkFailedSave(beforeDisconnect);
+    console.log("Android reconnected without replaying Save after the offline attempt left " + offlineDocument);
+    const beforeRetry = copies();
+    tap(await saveDialog(movedName));
+    await previewVisible(editedText, recoveredText, "saved");
+    checkSavedCopy(beforeRetry, editedText);
+    const savedFiles = copies();
+    console.log("Android saved the offline edit once on manual retry and preserved every earlier copy");
     back();
     await appText(movedName, true);
     back();
@@ -1367,7 +1397,6 @@ async function pairFromCamera(exchange, lanAddress) {
     );
     await checkSavedComputer(reader, address);
     assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
-    assert.ok(downloadedHashes().includes(recoveredHash), "Revocation changed the recovered copy");
     console.log("Android blocked Save after revocation, preserved the previous copy and left " +
       checkFailedSave(savedFiles, deniedName));
     shell("am", "force-stop", pkg);
@@ -2194,6 +2223,13 @@ try {
   assert.equal(await readNote(), "Restored version");
   assert.equal(await readNote(downloadQuery), "Restored version");
   console.log("Android received 404 for the moved file and downloaded the restored version in the nested folder");
+  await request("/mobile/stop", {});
+  await assert.rejects(androidRequest(downloadQuery), /Desktop offline/);
+  writeFileSync(nestedFile, "Edited while disconnected");
+  await request("/mobile/start", { path: address });
+  assert.equal(await readNote(downloadQuery), "Edited while disconnected");
+  assert.equal(pairingLabel((await phoneAPI("/state")).mobile), pairingLabel(androidDevice));
+  console.log("Android retained the pairing and downloaded the latest file after the listener restarted");
   appendFileSync(
     join(path, "mise.toml"),
     `\n[tasks.dev]\nrun = 'echo workspace-ready && "${process.execPath}" -e "setTimeout(()=>{},25000)"'\n`,

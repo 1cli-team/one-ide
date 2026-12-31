@@ -517,8 +517,9 @@ export function FilePreview({
 	const currentDownload = download.variables === target;
 	const downloadFailed = currentDownload && download.isError;
 	const missingDownload = phone && missing && downloadFailed;
+	const failureMessage = phone ? tr("保存未完成，需要手动重新下载。") : tr("下载文件失败");
 	const downloadError =
-		downloadFailed && !checkingFile && !missingDownload ? tr("下载文件失败") : undefined;
+		downloadFailed && !checkingFile && !missingDownload ? failureMessage : undefined;
 
 	function retryPreview() {
 		// Re-reading the source must never write to a previous picker destination.
@@ -853,7 +854,8 @@ export function FilePreview({
 						</Dialog.Close>
 					</header>
 					<p className="previewEmpty" role="status">
-						{accessIssue}
+						<span>{accessIssue}</span>
+						{downloadFailed && <span>{failureMessage}</span>}
 					</p>
 				</>
 			);

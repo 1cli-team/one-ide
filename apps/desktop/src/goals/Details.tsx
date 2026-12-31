@@ -1,12 +1,5 @@
 import { tr, useLanguage } from "../i18n";
-import {
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-	type ReactNode,
-	type SyntheticEvent,
-} from "react";
+import { Component, createRef, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
 import { OkrBoard } from "./OkrBoard";
@@ -99,6 +92,64 @@ function revealOkrRow(focus: Element) {
 	row?.scrollIntoView({ block: "nearest" });
 }
 
+type ScrollProps = { goal: Goal; turns: ExecutionTurn[]; children: ReactNode };
+type ReadingPosition = { row: Element; offset: number | null };
+
+// Measure before React changes the board, while the reader's position is still known.
+class DetailScroll extends Component<ScrollProps, unknown, ReadingPosition | null> {
+	private article = createRef<HTMLElement>();
+
+	getSnapshotBeforeUpdate(prev: ScrollProps) {
+		const article = this.article.current;
+		if (!article || (prev.goal === this.props.goal && prev.turns === this.props.turns)) return null;
+		const viewport = article.getBoundingClientRect();
+		const focus = document.activeElement;
+		if (focus?.closest(".okrBoard") && article.contains(focus)) {
+			const box = focus.getBoundingClientRect();
+			if (box.bottom > viewport.top && box.top < viewport.bottom) {
+				return prev.goal.okr !== this.props.goal.okr ? { row: focus, offset: null } : null;
+			}
+		}
+		const history = article.querySelector(".records");
+		if (!history || history.getBoundingClientRect().top > viewport.top) return null;
+		// The comment overlay makes the article inert. Find the top row by layout,
+		// without hit testing through the overlay or measuring every open turn.
+		const rows = history.querySelectorAll(
+			".recordsBar, .turnDay > summary, .turnDay[open] > .turnRow",
+		);
+		let low = 0;
+		let high = rows.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (rows[mid].getBoundingClientRect().bottom <= viewport.top) low = mid + 1;
+			else high = mid;
+		}
+		const row = rows[low];
+		if (!row) return null;
+		return { row, offset: row.getBoundingClientRect().top - viewport.top };
+	}
+
+	componentDidUpdate(_prev: ScrollProps, _state: unknown, position?: ReadingPosition | null) {
+		const article = this.article.current;
+		if (!article || !position || !article.contains(position.row)) return;
+		const { row, offset } = position;
+		if (offset === null) {
+			if (row === document.activeElement) revealOkrRow(row);
+		} else if (row.getClientRects().length) {
+			article.scrollTop +=
+				row.getBoundingClientRect().top - article.getBoundingClientRect().top - offset;
+		}
+	}
+
+	render() {
+		return (
+			<article className="scroll" aria-label={tr("目标详情")} ref={this.article}>
+				{this.props.children}
+			</article>
+		);
+	}
+}
+
 export function Details({
 	focusId,
 	back,
@@ -138,23 +189,6 @@ export function Details({
 	const [infoOverride, setInfoOverride] = useState<boolean>();
 	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
-	// Keep a focused result in view when measurements reorder it, unless the reader scrolled away.
-	const visibleFocus = useRef<Element | null>(null);
-	function trackFocus({ currentTarget }: SyntheticEvent<HTMLElement>) {
-		const focus = document.activeElement;
-		if (!focus?.closest(".okrBoard") || !currentTarget.contains(focus)) {
-			visibleFocus.current = null;
-			return;
-		}
-		const box = focus.getBoundingClientRect();
-		const viewport = currentTarget.getBoundingClientRect();
-		visibleFocus.current = box.bottom > viewport.top && box.top < viewport.bottom ? focus : null;
-	}
-	useLayoutEffect(() => {
-		const focus = visibleFocus.current;
-		if (!focus || focus !== document.activeElement) return;
-		revealOkrRow(focus);
-	}, [g.okr]);
 	useLayoutEffect(() => {
 		if (!focusId) return;
 		// The first structured results replace a legacy summary and its source button.
@@ -324,12 +358,7 @@ export function Details({
 				</div>
 				{tools}
 			</header>
-			<article
-				className="scroll"
-				aria-label={tr("目标详情")}
-				onFocus={trackFocus}
-				onScroll={trackFocus}
-			>
+			<DetailScroll goal={g} turns={turns}>
 				<div className="paper">
 					{errorMessage && (
 						<section className="errorNotice" role="alert">
@@ -527,7 +556,7 @@ export function Details({
 						))}
 					</section>
 				</div>
-			</article>
+			</DetailScroll>
 			{confirmDelete && (
 				<Sheet title={tr("删除目标")} close={() => setConfirmDelete(false)}>
 					<div className="fields">

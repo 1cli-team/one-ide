@@ -323,22 +323,20 @@ struct OKRBoard: View {
   private struct Position: Equatable {
     let width: CGFloat
     let visible: Bool
-    let rank: Int?
-    let resultsFirst: Bool
+    let row: CGRect
   }
 
   private func trackReadingPosition(_ id: String, bounds: Anchor<CGRect>) -> some View {
-    let rank = results.firstIndex { $0.commentTarget.id == id }
-    return GeometryReader { geometry in
+    GeometryReader { geometry in
       if let viewport = geometry.bounds(of: .scrollView) {
+        // In board coordinates, reflow moves the row but scrolling only moves the viewport.
         let row = geometry[bounds]
         let shown = row.intersection(viewport).height
         let height = min(row.height, viewport.height)
-        let position = Position(
-          width: viewport.width, visible: shown >= height / 2, rank: rank, resultsFirst: needsReview)
+        let position = Position(width: viewport.width, visible: shown >= height / 2, row: row)
         Color.clear.onChange(of: position) { old, new in
           guard readingAnchor == id else { return }
-          let moved = old.rank != new.rank || old.resultsFirst != new.resultsFirst
+          let moved = abs(old.row.minY - new.row.minY) > 1 || abs(old.row.height - new.row.height) > 1
           if !old.visible {
             // A later refresh can bring a scrolled-away row back into view.
             if moved { readingAnchor = nil }

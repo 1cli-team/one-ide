@@ -518,8 +518,16 @@ export function TurnDetail({
 	...props
 }: TurnProps & { tab?: "body" | "tools"; onTabChange?: (tab: "body" | "tools") => void }) {
 	const { entry } = props;
+	const paper = useRef<HTMLDivElement>(null);
+	const toolsTab = useRef<HTMLButtonElement>(null);
+	function openTools() {
+		// The panels share a scroller. A cached trace can inherit the end of a long log.
+		paper.current?.scrollIntoView({ block: "start" });
+		// activateOnFocus selects the tab and lets ArrowLeft return to the record.
+		toolsTab.current?.focus({ preventScroll: true });
+	}
 	return (
-		<div className="paper">
+		<div className="paper" ref={paper}>
 			<div className="actions byline">
 				<h1>{turnLabel(entry)}</h1>
 				<span>{tr(turnSources[entry.source])}</span>
@@ -539,14 +547,14 @@ export function TurnDetail({
 			>
 				<Tabs.List className="tabs turnTabs" aria-label={tr("轮次详情")} activateOnFocus>
 					<Tabs.Tab value="body">{tr("执行记录")}</Tabs.Tab>
-					<Tabs.Tab value="tools">
+					<Tabs.Tab value="tools" ref={toolsTab}>
 						{tr("执行过程")}
 						{entry.callCount > 0 && <span className="tabCount">{entry.callCount}</span>}
 					</Tabs.Tab>
 					<Tabs.Indicator className="turnTabIndicator" />
 				</Tabs.List>
 				<Tabs.Panel value="body">
-					<TurnBody {...props} onOpenTools={() => onTabChange?.("tools")} />
+					<TurnBody {...props} onOpenTools={openTools} />
 				</Tabs.Panel>
 				<Tabs.Panel value="tools">
 					<ToolTimeline entry={entry} />

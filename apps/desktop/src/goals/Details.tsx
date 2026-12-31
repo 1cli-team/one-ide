@@ -173,8 +173,8 @@ export function Details({
 	edit,
 	comments,
 	comment,
-	turns,
 	today,
+	turns,
 	dayOpen: manualDays,
 	onDayChange,
 	showComments,
@@ -191,8 +191,8 @@ export function Details({
 	edit: () => void;
 	comments: Entry[];
 	comment: (target: CommentTarget) => void;
-	turns: ExecutionTurn[];
 	today: number;
+	turns: ExecutionTurn[];
 	dayOpen: Record<string, boolean>;
 	onDayChange: (key: string, open: boolean) => void;
 	showComments: boolean;

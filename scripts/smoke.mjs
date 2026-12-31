@@ -135,14 +135,23 @@ function prepareAndroid() {
         return root;
       }
 
-      static String readWindowCode(Robot screen, BufferedReader in, String port) throws Exception {
-        String[] rect = in.readLine().split(" ");
-        var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
-                                   Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
-        String code = new QRCodeReader().decode(bitmap(screen.createScreenCapture(bounds))).getText();
-        if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
-          throw new AssertionError("Rendered code did not identify the temporary listener");
-        return code;
+      static String readWindowCode(Robot screen, BufferedReader in, PrintWriter out, String port) throws Exception {
+        for (int frame = 1; ; frame++) {
+          String[] rect = in.readLine().split(" ");
+          var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
+                                     Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
+          var image = bitmap(screen.createScreenCapture(bounds));
+          try {
+            String code = new QRCodeReader().decode(image).getText();
+            if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
+              throw new AssertionError("Rendered code did not identify the temporary listener");
+            return code;
+          } catch (NotFoundException missing) {
+            System.err.println("Windows QR not found in frame " + frame + " (" + bounds.width + "x" + bounds.height + ")");
+            if (frame == 3) throw missing;
+            out.println("recapture");
+          }
+        }
       }
 
       // Keep this client alive across the desktop restart. Never emit the pixels,
@@ -154,7 +163,7 @@ function prepareAndroid() {
         var screen = new Robot();
         var rejected = new java.util.HashSet<String>();
         for (String reason : java.util.List.of("cancelled", "expired", "closed")) {
-          String previous = readWindowCode(screen, in, port);
+          String previous = readWindowCode(screen, in, out, port);
           if (!rejected.add(previous)) throw new AssertionError("Windows reused a rejected code");
           out.println("decoded");
           if (!reason.equals(in.readLine())) throw new EOFException("Expected " + reason + " invitation");
@@ -166,13 +175,13 @@ function prepareAndroid() {
           }
           out.println("rejected");
         }
-        String code = readWindowCode(screen, in, port);
+        String code = readWindowCode(screen, in, out, port);
         if (rejected.contains(code)) throw new AssertionError("Windows displayed a rejected code again");
         out.println("decoded");
-        if (!code.equals(readWindowCode(screen, in, port)))
+        if (!code.equals(readWindowCode(screen, in, out, port)))
           throw new AssertionError("Switching settings tabs changed the invitation");
         out.println("unchanged");
-        if (!code.equals(readWindowCode(screen, in, port)))
+        if (!code.equals(readWindowCode(screen, in, out, port)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
         var saved = Desktop.pair(code, "Android");
         var revocations = new java.util.concurrent.atomic.AtomicInteger();
@@ -1622,6 +1631,9 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
         $scroll.ScrollIntoView()
       }
       $null = Wait-PairingTime (Wait-PairingTime 121)
+      return $image
+    }
+    function Get-PairingBounds($image) {
       $qr = $image.Current.BoundingRectangle
       if ($image.Current.IsOffscreen -or $qr.Width -le 0 -or [Math]::Abs($qr.Width - $qr.Height) -gt 1) {
         throw 'Pairing QR code was missing or distorted in WebView2'
@@ -1764,10 +1776,15 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       if (!$reply.Wait(20000) -or !$reply.Result) { throw 'Missing response from the Android client' }
       return $reply.Result
     }
-    function Read-PairingCode($phone, $qr) {
-      # UI Automation reports physical pixels. Read just the QR region in each view.
-      $phone.StandardInput.WriteLine(@([int]$qr.X, [int]$qr.Y, [int]$qr.Width, [int]$qr.Height) -join ' ')
-      return Read-PhoneReply $phone
+    function Read-PairingCode($phone, $image) {
+      # Re-read the same element's physical bounds for each frame without issuing another code.
+      do {
+        $qr = Get-PairingBounds $image
+        $phone.StandardInput.WriteLine(@([int]$qr.X, [int]$qr.Y, [int]$qr.Width, [int]$qr.Height) -join ' ')
+        $reply = Read-PhoneReply $phone
+        if ($reply -eq 'recapture') { Start-Sleep -Milliseconds 350 }
+      } while ($reply -eq 'recapture')
+      return $reply
     }
     function Scan-Invitation([int]$port) {
       $phone = [Diagnostics.Process]::new()
@@ -1829,8 +1846,9 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'unchanged') { throw 'Expected the same QR after switching tabs' }
         Write-Output "Windows kept the same QR across settings tabs and the countdown went from $before to $after seconds"
+        $normalWidth = (Get-PairingBounds $qr).Width
         $large = Wait-PairingImage -enlarged
-        if ($large.Width -le $qr.Width) { throw 'Pairing code did not enlarge' }
+        if ((Get-PairingBounds $large).Width -le $normalWidth) { throw 'Pairing code did not enlarge' }
         $id = Read-PairingCode $phone $large
         if ($id -cnotmatch '^[A-Z2-7]{8}$' -or $id -eq $first) { throw 'Expected a new pairing ID' }
         $label = "Android (Pairing ID $id)"
@@ -1907,7 +1925,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
       $null = Wait-Control $loopback.Name
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-PairingImage
+      $null = Get-PairingBounds (Wait-PairingImage)
       (Wait-Control 'Copy pairing details').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pairing details copied'
       Set-Clipboard -Value ' '

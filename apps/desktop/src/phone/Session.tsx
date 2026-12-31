@@ -125,6 +125,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 		},
 	});
 	const { reset, isPending } = pair;
+	const missingCode = paste && !code.trim();
 	const changeMethod = useCallback(
 		(manual: boolean) => {
 			setPaste(manual);
@@ -157,7 +158,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 				className="welcome fields"
 				onSubmit={(e) => {
 					e.preventDefault();
-					if (!pair.isPending) pair.mutate();
+					if (!isPending && !missingCode) pair.mutate();
 				}}
 			>
 				<img className="brand" src={mark} alt="" />
@@ -194,15 +195,19 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 									autoCapitalize="none"
 									spellCheck={false}
 									required
+									disabled={isPending}
 									value={code}
-									onChange={(e) => setCode(e.target.value)}
+									onChange={(e) => {
+										setCode(e.target.value);
+										if (pair.isError) reset();
+									}}
 								/>
 							</label>
 						)}
-						<Button type="submit" className="primary" busy={pair.isPending}>
+						<Button type="submit" className="primary" busy={isPending} disabled={missingCode}>
 							{paste ? tr("连接电脑") : tr("扫码连接电脑")}
 						</Button>
-						<button type="button" disabled={pair.isPending} onClick={() => changeMethod(!paste)}>
+						<button type="button" disabled={isPending} onClick={() => changeMethod(!paste)}>
 							{paste ? tr("返回扫码") : tr("粘贴配对信息")}
 						</button>
 						<Problem error={pair.error || error} />

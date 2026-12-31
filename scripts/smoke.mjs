@@ -632,8 +632,18 @@ async function pairFromCamera(exchange, lanAddress) {
 
   // Insert text into the focused password field of the disposable debug APK.
   // Keep the invitation out of adb arguments, logs and the Android clipboard.
-  async function enterInvitation() {
+  async function enterInvitation(code) {
     assert.equal(pkg, appId, "Only the debug app accepts automated text entry");
+    tap(
+      await waitForControl(
+        "pairing field",
+        (node) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('password="true"') &&
+          node.includes('enabled="true"'),
+        { stable: true },
+      ),
+    );
     const pid = shell("pidof", "-s", pkg);
     assert.match(pid, /^\d+$/);
     const local = adb("forward", "tcp:0", "localabstract:webview_devtools_remote_" + pid);
@@ -647,7 +657,6 @@ async function pairFromCamera(exchange, lanAddress) {
       const socket = new WebSocket("ws://" + host + "/devtools/page/" + page.id);
       try {
         await once(socket, "open", { signal });
-        const { code } = await request("/mobile/invite", {});
         const reply = once(socket, "message", { signal });
         socket.send(JSON.stringify({ id: 1, method: "Input.insertText", params: { text: code } }));
         const [event] = await reply;
@@ -660,16 +669,31 @@ async function pairFromCamera(exchange, lanAddress) {
     }
   }
 
-  async function pairDebugApp(preview) {
+  async function pairDebugApp(preview, { retryCancelled = false } = {}) {
     await control("扫码连接电脑");
     tap(await control("粘贴配对信息"));
-    tap(
-      await waitForControl(
-        "pairing field",
-        (node) => node.includes('package="' + pkg + '"') && node.includes('password="true"'),
-      ),
-    );
-    await enterInvitation();
+    const connect = english.messages["连接电脑"];
+    const waitForEntry = (expired) =>
+      waitForControl(connect, (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + connect + '"') &&
+        node.includes('enabled="' + !expired + '"') &&
+        tree.includes(english.messages[invalidInvitation]) === expired,
+      );
+    if (retryCancelled) {
+      const cancelled = await request("/mobile/invite", {});
+      await request("/mobile/cancel", {});
+      await enterInvitation(cancelled.code);
+      shell("input", "keyevent", "KEYCODE_ENTER");
+      await waitForEntry(true);
+      const { devices, inviting } = await request("/mobile");
+      assert.ok(!inviting && devices.length === 1 && devices[0].id === preview.id);
+      console.log("Android rejected the cancelled manual code and disabled Connect with only the preview paired");
+    }
+    const { code } = await request("/mobile/invite", {});
+    await enterInvitation(code);
+    await waitForEntry(false);
+    if (retryCancelled) console.log("Android cleared the previous error and enabled Connect before submitting the new code");
     shell("input", "keyevent", "KEYCODE_ENTER");
     await control("设置");
     const { devices, inviting } = await request("/mobile");
@@ -877,7 +901,8 @@ async function pairFromCamera(exchange, lanAddress) {
     pkg = appId;
     adb("install", debugApk);
     start();
-    const debug = await pairDebugApp(preview);
+    const debug = await pairDebugApp(preview, { retryCancelled: true });
+    console.log("Android accepted a fresh code on the same manual pairing form with a separate ID and no grants");
     await request("/mobile/access", { id: debug.id, root, commands: true });
     await checkGrantedFolder(root);
     await request("/mobile/access", { id: debug.id, root: "" });

@@ -156,7 +156,8 @@ function prepareAndroid() {
         if (!code.equals(readWindowCode(screen, in)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
         var saved = Desktop.pair(code, "Android");
-        try (var desktop = new Desktop(saved)) {
+        var revocations = new java.util.concurrent.atomic.AtomicInteger();
+        try (var desktop = new Desktop(saved, source -> revocations.incrementAndGet())) {
           var initial = access(desktop);
           if (initial.getBoolean("commands") || !initial.getString("root").isEmpty())
             throw new AssertionError("New phone inherited an existing grant");
@@ -199,15 +200,20 @@ function prepareAndroid() {
               throw new AssertionError("Windows project file range did not match its preview");
           }
           out.println("removed");
+          // Let the download, not a workspace poll, observe the revocation first.
           for (int i = 0; i < 60; i++) {
             Thread.sleep(250);
-            int status = desktop.request("/state", null).getInt("status");
-            if (status == 401) {
-              if (desktop.request("/projects/file?" + query, null).getInt("status") != 401)
-                throw new AssertionError("Windows project preview still accessible after revocation");
+            try (var download = desktop.openProjectFile(query + "&download=1", null)) {
+              if (!java.util.Arrays.equals(contents, download.body().bytes()))
+                throw new AssertionError("Windows download did not match the manifest");
+            } catch (IOException denied) {
+              if (revocations.get() != 1) throw denied;
+              if (desktop.request("/state", null).getInt("status") != 401
+                  || desktop.request("/projects/file?" + query, null).getInt("status") != 401
+                  || revocations.get() != 1)
+                throw new AssertionError("Expected one revocation for the download, workspace and preview");
               return;
             }
-            if (status != 200) throw new AssertionError("Unexpected phone status: " + status);
           }
           throw new AssertionError("Phone still had access after desktop revocation");
         }
@@ -964,21 +970,22 @@ async function pairFromCamera(exchange, lanAddress) {
           controlEnabled(tree, english.messages["下载文件"], true),
       );
     }
-    function previewHidden(tree, previous) {
+    function previewHidden(tree, previous, name) {
       return (
         !tree.includes(previous) &&
-        !tree.includes(previewName) &&
+        !tree.includes(name) &&
+        !tree.includes(english.messages["文件已保存"]) &&
         !tree.includes(english.messages["复制内容"]) &&
         !tree.includes(english.messages["下载文件"])
       );
     }
-    async function pausedPreview(notice, previous) {
+    async function pausedPreview(notice, previous, name = previewName) {
       await waitForControl(
         "file hidden until the desktop confirms access",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes(notice) &&
-          previewHidden(tree, previous),
+          previewHidden(tree, previous, name),
       );
     }
     async function checkPreview(path, expected, previous, saved = false) {
@@ -1078,13 +1085,13 @@ async function pairFromCamera(exchange, lanAddress) {
 
     // Use only the disposable AVD's DocumentsUI and its empty Downloads folder.
     const documents = /package="com\.(?:google\.)?android\.documentsui"/;
-    async function saveDialog() {
+    async function saveDialog(name = previewName) {
       tap(await control("下载文件", true));
       return waitForControl(
         "system Save button with the original filename",
         (node, tree) =>
           documents.test(node) &&
-          tree.includes(previewName) &&
+          tree.includes(name) &&
           /(?:text|content-desc)="save"/i.test(node) &&
           node.includes('enabled="true"') &&
           node.includes('clickable="true"'),
@@ -1104,7 +1111,9 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android cancelled system Save and returned to the same preview without writing a file");
     tap(await saveDialog());
     await checkPreview(created, phoneText, resumedText, true);
-    const savedHash = shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
+    const downloadedHash = () => shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
+    const savedHash = downloadedHash();
+    const savedFiles = downloads().split("\n");
     assert.equal(savedHash, createHash("sha256").update(readFileSync(join(created, previewName))).digest("hex"));
     console.log("Android saved the original filename and verified the downloaded bytes against the selected project");
 
@@ -1271,7 +1280,7 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
     // Re-pair the preview APK, leaving the same-name debug pairing intact.
-    // Keep a file open while the desktop revokes the new pairing in the background.
+    // Leave the app in the background with a distinct destination in DocumentsUI.
     tap(await control("移除此电脑", true));
     await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     tap(await control("移除此电脑", true));
@@ -1286,25 +1295,43 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(reader.commands, 0);
     tap(await projectRow(other));
     tap(await control("产物与目录", true));
-    tap(await appText(previewName, true));
-    await previewVisible(resumedText, phoneText);
-    await backgroundApp();
+    const deniedName = "desktop-only.txt";
+    const deniedText = "Desktop project";
+    tap(await appText(deniedName, true));
+    await previewVisible(deniedText, phoneText);
+    const confirmSave = await saveDialog(deniedName);
     await request("/mobile/revoke", { id: reader.id });
     await delaySnapshot(async () => {
-      resumeApp();
-      await pausedPreview(checkingAccess, resumedText);
+      tap(confirmSave);
+      await pausedPreview(checkingAccess, deniedText, deniedName);
     });
     await waitForControl(
       "revoked pairing without the open preview",
       (node, tree) =>
         node.includes('package="' + pkg + '"') &&
         node.includes(english.messages["访问已撤销，请移除此电脑并重新配对。"]) &&
-        previewHidden(tree, resumedText) &&
+        previewHidden(tree, deniedText, deniedName) &&
         !tree.includes(other),
     );
     await checkSavedComputer(reader, address);
     assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
-    console.log("Android hid the open file and its actions during resume and exited after revocation with the new pairing ID");
+    // A provider can create an empty document before the app receives its URI.
+    // Never delete it: another provider may have returned an existing destination.
+    assert.equal(downloadedHash(), savedHash, "Revocation changed the previously saved copy");
+    const added = downloads().split("\n").filter((name) => !savedFiles.includes(name));
+    if (added.length) {
+      assert.deepEqual(added, [deniedName]);
+      assert.equal(shell("stat -c %s /sdcard/Download/" + deniedName), "0", "Revoked Save wrote project contents");
+    }
+    console.log("Android blocked Save after revocation, preserved the previous copy and left " +
+      (added.length ? "an empty system document" : "no new document"));
+    shell("am", "force-stop", pkg);
+    await request("/mobile/stop", {});
+    start();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkSavedComputer(reader, address);
+    await request("/mobile/start", { path: address });
+    console.log("Android retained the revoked pairing ID offline after returning from system Save");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");
@@ -1594,7 +1621,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $null = Wait-Control "Check pairing ID $id on the phone"
         (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         if (!$phone.WaitForExit(20000) -or $phone.ExitCode -ne 0) { throw 'Phone did not confirm revocation' }
-        Write-Output 'Android decoded the rendered WebView2 QR, matched the pairing ID and received 401 for workspace and file after revocation'
+        Write-Output 'Android detected revocation on the Windows download before polling and signalled it once across file and workspace 401s'
       } finally {
         if (!$phone.HasExited) { $phone.Kill() }
         $phone.Dispose()

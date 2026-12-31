@@ -12,6 +12,8 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.ConnectionSpec;
@@ -33,9 +35,16 @@ final class Desktop implements AutoCloseable {
     private final OkHttpClient snapshots;
     private final OkHttpClient writes;
     private final String token;
+    private final Consumer<Desktop> onRevoked;
+    private final AtomicBoolean revoked = new AtomicBoolean();
     private volatile boolean closed;
 
     Desktop(JSONObject saved) throws Exception {
+        this(saved, ignored -> {});
+    }
+
+    Desktop(JSONObject saved, Consumer<Desktop> onRevoked) throws Exception {
+        this.onRevoked = onRevoked;
         endpoint = HttpUrl.get("https://" + saved.getString("address") + "/");
         token = saved.optString("token");
         X509TrustManager trust = new PinnedCertificate(saved.getString("pin"));
@@ -126,7 +135,13 @@ final class Desktop implements AutoCloseable {
         if (body instanceof UploadBody) request.header("Expect", "100-continue");
         if (body != null) request.post(body);
         OkHttpClient client = body != null ? writes : "/state".equals(url.encodedPath()) ? snapshots : reads;
-        return client.newCall(request.build()).execute();
+        Response response = client.newCall(request.build()).execute();
+        // Files and attachments bypass the JSON bridge. Observe a paired 401
+        // here, before a stream reader converts it to a generic I/O error.
+        if (response.code() == 401 && !token.isEmpty() && revoked.compareAndSet(false, true)) {
+            onRevoked.accept(this);
+        }
+        return response;
     }
 
     // The caller owns the stream. Only raster images may enter the WebView origin.

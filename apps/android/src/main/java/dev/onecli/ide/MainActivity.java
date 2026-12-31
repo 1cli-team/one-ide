@@ -248,8 +248,21 @@ public final class MainActivity extends ComponentActivity {
     // Expose only the fields the phone can compare with the desktop while offline.
     private JSONObject connect(JSONObject saved) throws Exception {
         if (saved == null) return null;
-        desktop = saved.optBoolean("revoked") ? null : new Desktop(saved);
+        desktop = saved.optBoolean("revoked") ? null : new Desktop(saved, this::onRevoked);
         return PairingStore.details(saved);
+    }
+
+    private void onRevoked(Desktop source) {
+        try {
+            store.revoke(source);
+        } catch (Exception ignored) {
+            // A storage failure must not leave the revoked workspace visible.
+        }
+        runOnUiThread(() -> {
+            if (!isDestroyed() && source == desktop) {
+                web.evaluateJavascript("window.dispatchEvent(new Event('revoked'))", null);
+            }
+        });
     }
 
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
@@ -331,13 +344,6 @@ public final class MainActivity extends ComponentActivity {
                             }
                         } else {
                             result = source.request(path, input.optString("body", null));
-                        }
-                        if (result.getInt("status") == 401) {
-                            try {
-                                store.revoke(source);
-                            } catch (Exception ignored) {
-                                // Even if storage fails, deliver the revocation to the current UI.
-                            }
                         }
                         if (source != desktop) throw new IllegalStateException();
                         reply.send(result, null);

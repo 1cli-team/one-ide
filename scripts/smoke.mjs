@@ -237,10 +237,11 @@ function prepareAndroid() {
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
-          // The desktop PNG uses eight pixels per module. Keep whole modules
-          // and leave room around the code at either camera distance.
-          int size = image.getWidth() / 8 * Integer.parseInt(frameInput[1]);
-          g.drawImage(image, (540 - size) / 2, (frame.getHeight() - size) / 2, size, size, null);
+          // The desktop PNG uses eight pixels per module. Move half the code
+          // out of frame when the user needs time to cancel before recognition.
+          int size = image.getWidth() / 8 * (frameInput[1].equals("close") ? 7 : 6);
+          int x = frameInput[1].equals("partial") ? -size / 2 : (540 - size) / 2;
+          g.drawImage(image, x, (frame.getHeight() - size) / 2, size, size, null);
           g.dispose();
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
@@ -452,12 +453,15 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const resumeApp = () =>
     shell("am", "start", "-W", "--activity-single-top", "-n", pkg + "/" + appId + ".MainActivity");
-  async function showInvitation(png, scale = 6) {
+  async function showInvitation(png, framing = "normal") {
     png ??= (await request("/mobile/invite", {})).png;
-    assert.equal(await exchange("frame:" + scale + ":" + png), "ready");
+    assert.equal(await exchange("frame:" + framing + ":" + png), "ready");
     return png;
   }
-  async function scanInvitation(png, { allowCamera = false } = {}) {
+  const cameraDenied = "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。";
+  const invalidInvitation = "配对信息已失效，请使用电脑上的最新配对码或重新生成。";
+  async function scanInvitation(png, { allowCamera = false, partial = false } = {}) {
+    if (partial) await showInvitation(png, "partial");
     tap(await control("扫码连接电脑"));
     if (allowCamera) {
       tap(await permissionButton("permission_allow_foreground_only_button"));
@@ -466,20 +470,42 @@ async function pairFromCamera(exchange, lanAddress) {
     // A static AVD image never changes distance. Only reopen a stuck
     // viewfinder, once, with the exact same invitation at a different scale.
     const prompt = english.messages["对准电脑上的配对二维码"];
-    const started = Date.now();
-    while (Date.now() - started < 18_000) {
+    const deadline = Date.now() + 25_000;
+    let visibleSince;
+    while (Date.now() < deadline) {
       await sleep(600);
       const tree = readControls();
       if (!tree) continue;
-      if (!tree.includes(prompt)) return;
-      if (Date.now() - started < 10_000) continue;
+      if (!tree.includes(prompt)) {
+        if (!partial) return;
+        visibleSince = undefined;
+        continue;
+      }
+      visibleSince ??= Date.now();
+      if (Date.now() - visibleSince < 10_000) continue;
       back();
-      await control("扫码连接电脑");
-      await showInvitation(png, 7);
+      const scan = english.messages["扫码连接电脑"];
+      const retry = await waitForControl(
+        scan,
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + scan + '"') &&
+          node.includes('enabled="true"') &&
+          !tree.includes(english.messages[cameraDenied]) &&
+          !tree.includes(english.messages[invalidInvitation]),
+        { stable: true },
+      );
+      if (partial) {
+        const { inviting, devices } = await request("/mobile");
+        assert.ok(inviting && devices.length === 0, "Cancelling must leave the invitation unused");
+        console.log("Android cancelled the partial scan with Back and kept the invitation unused");
+      }
+      await showInvitation(png, "close");
       console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
-      tap(await control("扫码连接电脑"));
+      tap(retry);
       return;
     }
+    assert.ok(!partial, "Expected to cancel the partial scan from the Android viewfinder");
   }
   async function checkUnreachable(message, address) {
     await appText(english.messages[message].replace("%@", address));
@@ -694,7 +720,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const loopbackImage = await showInvitation();
     tap(await control("扫码连接电脑"));
     tap(await permissionButton("permission_deny_button"));
-    await control("未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。");
+    await control(cameraDenied);
     tap(await control("粘贴配对信息"));
     await control("返回扫码");
     back();
@@ -726,15 +752,15 @@ async function pairFromCamera(exchange, lanAddress) {
     // Keep the old frame in the camera while the desktop replaces the invitation.
     const { png: replacementImage } = await request("/mobile/invite", {});
     await scanInvitation(oldImage);
-    await control("配对信息已失效，请使用电脑上的最新配对码或重新生成。");
+    await control(invalidInvitation);
     const unused = await request("/mobile");
     assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
-    await showInvitation(replacementImage);
-    await scanInvitation(replacementImage);
+    await scanInvitation(replacementImage, { partial: true });
     await control("设置");
-    const { devices, address } = await request("/mobile");
+    const { devices, address, inviting } = await request("/mobile");
+    assert.equal(inviting, false);
     assert.equal(devices.length, 1);
-    console.log("Android rejected the old QR and paired with the replacement without another invitation");
+    console.log("Android rejected the old QR and paired exactly once after rescanning the replacement");
     const [preview] = devices;
     await checkNewPairing(preview);
     back();

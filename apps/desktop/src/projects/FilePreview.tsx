@@ -515,7 +515,16 @@ export function FilePreview({
 		},
 	});
 	const currentDownload = download.variables === target;
-	const downloadError = currentDownload && download.isError ? tr("下载文件失败") : undefined;
+	const downloadFailed = currentDownload && download.isError;
+	const missingDownload = phone && missing && downloadFailed;
+	const downloadError =
+		downloadFailed && !checkingFile && !missingDownload ? tr("下载文件失败") : undefined;
+
+	function retryPreview() {
+		// Re-reading the source must never write to a previous picker destination.
+		if (missingDownload) download.reset();
+		void metaQuery.refetch();
+	}
 
 	function downloadFile() {
 		if (!meta || download.isPending) return;
@@ -620,10 +629,14 @@ export function FilePreview({
 				<div className="previewEmpty">
 					<Problem error={metaQuery.error} />
 					{missing && (
-						<p className="muted">{tr("将文件放回原位置后重试，或关闭预览查看最新目录。")}</p>
+						<p className="muted">
+							{missingDownload
+								? tr("文件未保存。请将文件放回原位置，重试预览后重新下载。")
+								: tr("将文件放回原位置后重试，或关闭预览查看最新目录。")}
+						</p>
 					)}
-					<Button type="button" className="secondary" onClick={() => void metaQuery.refetch()}>
-						{tr("重试")}
+					<Button type="button" className="secondary" onClick={retryPreview}>
+						{missingDownload ? tr("重试预览") : tr("重试")}
 					</Button>
 				</div>
 			);

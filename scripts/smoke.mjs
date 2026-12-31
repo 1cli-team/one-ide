@@ -958,6 +958,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const desktopText = "Desktop file";
     const phoneText = "Phone file";
     const revisedText = "Revised desktop file";
+    const notSaved = english.messages["文件未保存。请将文件放回原位置，重试预览后重新下载。"];
     writeFileSync(join(other, previewName), desktopText);
     writeFileSync(join(created, previewName), phoneText);
     async function previewVisible(expected, previous, saved = false) {
@@ -968,6 +969,7 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes(expected) &&
           !tree.includes(previous) &&
           !tree.includes(english.messages["下载文件失败"]) &&
+          !tree.includes(notSaved) &&
           tree.includes(english.messages["文件已保存"]) === saved &&
           controlEnabled(tree, english.messages["复制内容"], true) &&
           controlEnabled(tree, english.messages["下载文件"], true),
@@ -1116,7 +1118,16 @@ async function pairFromCamera(exchange, lanAddress) {
     await control("文件已保存");
     const downloadedHash = () => shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
     const savedHash = downloadedHash();
-    const savedFiles = downloads().split("\n");
+    // A provider can create an empty document before the app receives its URI.
+    // Never delete it: another provider may have returned an existing destination.
+    function checkFailedSave(before, name) {
+      assert.equal(downloadedHash(), savedHash, "Failed Save changed the previously saved copy");
+      const added = downloads().split("\n").filter((item) => !before.includes(item));
+      if (!added.length) return "no new document";
+      assert.deepEqual(added, [name]);
+      assert.equal(shell("stat -c %s '/sdcard/Download/" + name + "'"), "0", "Failed Save wrote project contents");
+      return "an empty system document";
+    }
     assert.equal(savedHash, createHash("sha256").update(readFileSync(join(created, previewName))).digest("hex"));
     console.log("Android saved the original filename and verified the downloaded bytes against the selected project");
     await checkPreview(created, phoneText, resumedText, true);
@@ -1127,22 +1138,29 @@ async function pairFromCamera(exchange, lanAddress) {
     const originalFile = join(created, previewName);
     const movedName = "Renamed + #2.txt";
     const movedFile = join(created, movedName);
-    async function openMissingPreview(previous) {
-      const row = await appText(previewName, true);
-      renameSync(originalFile, movedFile);
-      tap(row);
+    async function missingPreview(previous, failedSave = false) {
+      const retry = english.messages[failedSave ? "重试预览" : "重试"];
       return waitForControl(
         "missing file offered Retry without exposing cached content",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
-          node.includes('="' + english.messages["重试"] + '"') &&
+          node.includes('="' + retry + '"') &&
           node.includes('clickable="true"') &&
           tree.includes(english.messages["文件不存在"]) &&
+          tree.includes(notSaved) === failedSave &&
+          !tree.includes(english.messages["文件已保存"]) &&
+          !tree.includes(english.messages["下载文件失败"]) &&
           controlEnabled(tree, english.messages["下载文件"], false) &&
           !tree.includes(english.messages["复制内容"]) &&
           !tree.includes(previous),
         { stable: true },
       );
+    }
+    async function openMissingPreview(previous) {
+      const row = await appText(previewName, true);
+      renameSync(originalFile, movedFile);
+      tap(row);
+      return missingPreview(previous);
     }
     const retryFile = await openMissingPreview(phoneText);
     const restoredText = "Restored file";
@@ -1161,6 +1179,35 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(previewName),
     );
     console.log("Android retried a restored preview and refreshed the renamed file on Back");
+    tap(await appText(movedName, true));
+    await previewVisible(restoredText, phoneText);
+    const beforeMove = downloads().split("\n");
+    const saveMoved = await saveDialog(movedName);
+    renameSync(movedFile, originalFile);
+    tap(saveMoved);
+    const retryPreview = await missingPreview(restoredText, true);
+    const failedDocument = checkFailedSave(beforeMove, movedName);
+    const afterFailure = downloads();
+    const recoveredText = "Recovered during Save";
+    writeFileSync(originalFile, recoveredText);
+    renameSync(originalFile, movedFile);
+    tap(retryPreview);
+    await previewVisible(recoveredText, restoredText);
+    assert.equal(downloads(), afterFailure, "Retry preview created a document");
+    assert.equal(checkFailedSave(beforeMove, movedName), failedDocument);
+    console.log("Android restored the preview without saving after a missing source left " + failedDocument);
+    tap(await saveDialog(movedName));
+    await previewVisible(recoveredText, restoredText, true);
+    // DocumentsUI may append a suffix if it already created an empty document.
+    const downloadedHashes = () => shell("sha256sum /sdcard/Download/*.txt")
+      .split("\n").map((line) => line.split(/\s+/)[0]);
+    const recoveredHash = createHash("sha256").update(recoveredText).digest("hex");
+    assert.equal(downloadedHashes().filter((hash) => hash === recoveredHash).length, 1);
+    assert.equal(downloadedHash(), savedHash);
+    const savedFiles = downloads().split("\n");
+    console.log("Android saved the restored source on manual download and preserved the first copy");
+    back();
+    await appText(movedName, true);
     back();
 
     // An open project has its own workspace picker. Creating a folder in it
@@ -1320,16 +1367,9 @@ async function pairFromCamera(exchange, lanAddress) {
     );
     await checkSavedComputer(reader, address);
     assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
-    // A provider can create an empty document before the app receives its URI.
-    // Never delete it: another provider may have returned an existing destination.
-    assert.equal(downloadedHash(), savedHash, "Revocation changed the previously saved copy");
-    const added = downloads().split("\n").filter((name) => !savedFiles.includes(name));
-    if (added.length) {
-      assert.deepEqual(added, [deniedName]);
-      assert.equal(shell("stat -c %s /sdcard/Download/" + deniedName), "0", "Revoked Save wrote project contents");
-    }
+    assert.ok(downloadedHashes().includes(recoveredHash), "Revocation changed the recovered copy");
     console.log("Android blocked Save after revocation, preserved the previous copy and left " +
-      (added.length ? "an empty system document" : "no new document"));
+      checkFailedSave(savedFiles, deniedName));
     shell("am", "force-stop", pkg);
     await request("/mobile/stop", {});
     start();
@@ -2136,8 +2176,8 @@ try {
   const nestedFile = join(path, "apps", "docs", previewName);
   const fileQuery =
     "/projects/file?project=" + project + "&path=" + encodeURIComponent("apps/docs/" + previewName);
-  const readNote = async () => {
-    const result = await androidRequest(fileQuery);
+  const readNote = async (query = fileQuery) => {
+    const result = await androidRequest(query);
     assert.equal(result.status, 200);
     return result.data;
   };
@@ -2146,11 +2186,14 @@ try {
   renameSync(nestedFile, nestedFile + ".moved");
   assert.equal((await androidRequest(fileQuery + "&meta=1")).status, 404);
   assert.equal((await androidRequest(fileQuery)).status, 404);
+  const downloadQuery = fileQuery + "&download=1";
+  assert.equal((await androidRequest(downloadQuery)).status, 404);
   writeFileSync(nestedFile + ".moved", "Restored version");
   renameSync(nestedFile + ".moved", nestedFile);
   assert.equal((await phoneAPI(fileQuery + "&meta=1")).name, previewName);
   assert.equal(await readNote(), "Restored version");
-  console.log("Android received 404 for the moved file and read the restored version in the nested folder");
+  assert.equal(await readNote(downloadQuery), "Restored version");
+  console.log("Android received 404 for the moved file and downloaded the restored version in the nested folder");
   appendFileSync(
     join(path, "mise.toml"),
     `\n[tasks.dev]\nrun = 'echo workspace-ready && "${process.execPath}" -e "setTimeout(()=>{},25000)"'\n`,

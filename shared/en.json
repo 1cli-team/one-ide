@@ -730,6 +730,8 @@
     "无效文件路径": "Invalid file path",
     "文件不存在": "File not found",
     "将文件放回原位置后重试，或关闭预览查看最新目录。": "Move the file back and retry, or close the preview to see the updated folder.",
+    "文件未保存。请将文件放回原位置，重试预览后重新下载。": "File not saved. Move the file back, retry the preview, then download it again.",
+    "重试预览": "Retry preview",
     "文件较大（%@），请下载或在本地打开查看": "Large file (%@). Download or open locally to view.",
     "文件读取失败": "Failed to read file",
     "无法复制内容": "Unable to copy content",

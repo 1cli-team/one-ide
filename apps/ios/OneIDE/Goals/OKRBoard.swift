@@ -33,7 +33,7 @@ struct OKRBoard: View {
   let turns: [ExecutionTurn]
   let commentCounts: [String: Int]
   @Binding var expandedKeys: Set<String>
-  @Binding var decisionExpanded: Bool
+  @Binding var decisionExpanded: Bool?
   let hasDraft: (OKRTarget) -> Bool
   let readingAnchor: String?
   let restore: (String) -> Void
@@ -137,11 +137,6 @@ struct OKRBoard: View {
     let showNextFocus = keepSlot(nextFocusTarget)
     let showDecision = keepSlot(decisionTarget)
     let showProgress = keepSlot(progressTarget) || (!showNextFocus && !showDecision)
-    let decisionForceOpen =
-      (commentCounts[decisionTarget.id] ?? 0) > 0
-      || (!goal.isArchived && hasDraft(decisionTarget))
-      || summary.decision.isEmpty
-    let isDecisionOpen = decisionExpanded || decisionForceOpen
     let progressComments = commentCounts[progressTarget.id] ?? 0
     let nextComments = commentCounts[nextFocusTarget.id] ?? 0
     let decisionComments = commentCounts[decisionTarget.id] ?? 0
@@ -284,61 +279,7 @@ struct OKRBoard: View {
 
       if showDecision {
         Divider()
-        VStack(alignment: .leading, spacing: Deernova.space1) {
-          Button {
-            toggleDecision()
-          } label: {
-            HStack(spacing: 6) {
-              Image(systemName: isDecisionOpen ? "chevron.down" : "chevron.right")
-                .font(.caption2)
-              Text(tr("取舍")).font(.caption)
-              if !isDecisionOpen {
-                Text(summary.decision)
-                  .font(.caption)
-                  .lineLimit(1)
-              }
-              Spacer(minLength: 0)
-              if decisionComments > 0 && !goal.isArchived && !isDecisionOpen {
-                HStack(spacing: 3) {
-                  Image(systemName: "text.bubble")
-                  Text("\(decisionComments)").monospacedDigit()
-                }
-                .font(.caption2)
-                .foregroundStyle(.inkSecondary)
-              }
-            }
-            .foregroundStyle(.inkTertiary)
-            .frame(minHeight: 28, alignment: .leading)
-            .contentShape(.rect)
-          }
-          .buttonStyle(.plain)
-          .accessibilityValue(tr(isDecisionOpen ? "已展开" : "已收起"))
-
-          if isDecisionOpen {
-            Text(summary.decision.isEmpty ? "—" : summary.decision)
-              .font(.footnote)
-              .lineSpacing(3)
-              .foregroundStyle(summary.decision.isEmpty ? .inkTertiary : .inkSecondary)
-              .frame(maxWidth: .infinity, alignment: .leading)
-              .fixedSize(horizontal: false, vertical: true)
-            if !goal.isArchived {
-              if !summary.decision.isEmpty {
-                inlineCommentBadge(count: decisionComments, target: decisionTarget, showLabel: true)
-              } else if hasDraft(decisionTarget) {
-                resumeDraftButton(decisionTarget)
-              }
-            }
-          }
-        }
-        .contextMenu {
-          if !goal.isArchived && !summary.decision.isEmpty {
-            Button {
-              comment(decisionTarget)
-            } label: {
-              Label(tr("评论取舍"), systemImage: "text.bubble")
-            }
-          }
-        }
+        decisionRow(decisionTarget, count: decisionComments)
         .background { rowAnchor(decisionTarget.id) }
         .background { readingPosition(decisionTarget.id) }
       }
@@ -623,8 +564,76 @@ struct OKRBoard: View {
     }
   }
 
-  private func toggleDecision() {
-    let apply = { decisionExpanded.toggle() }
+  @ViewBuilder private func decisionRow(_ target: OKRTarget, count: Int) -> some View {
+    let draft = !goal.isArchived && hasDraft(target)
+    let isDecisionOpen = decisionExpanded ?? (count > 0 || draft)
+    if target.text.isEmpty {
+      let layout =
+        typeSize.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+        : AnyLayout(HStackLayout(spacing: Deernova.space2))
+      layout {
+        Text(tr("取舍") + " —").font(.caption).foregroundStyle(.inkTertiary)
+        if draft { resumeDraftButton(target) }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    } else {
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        Button {
+          setDecisionExpanded(!isDecisionOpen)
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: isDecisionOpen ? "chevron.down" : "chevron.right")
+              .font(.caption2)
+            Text(tr("取舍")).font(.caption)
+            if !isDecisionOpen {
+              Text(target.text)
+                .font(.caption)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if count > 0 && !goal.isArchived && !isDecisionOpen {
+              HStack(spacing: 3) {
+                Image(systemName: "text.bubble")
+                Text("\(count)").monospacedDigit()
+              }
+              .font(.caption2)
+              .foregroundStyle(.inkSecondary)
+            }
+          }
+          .foregroundStyle(.inkTertiary)
+          .frame(minHeight: 28, alignment: .leading)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(tr(isDecisionOpen ? "已展开" : "已收起"))
+
+        if isDecisionOpen {
+          Text(target.text)
+            .font(.footnote)
+            .lineSpacing(3)
+            .foregroundStyle(.inkSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+          if !goal.isArchived {
+            inlineCommentBadge(count: count, target: target, showLabel: true)
+          }
+        }
+      }
+      .contextMenu {
+        if !goal.isArchived {
+          Button {
+            comment(target)
+          } label: {
+            Label(tr("评论取舍"), systemImage: "text.bubble")
+          }
+        }
+      }
+    }
+  }
+
+  private func setDecisionExpanded(_ expanded: Bool) {
+    let apply = { decisionExpanded = expanded }
     if reduceMotion {
       apply()
     } else {

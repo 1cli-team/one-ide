@@ -6,6 +6,7 @@ export type CommentDraft = {
 	body: string;
 	files: DraftAttachment[];
 	okrTarget?: OkrTarget;
+	detachedFrom?: OkrTarget;
 };
 
 function useDraftState() {

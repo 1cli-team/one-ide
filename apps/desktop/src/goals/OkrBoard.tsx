@@ -144,7 +144,14 @@ export function OkrBoard({
 	};
 	const discuss = (target: OkrTarget) => {
 		if (goal.status === "archived") return null;
-		const count = commentCounts.get(anchorId(target)) ?? 0;
+		const id = anchorId(target);
+		const count = commentCounts.get(id) ?? 0;
+		const open = () =>
+			comment(
+				drafts[id]?.detachedFrom
+					? { turnId: "", detachedDraft: id }
+					: { turnId: "", okrTarget: target },
+			);
 		const label = tr("评论 %@", target.text);
 		if (count > 0) {
 			return (
@@ -153,21 +160,14 @@ export function OkrBoard({
 					className="okrDiscuss linked"
 					tip={label}
 					aria-label={label}
-					onClick={() => comment({ turnId: "", okrTarget: target })}
+					onClick={open}
 				>
 					<Icon name="comment" />
 					<span>{count}</span>
 				</Button>
 			);
 		}
-		return (
-			<Action
-				name="comment"
-				className="okrDiscuss"
-				label={label}
-				run={() => comment({ turnId: "", okrTarget: target })}
-			/>
-		);
+		return <Action name="comment" className="okrDiscuss" label={label} run={open} />;
 	};
 	const previous = !summary && !results.length ? latestSummary(turns) : undefined;
 	if (!summary && !results.length && !previous && !failures) return null;

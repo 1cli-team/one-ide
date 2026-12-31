@@ -30,7 +30,8 @@ private enum TurnSection: Hashable { case body, tools, comments }
 
   func draft(for target: OKRTarget) -> Draft {
     let draft = draft(for: target.id)
-    if !target.text.isEmpty && (!draft.hasContent || draft.okrTarget == nil) {
+    // Reopening a draft must respect a removed quote, even if the row was refilled.
+    if !target.text.isEmpty && !draft.hasContent {
       draft.okrTarget = target
     }
     return draft
@@ -66,10 +67,10 @@ struct GoalPage: View {
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
-  @State private var decisionExpanded = false
+  @State private var decisionExpanded: Bool?
   @State private var infoOverride: Bool?
   @State private var okrDraft: CommentDrafts.Draft?
-  @State private var detachedDraft: String?
+  @State private var detachedDraft: OKRTarget?
   @State private var scrollTarget: String?
   @State private var sourceAnchor: String?
   @State private var readingAnchor: String?
@@ -425,7 +426,7 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showComposer {
-        @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft ?? activeReply)
+        @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft?.id ?? activeReply)
         CommentComposer(
           board: board,
           goal: goal,
@@ -435,8 +436,9 @@ struct GoalPage: View {
           okrTarget: Binding(
             get: { okrDraft?.okrTarget },
             set: { target in
-              okrDraft?.okrTarget = target
-              if target == nil { okrDraft = nil }
+              draft.okrTarget = target
+              okrDraft = target == nil ? nil : draft
+              if target != nil { detachedDraft = nil }
             }),
           detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
@@ -609,7 +611,7 @@ struct GoalPage: View {
       ) { target in
         let draft = commentDrafts.draft(for: target)
         replying = ""
-        detachedDraft = draft.okrTarget == nil ? target.id : nil
+        detachedDraft = draft.okrTarget == nil ? target : nil
         okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
         focusTick += 1
@@ -1076,7 +1078,7 @@ private struct CommentComposer: View {
   @Binding var text: String
   @Bindable var drafts: AttachmentDrafts
   @Binding var okrTarget: OKRTarget?
-  @Binding var detachedDraft: String?
+  @Binding var detachedDraft: OKRTarget?
   @Binding var replying: String
   let replySource: String?
   let commentHint: String
@@ -1164,7 +1166,7 @@ private struct CommentComposer: View {
             Spacer()
           }
           Button {
-            detachedDraft = hasDraftContent ? okrTarget?.id : nil
+            detachedDraft = hasDraftContent ? okrTarget : nil
             replying = ""
             okrTarget = nil
           } label: {
@@ -1197,6 +1199,16 @@ private struct CommentComposer: View {
             }
           }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
         }
+      }
+      if let detachedDraft, let available = goal.okr?.currentTarget(for: detachedDraft) {
+        VStack(alignment: .leading, spacing: 0) {
+          Text(tr("未引用 · %@", available.citation))
+            .foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
+          Button(tr("引用当前值")) { okrTarget = available }
+            .foregroundStyle(.ink).frame(minHeight: Deernova.hitMin).disabled(board.working)
+        }
+        .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Deernova.space3)
       }
       if changed && !compareInSheet {
         HStack(spacing: Deernova.space2) {

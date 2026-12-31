@@ -91,9 +91,10 @@ function CommentComposer({
 	const followSubmission = useRef<CommentDraft | undefined>(undefined);
 	const [dragging, setDragging] = useState(false);
 	const { body = "", files = [] } = draft ?? {};
-	const quoted = target?.okrTarget && (draft?.okrTarget ?? target.okrTarget);
+	const quoted = target?.okrTarget && (draft ? draft.okrTarget : target.okrTarget);
 	const quoteLabel = quoted ? okrLabel(quoted) : turnQuote;
 	const current = quoted && currentOkrTarget(goal.okr, quoted);
+	const available = draft?.detachedFrom && currentOkrTarget(goal.okr, draft.detachedFrom);
 	// A sibling summary field can change the shared version without changing the quote.
 	const changed =
 		quoted &&
@@ -223,7 +224,7 @@ function CommentComposer({
 		>
 			<div
 				key={quoted && `${anchorId(quoted)}-${quoted.version}`}
-				className={quoted ? "okrContext" : undefined}
+				className={quoted || available ? "okrContext" : undefined}
 			>
 				{target && !active && !target.detachedDraft && (
 					<div className="actions quoted">
@@ -243,6 +244,18 @@ function CommentComposer({
 								clear();
 							}}
 						/>
+					</div>
+				)}
+				{available && (
+					<div className="actions quoted updatedQuote">
+						<span>{tr("未引用 · %@", okrLabel(available))}</span>
+						<button
+							type="button"
+							disabled={save.isPending}
+							onClick={() => choose({ turnId: "", okrTarget: available })}
+						>
+							{tr("引用当前值")}
+						</button>
 					</div>
 				)}
 				{changed && (
@@ -400,12 +413,9 @@ export function Comments({
 	// Returning to the same row restores the measurement the draft was written against.
 	function updateDraft(key: string, change: (draft: CommentDraft) => Partial<CommentDraft>) {
 		setDrafts((prev) => {
-			const previous = prev[key] ?? { body: "", files: [] };
-			const next = {
-				...previous,
-				okrTarget: previous.okrTarget ?? target?.okrTarget,
-				...change(previous),
-			};
+			// Only a new draft inherits the row's quote. Editing a detached draft must not reattach it.
+			const previous = prev[key] ?? { body: "", files: [], okrTarget: target?.okrTarget };
+			const next = { ...previous, ...change(previous) };
 			if (next.body || next.files.length) return { ...prev, [key]: next };
 			const { [key]: _, ...rest } = prev;
 			return rest;
@@ -530,7 +540,10 @@ export function Comments({
 			onSubmitted={clearSubmittedDraft}
 			choose={(next) => {
 				if (next.okrTarget || next.detachedDraft) {
-					updateDraft(draftKey, () => ({ okrTarget: next.okrTarget }));
+					updateDraft(draftKey, (draft) => ({
+						okrTarget: next.okrTarget,
+						detachedFrom: next.detachedDraft ? draft.okrTarget : undefined,
+					}));
 				}
 				choose(next);
 			}}

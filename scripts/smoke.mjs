@@ -500,8 +500,8 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
-  async function backgroundApp() {
-    shell("input", "keyevent", "KEYCODE_HOME");
+  async function backgroundApp(key = "KEYCODE_HOME") {
+    shell("input", "keyevent", key);
     await waitForControl("Android home", (node, tree) =>
       node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
     );
@@ -636,15 +636,19 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(!online.inviting && !online.retrying);
     return online;
   }
-  // Only pause the temporary service on the hosted emulator runner. This
-  // keeps the view observable between a user action and its fresh snapshot.
-  async function delaySnapshot(check) {
+  // Pause only the disposable desktop while observing the phone before a reply.
+  async function delayDesktop(check) {
     const desktop = server;
     assert.ok(desktop.kill("SIGSTOP"));
-    const resume = () => desktop.kill("SIGCONT");
+    let resumed = false;
+    const resume = () => {
+      if (!resumed) desktop.kill("SIGCONT");
+      resumed = true;
+    };
     const safety = setTimeout(resume, 12_000);
     try {
       await check();
+      assert.ok(!resumed, "Desktop resumed before the pending action was observed");
     } finally {
       clearTimeout(safety);
       resume();
@@ -723,8 +727,24 @@ async function pairFromCamera(exchange, lanAddress) {
     await waitForEntry("ready");
   }
 
-  async function submitManualPairing(preview) {
-    shell("input", "keyevent", "KEYCODE_ENTER");
+  async function backDuringPairing() {
+    await delayDesktop(async () => {
+      shell("input", "keyevent", "KEYCODE_ENTER");
+      await waitForControl(
+        "submitted pairing with a locked device name",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('class="android.widget.EditText"') &&
+          node.includes('text="Android"') &&
+          node.includes('enabled="false"') &&
+          tree.includes(english.messages["提交后按返回键，配对会在后台继续。"]) &&
+          controlEnabled(tree, english.messages["返回扫码"], false),
+      );
+      await backgroundApp("KEYCODE_BACK");
+    });
+  }
+
+  async function checkManualPairing(preview) {
     await control("设置");
     const { devices, inviting } = await request("/mobile");
     assert.equal(inviting, false);
@@ -937,14 +957,16 @@ async function pairFromCamera(exchange, lanAddress) {
     const cancelledInvite = await request("/mobile/invite", {});
     await request("/mobile/cancel", {});
     await enterInvitation(field, cancelledInvite.code);
-    shell("input", "keyevent", "KEYCODE_ENTER");
+    await backDuringPairing();
+    resumeApp();
     const retryField = await waitForEntry("expired");
     const rejected = await request("/mobile");
     assert.ok(!rejected.inviting && rejected.devices.length === 1 && rejected.devices[0].id === preview.id);
-    console.log("Android rejected the cancelled manual code and disabled Connect with only the preview paired");
+    console.log("Android returned from Back during pairing to the expired code error with only the preview paired");
     await enterInvitation(retryField, (await request("/mobile/invite", {})).code);
     console.log("Android cleared the previous error and enabled Connect before submitting the new code");
-    const debug = await submitManualPairing(preview);
+    shell("input", "keyevent", "KEYCODE_ENTER");
+    const debug = await checkManualPairing(preview);
     console.log("Android accepted a fresh code on the same manual pairing form with a separate ID and no grants");
     await request("/mobile/access", { id: debug.id, root, commands: true });
     await checkGrantedFolder(root);
@@ -996,9 +1018,25 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(pairedPreview.id === preview.id && pairedPreview.root === nextRoot && pairedPreview.commands === 1);
     console.log("Android reopened manual pairing with Connect disabled and the unsubmitted invitation still active");
     await enterInvitation(reopenedField, code);
-    const replacement = await submitManualPairing(preview);
+    await backDuringPairing();
+    // Observe the desktop result before bringing the phone back. Resume must
+    // restore this pairing, not submit the invitation a second time.
+    const joined = await waitFor((s) => !s.inviting, "/mobile");
+    assert.equal(joined.devices.length, 2);
+    const added = joined.devices.find((d) => d.id !== preview.id);
+    assert.ok(added && joined.devices.some((d) => d.id === preview.id));
+    resumeApp();
+    const replacement = await checkManualPairing(preview);
+    assert.equal(replacement.id, added.id);
     assert.notEqual(replacement.id, debug.id);
     assert.notEqual(replacement.pairingRef, debug.pairingRef);
+    console.log("Android kept one new pairing through Back while awaiting the desktop and resumed the same ID");
+    shell("am", "force-stop", pkg);
+    start();
+    await waitingForFolder();
+    await checkPairingID(replacement);
+    assert.equal((await request("/mobile")).devices.length, 2);
+    console.log("Android restored the background pairing ID on a cold start without another device");
     console.log("Manual pairing after removal reused the same code once with a new ID and no previous permissions");
 
     shell("am", "force-stop", pkg);
@@ -1058,7 +1096,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(join(nextRoot, folder));
     await backgroundApp();
     await request("/mobile/access", { id: preview.id, root });
-    await delaySnapshot(async () => {
+    await delayDesktop(async () => {
       resumeApp();
       await checkPendingAccess(nextRoot, { checking: true, draft });
     });
@@ -1172,7 +1210,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkPreview(other, desktopText, phoneText);
     writeFileSync(join(other, previewName), revisedText);
     const reopen = await appText(previewName, true);
-    await delaySnapshot(async () => {
+    await delayDesktop(async () => {
       tap(reopen);
       await waitForControl(
         "waiting for the desktop without exposing the previous preview",
@@ -1206,7 +1244,7 @@ async function pairFromCamera(exchange, lanAddress) {
     back();
     tap(await control("展开项目列表", true));
     const original = await projectRow(created);
-    await delaySnapshot(async () => {
+    await delayDesktop(async () => {
       tap(original);
       tap(await control("展开项目列表", true));
       tap(await control("设置"));
@@ -1444,7 +1482,7 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(await request("/usage"), [], "Reconnect submitted the draft");
     console.log("Android paused goal submission and workspace selection until reconnect without auto-saving");
     await backgroundApp();
-    await delaySnapshot(async () => {
+    await delayDesktop(async () => {
       resumeApp();
       await draftWorkspace(selected, { ...revised, notice: checkingAccess });
     });
@@ -1537,7 +1575,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await previewVisible(deniedText, phoneText);
     const confirmSave = await saveDialog(deniedName);
     await request("/mobile/revoke", { id: reader.id });
-    await delaySnapshot(async () => {
+    await delayDesktop(async () => {
       tap(confirmSave);
       await pausedPreview(checkingAccess, deniedText, deniedName);
     });

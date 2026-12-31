@@ -135,11 +135,12 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 		[reset],
 	);
 	useEffect(() => {
-		if (!paste) return;
+		// After submission the native request continues when Android backgrounds the app.
+		if (!paste || isPending) return;
 		function back(event: KeyboardEvent) {
 			if (event.key !== "Escape" || event.defaultPrevented || isIMEEvent(event)) return;
 			event.preventDefault();
-			if (!isPending) changeMethod(false);
+			changeMethod(false);
 		}
 		window.addEventListener("keydown", back);
 		return () => window.removeEventListener("keydown", back);
@@ -182,6 +183,7 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 								value={name}
 								placeholder="Android"
 								maxLength={32}
+								disabled={isPending}
 								onChange={(e) => setName(e.target.value)}
 							/>
 						</label>
@@ -211,11 +213,15 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 							{paste ? tr("返回扫码") : tr("粘贴配对信息")}
 						</button>
 						<Problem error={pair.error || error} />
-						<small>
-							{tr(
-								"同一局域网可直接扫码。远程使用时，两端都需连接 Tailscale 等私有网络，电脑端选择对应地址。",
-							)}
-						</small>
+						{isPending ? (
+							<small role="status">{tr("提交后按返回键，配对会在后台继续。")}</small>
+						) : (
+							<small>
+								{tr(
+									"同一局域网可直接扫码。远程使用时，两端都需连接 Tailscale 等私有网络，电脑端选择对应地址。",
+								)}
+							</small>
+						)}
 					</>
 				)}
 			</form>

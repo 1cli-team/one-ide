@@ -185,11 +185,26 @@ function prepareAndroid() {
             if ("one.manifest.toml".equals(files.getJSONObject(i).getString("name"))) manifest = true;
           if (!manifest)
             throw new AssertionError("Opened Windows project lost its manifest after folder removal");
+          String query = "project=" + project + "&path=one.manifest.toml";
+          byte[] contents;
+          try (var file = desktop.openProjectFile(query, null)) {
+            contents = file.body().bytes();
+            if (file.code() != 200 || contents.length < 10)
+              throw new AssertionError("Could not read the Windows project manifest");
+          }
+          try (var part = desktop.openProjectFile(query, "bytes=0-9")) {
+            if (part.code() != 206 || !java.util.Arrays.equals(part.body().bytes(), java.util.Arrays.copyOf(contents, 10)))
+              throw new AssertionError("Windows project file range did not match its preview");
+          }
           out.println("removed");
           for (int i = 0; i < 60; i++) {
             Thread.sleep(250);
             int status = desktop.request("/state", null).getInt("status");
-            if (status == 401) return;
+            if (status == 401) {
+              if (desktop.request("/projects/file?" + query, null).getInt("status") != 401)
+                throw new AssertionError("Windows project preview still accessible after revocation");
+              return;
+            }
             if (status != 200) throw new AssertionError("Unexpected phone status: " + status);
           }
           throw new AssertionError("Phone still had access after desktop revocation");
@@ -929,6 +944,33 @@ async function pairFromCamera(exchange, lanAddress) {
     // its full path, then verify the project that actually opened.
     mkdirSync(other);
     writeFileSync(join(other, "desktop-only.txt"), "Desktop project\n");
+    const previewName = "说明 + #1.txt";
+    const desktopText = "Desktop file";
+    const phoneText = "Phone file";
+    const revisedText = "Revised desktop file";
+    writeFileSync(join(other, previewName), desktopText);
+    writeFileSync(join(created, previewName), phoneText);
+    async function checkPreview(path, expected, previous) {
+      await waitForControl(
+        "selected project's file contents",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(expected) &&
+          !tree.includes(previous) &&
+          controlEnabled(tree, english.messages["复制内容"], true) &&
+          controlEnabled(tree, english.messages["下载文件"], true),
+      );
+      back();
+      await waitForControl(
+        "Back returned to the same project's files",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(path) &&
+          tree.includes(previewName) &&
+          !tree.includes(expected) &&
+          !tree.includes(english.messages["下载文件"]),
+      );
+    }
     await request("/projects/open", { path: other });
     const projectRow = (path) =>
       waitForControl(
@@ -954,8 +996,25 @@ async function pairFromCamera(exchange, lanAddress) {
         tree.includes("desktop-only.txt") &&
         !tree.includes("one.manifest.toml"),
     );
+    tap(await appText(previewName, true));
+    await checkPreview(other, desktopText, phoneText);
+    writeFileSync(join(other, previewName), revisedText);
+    const reopen = await appText(previewName, true);
+    await delaySnapshot(async () => {
+      tap(reopen);
+      await waitForControl(
+        "waiting for the desktop without exposing the previous preview",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(previewName) &&
+          controlEnabled(tree, english.messages["下载文件"], false) &&
+          !tree.includes(english.messages["复制内容"]) &&
+          !tree.includes(desktopText),
+      );
+    });
+    await checkPreview(other, revisedText, desktopText);
     back();
-    console.log("Android selected the other same-name project by its full path");
+    console.log("Android reopened a changed file without showing stale text and Back restored the file list");
 
     // The first project is cached with a folder grant. Returning to it
     // must not bring back the old grant while waiting for the desktop.
@@ -981,6 +1040,9 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("产物与目录", true));
     await appText(created);
     await appText("one.manifest.toml");
+    tap(await appText(previewName, true));
+    await checkPreview(created, phoneText, revisedText);
+    console.log("Android previewed distinct contents for the same filename in two same-name projects");
     console.log("Android showed the full project path and manifest after folder access was removed");
     back();
 
@@ -1388,12 +1450,12 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PhoneReply $phone) -ne 'removed') { throw 'Android still had folder access' }
         $null = Wait-Control "Change folder for Android (Pairing ID $first)"
         $null = Wait-Control $firstRoot
-        Write-Output 'Windows removed only the second Android folder and the phone still read the open project manifest'
+        Write-Output 'Windows removed only the second Android folder and Android read the full manifest and matching byte range'
         (Wait-Control "Revoke access for $label").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control "Check pairing ID $id on the phone"
         (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         if (!$phone.WaitForExit(20000) -or $phone.ExitCode -ne 0) { throw 'Phone did not confirm revocation' }
-        Write-Output 'Android decoded the rendered WebView2 QR, matched the pairing ID and received 401 after revocation'
+        Write-Output 'Android decoded the rendered WebView2 QR, matched the pairing ID and received 401 for workspace and file after revocation'
       } finally {
         if (!$phone.HasExited) { $phone.Kill() }
         $phone.Dispose()

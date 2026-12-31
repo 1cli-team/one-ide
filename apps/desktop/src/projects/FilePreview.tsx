@@ -371,7 +371,10 @@ export function FilePreview({
 			),
 	});
 
-	const meta = metaQuery.data;
+	// On a phone, the desktop may have changed the file since the last
+	// preview. Wait for this opening's metadata before exposing cached data.
+	const checkingFile = phone && !metaQuery.isFetchedAfterMount;
+	const meta = checkingFile || metaQuery.isError ? undefined : metaQuery.data;
 	const kind = meta?.kind ?? target.artifact?.kind ?? "file";
 	const isMedia = kind === "audio" || kind === "video";
 	const isImage = kind === "image";
@@ -409,6 +412,7 @@ export function FilePreview({
 			return { kind: "blob" as const, blob };
 		},
 		staleTime: 30_000,
+		gcTime: phone ? 0 : undefined,
 	});
 
 	const [blobUrl, setBlobUrl] = useState("");
@@ -438,7 +442,8 @@ export function FilePreview({
 		setVideoError(false);
 	}, [target.path, kind]);
 
-	const rawText = contentQuery.data?.kind === "text" ? contentQuery.data.text : "";
+	const rawText =
+		contentQuery.isSuccess && contentQuery.data.kind === "text" ? contentQuery.data.text : "";
 	const prettyJson = useMemo(() => {
 		if (kind !== "json" || !rawText) return null;
 		try {
@@ -580,7 +585,7 @@ export function FilePreview({
 	}
 
 	function renderBody() {
-		if (metaQuery.isPending) {
+		if (metaQuery.isPending || checkingFile) {
 			return (
 				<div className="previewEmpty">
 					<Loader />
@@ -844,7 +849,12 @@ export function FilePreview({
 									run={revealInFinder}
 								/>
 							)}
-							<Action name="download" label={tr("下载文件")} run={() => void downloadFile()} />
+							<Action
+								name="download"
+								label={tr("下载文件")}
+								disabled={phone && !meta}
+								run={() => void downloadFile()}
+							/>
 							<Tip label={tr("关闭")}>
 								<Dialog.Close aria-label={tr("关闭")} className="icon">
 									<Icon name="close" />

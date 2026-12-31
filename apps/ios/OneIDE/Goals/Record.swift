@@ -314,6 +314,7 @@ struct TurnRow: View {
   let item: ExecutionTurn
   let goal: Goal
   let count: Int
+  let open: () -> Void
   @Environment(\.dynamicTypeSize) private var typeSize
 
   @ViewBuilder private var indicators: some View {
@@ -331,7 +332,7 @@ struct TurnRow: View {
     let number = Text(verbatim: "#\(item.turn)").monospacedDigit()
     let preview = Text(item.preview).font(.subheadline).foregroundStyle(.ink)
     let time = Text(item.clockText(calendar: today.calendar)).monospacedDigit()
-    NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
+    Button(action: open) {
       Group {
         if typeSize.isAccessibilitySize {
           VStack(alignment: .leading, spacing: Deernova.space1) {

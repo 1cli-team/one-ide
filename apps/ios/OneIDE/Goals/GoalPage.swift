@@ -46,6 +46,10 @@ private struct DayGroup: Identifiable {
   let id: String
   let label: String
   let turns: [ExecutionTurn]
+
+  static func key(for date: Date, in calendar: Calendar) -> String {
+    String(Int(calendar.startOfDay(for: date).timeIntervalSince1970))
+  }
 }
 
 struct GoalPage: View {
@@ -76,6 +80,7 @@ struct GoalPage: View {
   @State private var sourceAnchor: String?
   @State private var readingAnchor: String?
   @State private var historyPosition: String?
+  @State private var historyOrigin: (turnID: String, dayID: String)?
   @State private var replying = ""
   @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
@@ -211,7 +216,7 @@ struct GoalPage: View {
     var buckets: [String: [ExecutionTurn]] = [:]
     for turn in sorted {
       let date = Date(timeIntervalSince1970: turn.timestamp)
-      let key = String(Int(calendar.startOfDay(for: date).timeIntervalSince1970))
+      let key = DayGroup.key(for: date, in: calendar)
       if buckets[key] == nil {
         order.append(key)
         labels[key] = formatDayHeading(date, today: today)
@@ -260,6 +265,22 @@ struct GoalPage: View {
         }
         .scrollPosition(id: $historyPosition, anchor: .top)
         .task {
+          // A time zone change can move the open turn into a collapsed day.
+          if let historyOrigin {
+            self.historyOrigin = nil
+            guard section == .turns,
+              let turn = visible.first(where: { $0.id == historyOrigin.turnID })
+            else { return }
+            let current = LocalDay()
+            let date = Date(timeIntervalSince1970: turn.timestamp)
+            let day = DayGroup.key(for: date, in: current.calendar)
+            guard day != historyOrigin.dayID else { return }
+            today = current
+            historyPosition = nil
+            readingDays.insert(day)
+            scrollTarget = turn.id
+            return
+          }
           // A result can change rank or source while its original turn is open.
           guard let sourceAnchor else { return }
           await Task.yield()
@@ -781,8 +802,10 @@ struct GoalPage: View {
       let groups = groupedByDay(visible)
       ForEach(groups) { group in
         let latest = groups.first?.id == group.id
-        let expanded = dayExpansion[group.id] ?? (latest || readingDays.contains(group.id))
+        // Revealing a moved turn must not overwrite the reader's saved choice.
+        let expanded = readingDays.contains(group.id) || (dayExpansion[group.id] ?? latest)
         Button {
+          readingDays.remove(group.id)
           dayExpansion[group.id] = !expanded
         } label: {
           HStack(spacing: Deernova.space2) {
@@ -800,7 +823,12 @@ struct GoalPage: View {
         Divider()
         if expanded {
           ForEach(group.turns) { item in
-            TurnRow(item: item, goal: goal, count: linked[item.id]?.count ?? 0)
+            TurnRow(item: item, goal: goal, count: linked[item.id]?.count ?? 0) {
+              // A reused row can outlive the group that created its action.
+              let date = Date(timeIntervalSince1970: item.timestamp)
+              historyOrigin = (item.id, DayGroup.key(for: date, in: today.calendar))
+              openTurn(item.id)
+            }
             if item.id != group.turns.last?.id { Divider() }
           }
         }

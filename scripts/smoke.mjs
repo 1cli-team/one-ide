@@ -110,10 +110,10 @@ function prepareAndroid() {
     import static java.nio.charset.StandardCharsets.UTF_8;
 
     class Phone {
-      static String decode(BufferedImage qr) throws Exception {
+      static BinaryBitmap bitmap(BufferedImage qr) {
         int w = qr.getWidth(), h = qr.getHeight();
         var pixels = new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
-        return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(pixels))).getText();
+        return new BinaryBitmap(new HybridBinarizer(pixels));
       }
 
       static JSONObject access(Desktop desktop) throws Exception {
@@ -139,7 +139,7 @@ function prepareAndroid() {
         String[] rect = in.readLine().split(" ");
         var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
                                    Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
-        return decode(screen.createScreenCapture(bounds));
+        return new QRCodeReader().decode(bitmap(screen.createScreenCapture(bounds))).getText();
       }
 
       // Keep this client alive across the desktop restart. Never emit the pixels,
@@ -247,7 +247,10 @@ function prepareAndroid() {
           png = in.readLine();
         }
         if (png == null) return;
-        String code = decode(ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png))));
+        // Only the server's original PNG has exactly one unscaled, axis-aligned symbol.
+        var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
+        String code = new QRCodeReader().decode(bitmap(image),
+            java.util.Map.of(DecodeHintType.PURE_BARCODE, true)).getText();
         String[] wrong = code.split(":");
         wrong[4] = (wrong[4].startsWith("A") ? "B" : "A") + wrong[4].substring(1);
         try {

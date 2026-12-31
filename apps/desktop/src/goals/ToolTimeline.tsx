@@ -70,6 +70,9 @@ function liveActionLabel(step: TraceStep | undefined): {
 	const meta = classifyTool(step);
 	let label: string;
 	switch (meta.category) {
+		case "goalQuery":
+			label = tr("正在查询目标");
+			break;
 		case "run":
 			label = tr("正在运行命令");
 			break;

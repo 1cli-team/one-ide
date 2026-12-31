@@ -36,7 +36,7 @@ private struct ForcedOpen: Equatable {
 }
 
 private enum ActionCategory {
-  case run, read, edit, delete, search, fetch, record, memory, other
+  case goalQuery, run, read, edit, delete, search, fetch, record, memory, other
 }
 
 private struct ToolMeta {
@@ -106,9 +106,6 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
   {
     return ToolMeta(category: .memory, verb: tr("记忆"), rawName: rawName)
   }
-  if low.contains("get_goal") {
-    return ToolMeta(category: .read, verb: tr("查询"), rawName: rawName)
-  }
   return nil
 }
 
@@ -156,6 +153,11 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
 
 @MainActor private func classifyTool(_ step: TraceStep) -> ToolMeta {
   let rawName = normalizeRawToolName(step.name, step.title, step.toolKind)
+  if rawName.trimmingCharacters(in: .whitespaces).lowercased()
+    .wholeMatch(of: #/(?:one[-_]ide/)?(?:get_goal|list_goals)/#) != nil
+  {
+    return ToolMeta(category: .goalQuery, verb: tr("查询"), rawName: rawName)
+  }
   let nameLow = step.name.trimmingCharacters(in: .whitespaces).lowercased()
   let titleLow = step.title.trimmingCharacters(in: .whitespaces).lowercased()
   let kind = step.toolKind.lowercased()
@@ -226,6 +228,7 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
 }
 
 @MainActor private func summarizeToolGroup(_ steps: [TraceStep]) -> String {
+  var goalQuery = 0
   var run = 0
   var read = 0
   var edit = 0
@@ -236,6 +239,7 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
   var other = 0
   for s in steps {
     switch classifyTool(s).category {
+    case .goalQuery: goalQuery += 1
     case .run: run += 1
     case .read: read += 1
     case .edit, .delete: edit += 1
@@ -247,14 +251,18 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
     }
   }
   var parts: [String] = []
-  if run > 0 { parts.append(tr("已运行 %@ 个命令", run)) }
-  if read > 0 { parts.append(tr("已读取 %@ 个文件", read)) }
-  if edit > 0 { parts.append(tr("已修改 %@ 个文件", edit)) }
-  if search > 0 { parts.append(tr("已搜索 %@ 次", search)) }
-  if fetch > 0 { parts.append(tr("已获取 %@ 个网页", fetch)) }
-  if memory > 0 { parts.append(tr("已访问记忆 %@ 次", memory)) }
-  if record > 0 { parts.append(tr("已记录 %@ 条进展", record)) }
-  if other > 0 { parts.append(tr("已调用 %@ 个工具", other)) }
+  func add(_ count: Int, _ single: String, _ plural: String) {
+    if count > 0 { parts.append(count == 1 ? tr(single) : tr(plural, count)) }
+  }
+  add(goalQuery, "已查询目标 1 次", "已查询目标 %@ 次")
+  add(run, "已运行 1 个命令", "已运行 %@ 个命令")
+  add(read, "已读取 1 个文件", "已读取 %@ 个文件")
+  add(edit, "已修改 1 个文件", "已修改 %@ 个文件")
+  add(search, "已搜索 1 次", "已搜索 %@ 次")
+  add(fetch, "已获取 1 个网页", "已获取 %@ 个网页")
+  add(memory, "已访问记忆 1 次", "已访问记忆 %@ 次")
+  add(record, "已记录 1 条进展", "已记录 %@ 条进展")
+  add(other, "已调用 1 个工具", "已调用 %@ 个工具")
   let sep = Preferences.shared.language == .english ? ", " : "，"
   if parts.isEmpty { return tr("已调用 %@ 个工具", steps.count) }
   if parts.count <= 2 { return parts.joined(separator: sep) }
@@ -1016,7 +1024,8 @@ private struct ToolDetailModel {
   var hasPreview: Bool { !inputFields.isEmpty || !outputFields.isEmpty || !diffs.isEmpty }
   var hasRaw: Bool { parsedInput != nil || parsedOutput != nil }
 
-  @MainActor init(step: TraceStep, category: ActionCategory) {
+  @MainActor init(step: TraceStep, category action: ActionCategory) {
+    let category: ActionCategory = action == .goalQuery ? .read : action
     let input = parsePayload(step.input)
     let output = parsePayload(step.output)
     self.parsedInput = input
@@ -1425,6 +1434,7 @@ private struct RunningFooterView: View {
     if step.kind == "thought" { return tr("正在思考") }
     if step.kind == "message" { return tr("正在生成回复") }
     switch classifyTool(step).category {
+    case .goalQuery: return tr("正在查询目标")
     case .run: return tr("正在运行命令")
     case .read: return tr("正在读取文件")
     case .edit, .delete: return tr("正在修改文件")

@@ -793,8 +793,8 @@ struct GoalPage: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(expanded ? tr("已展开") : tr("已收起"))
-        .onAppear {
-          // Keep a day the reader saw open until they leave history or close it.
+        .onChange(of: latest, initial: true) {
+          // Filtering out comment-only days can make an existing header the latest.
           if latest && expanded { readingDays.insert(group.id) }
         }
         Divider()

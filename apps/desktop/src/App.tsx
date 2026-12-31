@@ -1,5 +1,13 @@
 import { tr, useLanguage } from "./i18n";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -71,15 +79,30 @@ export default function App() {
 	const wasDrawer = useRef(false);
 	useEffect(() => {
 		// Resizing can undock or dock the same editor without closing it.
-		if (drawer) {
-			const pane = document.querySelector<HTMLElement>('.rightPane[data-open="true"]');
-			if (pane && !pane.contains(document.activeElement)) {
-				pane.querySelector<HTMLElement>(".rightPaneClose")?.focus();
-			}
-		} else if (wasDrawer.current && panel === "closed") {
-			opener.current?.focus();
-		}
+		if (wasDrawer.current && panel === "closed") opener.current?.focus();
 		wasDrawer.current = drawer;
+		const origin = document.activeElement;
+		const fromToolbar = panel === "comments" && origin === commentButton.current;
+		if (!drawer && !fromToolbar) return;
+		const pane = document.querySelector<HTMLElement>('.rightPane[data-open="true"]');
+		if (!pane || pane.contains(origin)) return;
+		const discussion = fromToolbar && pane.querySelector<HTMLElement>(".discussion[tabindex]");
+		const first = discussion || pane.querySelector<HTMLElement>(".rightPaneClose");
+		// WebKit can still hide the opening pane for one frame. Respect any intervening focus.
+		const focus = () => {
+			if (document.activeElement === origin) first?.focus({ preventScroll: true });
+		};
+		let frame = requestAnimationFrame(() => {
+			if (getComputedStyle(pane).visibility === "hidden") frame = requestAnimationFrame(focus);
+			else focus();
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [drawer, panel]);
+	const closePanel = useCallback(() => {
+		if (!drawer && panel === "comments" && document.activeElement?.closest(".comments")) {
+			commentButton.current?.focus({ preventScroll: true });
+		}
+		setPanel("closed");
 	}, [drawer, panel]);
 	useEffect(subscribe, []);
 	function manage() {
@@ -94,7 +117,7 @@ export default function App() {
 				if (settings) setSettings(false);
 				else if (modal) return;
 				else if (side) setSide(false);
-				else if (drawer || (!phone && panel !== "closed")) setPanel("closed");
+				else if (drawer || (!phone && panel !== "closed")) closePanel();
 				else if (!phone) return;
 				else if (!narrowList && turnBack.current) turnBack.current.click();
 				else if (!narrowList && narrowWindow.matches) setList(true);
@@ -107,7 +130,7 @@ export default function App() {
 		};
 		window.addEventListener("keydown", shortcut);
 		return () => window.removeEventListener("keydown", shortcut);
-	}, [modal, settings, side, drawer, panel, narrowList]);
+	}, [modal, settings, side, drawer, panel, narrowList, closePanel]);
 	const selectProject = (id: string) => {
 		localStorage.setItem("project", id);
 		setProject(id);
@@ -201,7 +224,6 @@ export default function App() {
 		);
 	const current = d.projects.find((p) => p.id === d.project);
 	const filesOpen = panel === "files";
-	const closePanel = () => setPanel("closed");
 	const dismiss = () => {
 		setSide(false);
 		closePanel();

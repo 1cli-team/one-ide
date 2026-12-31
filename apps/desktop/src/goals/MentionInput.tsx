@@ -252,6 +252,7 @@ export const MentionInput = forwardRef<
 	ref,
 ) {
 	const editorRef = useRef<HTMLDivElement>(null);
+	const savedSelection = useRef<Range | null>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const lastSyncedRef = useRef<{ key: string; value: string }>({ key: "", value: "" });
 	const onChangeRef = useRef(onChange);
@@ -271,11 +272,27 @@ export const MentionInput = forwardRef<
 		const keyChanged = lastSyncedRef.current.key !== draftKey;
 		const externalReset = lastSyncedRef.current.value !== value;
 		if (keyChanged || externalReset) {
+			savedSelection.current = null;
 			renderValueInto(el, value, attachmentNames);
 			lastSyncedRef.current = { key: draftKey, value };
 			if (keyChanged) setTrigger(null);
 		}
 	}, [draftKey, value, attachmentNames]);
+
+	// WebKit may clear the selection before blur when tabbing to a quote action.
+	useEffect(() => {
+		const remember = () => {
+			const el = editorRef.current;
+			if (!el || document.activeElement !== el) return;
+			const selection = window.getSelection();
+			const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+			if (range && el.contains(range.commonAncestorContainer)) {
+				savedSelection.current = range.cloneRange();
+			}
+		};
+		document.addEventListener("selectionchange", remember);
+		return () => document.removeEventListener("selectionchange", remember);
+	}, []);
 
 	const open = trigger !== null && !disabled;
 	const query = trigger?.query ?? "";
@@ -413,7 +430,22 @@ export const MentionInput = forwardRef<
 	useImperativeHandle(
 		ref,
 		() => ({
-			focus: (options) => editorRef.current?.focus(options),
+			focus: (options) => {
+				const el = editorRef.current;
+				if (!el || disabled || document.activeElement === el) return;
+				const range = savedSelection.current;
+				el.focus(options);
+				if (document.activeElement !== el) return;
+				const selection = window.getSelection();
+				if (!selection) return;
+				if (range && el.contains(range.commonAncestorContainer)) {
+					selection.removeAllRanges();
+					selection.addRange(range);
+				} else if (el.hasChildNodes()) {
+					// A reloaded draft has no live range. Resume after its text and mentions.
+					selection.collapse(el, el.childNodes.length);
+				}
+			},
 			scrollIntoView: (options) => editorRef.current?.scrollIntoView(options),
 			openMention: () => {
 				const el = editorRef.current;

@@ -475,6 +475,8 @@ export function FilePreview({
 	}, [kind, rawText, fileName]);
 
 	const displayText = jsonFormatted && prettyJson ? prettyJson : rawText;
+	const canCopy = isTextLike && !!displayText;
+	const copyLabel = copied ? tr("已复制") : tr("复制内容");
 
 	async function copyText() {
 		if (!displayText) return;
@@ -877,10 +879,10 @@ export function FilePreview({
 							</div>
 						)}
 						{renderModeSwitch()}
-						{isTextLike && !!displayText && (
+						{!phone && canCopy && (
 							<Action
 								name={copied ? "check" : "copy"}
-								label={copied ? tr("已复制") : tr("复制内容")}
+								label={copyLabel}
 								run={() => void copyText()}
 							/>
 						)}
@@ -922,6 +924,11 @@ export function FilePreview({
 							</span>
 						)}
 						<div className="previewSubbarMeta">
+							{phone && canCopy && (
+								<button type="button" className="secondary" onClick={() => void copyText()}>
+									{copyLabel}
+								</button>
+							)}
 							{currentDownload && download.data === true && (
 								<span role="status">{tr("文件已保存")}</span>
 							)}

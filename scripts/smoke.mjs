@@ -1359,9 +1359,10 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
     # Node and the Android transport both write UTF-8, independent of the host code page.
     [Console]::SetIn([IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8))
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
-    function Wait-Control([string]$name) {
+    function Wait-Control([string]$name, [switch]$probe) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
       $deadline = [DateTime]::UtcNow.AddSeconds(30)
+      if ($probe) { $deadline = [DateTime]::UtcNow.AddSeconds(3) }
       do {
         $app.Refresh()
         if ($app.HasExited) { throw "One IDE exited while waiting for $name" }
@@ -1372,13 +1373,27 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
         }
         Start-Sleep -Milliseconds 200
       } while ([DateTime]::UtcNow -lt $deadline)
+      if ($probe) { return $null }
       throw "Missing enabled control in One IDE: $name"
     }
     function Open-PhoneTab([string]$build) {
       $settings = Wait-Control 'Settings'
       $settings.SetFocus()
       $settings.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      $tab = Wait-Control 'Phone' -probe
+      if (!$tab) {
+        # On startup WebView2 can expose Settings before it handles the first invoke.
+        # A successful open makes the original page inert and exposes a Settings heading.
+        $current = Wait-Control 'Settings' -probe
+        if ($current -and !$current.Current.IsOffscreen -and
+            $current.Current.ControlType -eq [ControlType]::Button -and
+            [Automation]::Compare($settings, $current)) {
+          $current.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+          Write-Output 'Windows repeated Settings on the same enabled startup button'
+        }
+        $tab = Wait-Control 'Phone'
+      }
+      $tab.GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
       $null = Wait-Control $build
     }
     function Wait-PairingTime([int]$below) {

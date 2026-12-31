@@ -1,5 +1,5 @@
 import { tr } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
@@ -26,6 +26,11 @@ type Status = {
 };
 type Invitation = { png: string; code: string; expires: number };
 type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
+type ConnectionAction = StartConnection | "stop" | "invite" | "cancel";
+
+function requestsInvite(action: ConnectionAction) {
+	return typeof action === "string" ? action === "invite" : action.pair;
+}
 
 function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
@@ -353,11 +358,12 @@ function PairedDevice({
 	);
 }
 
-export function MobileSettings({ active }: { active: boolean }) {
+export function MobileSettings({ open, active }: { open: boolean; active: boolean }) {
 	const [invite, setInvite] = useState<Invitation>();
+	const wantsInvite = useRef(false);
 	const status = useQuery({
 		queryKey: ["mobile"],
-		enabled: active || !!invite,
+		enabled: open && (active || !!invite),
 		queryFn: () => api<Status>("/mobile"),
 		refetchInterval: (query) => {
 			if (invite || query.state.data?.retrying) return 1500;
@@ -368,36 +374,49 @@ export function MobileSettings({ active }: { active: boolean }) {
 	const host = data?.address.split(":")[0] ?? "";
 	const adapters = data?.adapters?.[host]?.join(", ");
 	const manage = useMutation({
+		// A newly opened Settings page must issue its code after the old page's cancellation.
+		scope: { id: "mobile-listener" },
 		gcTime: 0,
-		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
+		mutationFn: async (action: ConnectionAction) => {
+			if (action === "invite" && !wantsInvite.current) return null;
 			if (typeof action === "string") return api<Invitation | null>("/mobile/" + action, {});
 			const { pair, ...settings } = action;
 			await api("/mobile/start", settings);
-			return pair ? api<Invitation>("/mobile/invite", {}) : null;
+			return pair && wantsInvite.current ? api<Invitation>("/mobile/invite", {}) : null;
 		},
 		onError: async (_, action) => {
 			const { data } = await status.refetch();
 			// The live listener status owns the error until the address returns.
-			if ((action === "invite" || (typeof action !== "string" && action.pair)) && data?.retrying)
-				manage.reset();
+			if (requestsInvite(action) && data?.retrying) manage.reset();
 		},
 		onSuccess: async (result) => {
+			if (result && !wantsInvite.current) return;
+			if (!result) wantsInvite.current = false;
 			await status.refetch();
-			setInvite(result ?? undefined);
+			setInvite(wantsInvite.current && result ? result : undefined);
 		},
 	});
-	const invitingRef = useRef(false);
-	invitingRef.current = !!invite && !!data?.inviting;
+	const { mutate } = manage;
+	function start(action: StartConnection | "invite") {
+		// Record intent before the first request, including "Turn on and pair".
+		wantsInvite.current = requestsInvite(action);
+		mutate(action);
+	}
 	useEffect(() => {
-		if (invite && !data?.inviting) {
+		if (invite && !data?.inviting && !manage.isPending) {
+			wantsInvite.current = false;
 			setInvite(undefined);
 		}
-	}, [invite, data?.inviting]);
-	useEffect(() => {
+	}, [invite, data?.inviting, manage.isPending]);
+	useLayoutEffect(() => {
+		// Reveal keeps the page mounted through the exit animation.
+		if (!open) return;
 		return () => {
-			if (invitingRef.current) void api("/mobile/cancel", {}).catch(() => {});
+			if (!wantsInvite.current) return;
+			wantsInvite.current = false;
+			mutate("cancel");
 		};
-	}, []);
+	}, [open, mutate]);
 	return (
 		<div>
 			<div className="mobileConfig">
@@ -427,12 +446,12 @@ export function MobileSettings({ active }: { active: boolean }) {
 							<button
 								className="primary"
 								disabled={manage.isPending}
-								onClick={() => manage.mutate("invite")}
+								onClick={() => start("invite")}
 							>
 								{invite && data.inviting ? tr("生成新配对码") : tr("配对手机")}
 							</button>
 						)}
-						<button disabled={manage.isPending} onClick={() => manage.mutate("stop")}>
+						<button disabled={manage.isPending} onClick={() => mutate("stop")}>
 							{tr("关闭连接")}
 						</button>
 					</div>
@@ -441,7 +460,7 @@ export function MobileSettings({ active }: { active: boolean }) {
 						<ConnectionForm
 							data={data}
 							busy={manage.isPending}
-							start={manage.mutate}
+							start={start}
 							refresh={() => void status.refetch()}
 						/>
 					)
@@ -462,14 +481,10 @@ export function MobileSettings({ active }: { active: boolean }) {
 					</small>
 				)}
 				{data?.problem && !data.retrying && (
-					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
+					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
-				{invite && data?.inviting && !manage.isPending && (
-					<PairingInvite
-						key={manage.submittedAt}
-						invite={invite}
-						cancel={() => manage.mutate("cancel")}
-					/>
+				{open && invite && data?.inviting && !manage.isPending && (
+					<PairingInvite key={manage.submittedAt} invite={invite} cancel={() => mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((device) => (

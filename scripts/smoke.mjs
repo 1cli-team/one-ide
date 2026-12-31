@@ -153,7 +153,7 @@ function prepareAndroid() {
         if (in.read() != 0xfeff) in.reset();
         var screen = new Robot();
         var rejected = new java.util.HashSet<String>();
-        for (String reason : java.util.List.of("cancelled", "expired")) {
+        for (String reason : java.util.List.of("cancelled", "expired", "closed")) {
           String previous = readWindowCode(screen, in, port);
           if (!rejected.add(previous)) throw new AssertionError("Windows reused a rejected code");
           out.println("decoded");
@@ -1543,8 +1543,12 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
     # Node and the Android transport both write UTF-8, independent of the host code page.
     [Console]::SetIn([IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8))
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
-    function Wait-Control([string]$name, [switch]$probe, [int]$timeoutSeconds = 30) {
+    function Wait-Control([string]$name, [switch]$probe, [int]$timeoutSeconds = 30, [switch]$button) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+      if ($button) {
+        # The Settings heading can still be present during the closing animation.
+        $match = [AndCondition]::new($match, [PropertyCondition]::new([AutomationElement]::ControlTypeProperty, [ControlType]::Button))
+      }
       $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
       if ($probe) { $deadline = [DateTime]::UtcNow.AddSeconds(3) }
       do {
@@ -1561,7 +1565,7 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
       throw "Missing enabled control in One IDE: $name"
     }
     function Open-PhoneTab([string]$build) {
-      $settings = Wait-Control 'Settings'
+      $settings = Wait-Control 'Settings' -button
       $settings.SetFocus()
       $settings.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $tab = Wait-Control 'Phone' -probe
@@ -1790,6 +1794,21 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected the expired code to fail' }
         Write-Output 'Windows closed the enlarged QR at expiry and rejected it before a fresh invitation'
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        if ((Read-PairingCode $phone (Wait-PairingImage)) -ne 'decoded') { throw 'Cannot read the code before leaving Settings' }
+        (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control 'Settings' -button
+        $phone.StandardInput.WriteLine('closed')
+        if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected leaving Settings to invalidate the code' }
+        Write-Output 'Windows rejected the unused QR after leaving Settings before reopening the page'
+        Open-PhoneTab "One IDE Preview $version"
+        # Leave immediately without waiting for the QR, then request one from the reopened page.
+        (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        Open-PhoneTab "One IDE Preview $version"
+        $null = Wait-Control "Pairing ID $first"
+        $null = Wait-Control $firstRoot
+        Write-Output 'Windows reopened Settings after a quick exit and retained the original phone and folder'
+        (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
         $large = Wait-PairingImage -enlarged
@@ -1889,7 +1908,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       (Wait-Control 'Turn on').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Pair phone'
       (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $settings = Wait-Control 'Settings'
+      $settings = Wait-Control 'Settings' -button
       foreach ($path in @([Console]::ReadLine(), [Console]::ReadLine())) {
         $row = Wait-Control "phoneDraft, $path"
         if ($row.Current.BoundingRectangle.Height -le $settings.Current.BoundingRectangle.Height) {

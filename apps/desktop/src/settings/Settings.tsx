@@ -14,12 +14,14 @@ import { ForgetComputer, PairedComputer, PhoneAccess } from "../phone/Session";
 import { AgentMark, agentName, Button, Icon, Loader, Problem, Tip } from "../ui";
 
 export function Settings({
+	open,
 	agents,
 	projects,
 	mobile,
 	close,
 	backLabel,
 }: {
+	open: boolean;
 	agents: Agent[];
 	projects: Project[];
 	mobile?: State["mobile"];
@@ -115,7 +117,7 @@ export function Settings({
 						</Tabs.Panel>
 						<Tabs.Panel value="mobile" className="scroll" keepMounted>
 							<div className="settingsContent">
-								<MobileSettings active={tab === "mobile"} />
+								<MobileSettings open={open} active={tab === "mobile"} />
 							</div>
 						</Tabs.Panel>
 					</>

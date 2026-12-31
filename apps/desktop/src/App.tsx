@@ -314,6 +314,7 @@ export default function App() {
 		<PhoneAccessIssue.Provider value={accessIssue}>
 			<Reveal open={settings} className="settingsLayer">
 				<Settings
+					open={settings}
 					agents={d.agents}
 					projects={d.projects}
 					mobile={d.mobile}

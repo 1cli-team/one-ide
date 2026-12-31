@@ -96,9 +96,13 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
 }
 
 @MainActor private func classifyBuiltinText(_ low: String, rawName: String) -> ToolMeta? {
-  if low.contains("record_event") || low.contains("add_comment")
-    || low.contains("upsert_key_result") || low.contains("set_goal_summary")
-  {
+  if low.contains("upsert_key_result") {
+    return ToolMeta(category: .record, verb: tr("更新结果"), rawName: rawName)
+  }
+  if low.contains("set_goal_summary") {
+    return ToolMeta(category: .record, verb: tr("刷新摘要"), rawName: rawName)
+  }
+  if low.contains("record_event") || low.contains("add_comment") {
     return ToolMeta(category: .record, verb: tr("记录"), rawName: rawName)
   }
   if low.contains("memory_recall") || low.contains("memory_remember")
@@ -156,7 +160,7 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
   if rawName.trimmingCharacters(in: .whitespaces).lowercased()
     .wholeMatch(of: #/(?:one[-_]ide/)?(?:get_goal|list_goals)/#) != nil
   {
-    return ToolMeta(category: .goalQuery, verb: tr("查询"), rawName: rawName)
+    return ToolMeta(category: .goalQuery, verb: tr("查询目标"), rawName: rawName)
   }
   let nameLow = step.name.trimmingCharacters(in: .whitespaces).lowercased()
   let titleLow = step.title.trimmingCharacters(in: .whitespaces).lowercased()
@@ -228,6 +232,10 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
 }
 
 @MainActor private func summarizeToolGroup(_ steps: [TraceStep]) -> String {
+  // A failed or pending write is an attempt, not a recorded update.
+  if steps.contains(where: { $0.status != "completed" }) {
+    return steps.count == 1 ? classifyTool(steps[0]).verb : formatCallCount(steps.count)
+  }
   var goalQuery = 0
   var run = 0
   var read = 0
@@ -674,7 +682,7 @@ struct ToolTimeline: View {
           }
         } else {
           if !toolSteps.isEmpty || hasExpandable {
-            HStack(spacing: Deernova.space3) {
+            let counts = HStack(spacing: Deernova.space3) {
               if !toolSteps.isEmpty {
                 Text(formatCallCount(toolSteps.count))
                   .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
@@ -683,7 +691,8 @@ struct ToolTimeline: View {
                 Text(tr("%@ 次失败", failedCount))
                   .font(.caption).monospacedDigit().foregroundStyle(.danger)
               }
-              Spacer(minLength: 0)
+            }
+            let controls = HStack(spacing: Deernova.space3) {
               if failedCount > 0 {
                 Button {
                   onlyFailed.toggle()
@@ -698,6 +707,7 @@ struct ToolTimeline: View {
                       in: RoundedRectangle(cornerRadius: Deernova.radiusXs))
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(onlyFailed ? .isSelected : [])
               }
               if hasExpandable && !onlyFailed {
                 Button {
@@ -708,6 +718,17 @@ struct ToolTimeline: View {
                     .font(.caption).foregroundStyle(.inkTertiary)
                 }
                 .buttonStyle(.plain)
+              }
+            }
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: Deernova.space3) {
+                counts.fixedSize()
+                Spacer(minLength: 0)
+                controls.fixedSize()
+              }
+              VStack(alignment: .leading, spacing: Deernova.space1) {
+                counts
+                controls
               }
             }
           }
@@ -955,24 +976,35 @@ private struct StepRowView: View {
       Button {
         if step.hasDetail { expanded.toggle() }
       } label: {
-        HStack(spacing: Deernova.space2) {
+        let action = HStack(spacing: Deernova.space2) {
           statusGlyph
           Text(meta.verb)
             .font(.deernovaCallout.weight(.semibold))
             .foregroundStyle(step.status == "interrupted" ? .inkTertiary : .ink)
-            .fixedSize()
-          if !summaryLine.isEmpty {
-            Text(summaryLine)
-              .font(.caption.monospaced())
-              .foregroundStyle(step.status == "failed" ? .danger : .inkSecondary)
-              .lineLimit(1)
+        }
+        let duration = Text(durationText)
+          .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+        let summary = summaryLine
+        let failed = step.status == "failed"
+        let message = Text(summary)
+          .font(.caption.monospaced())
+          .foregroundStyle(failed ? .danger : .inkSecondary)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            action.fixedSize()
+            if !summary.isEmpty {
+              message.lineLimit(1).fixedSize(horizontal: failed, vertical: false)
+            }
+            Spacer(minLength: 0)
+            if !durationText.isEmpty { duration.fixedSize() }
           }
-          Spacer(minLength: 0)
-          if !durationText.isEmpty {
-            Text(durationText)
-              .font(.caption).monospacedDigit()
-              .foregroundStyle(.inkTertiary)
-              .fixedSize()
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            HStack(spacing: Deernova.space2) {
+              action
+              Spacer(minLength: 0)
+              if !durationText.isEmpty { duration }
+            }
+            if !summary.isEmpty { message.lineLimit(failed ? 3 : 1) }
           }
         }
         .padding(.horizontal, 6)

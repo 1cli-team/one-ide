@@ -116,12 +116,13 @@ function humanizeUnknownName(raw: string): string {
 }
 
 function classifyBuiltinText(low: string, rawName: string): ToolMeta | null {
-	if (
-		low.includes("record_event") ||
-		low.includes("add_comment") ||
-		low.includes("upsert_key_result") ||
-		low.includes("set_goal_summary")
-	) {
+	if (low.includes("upsert_key_result")) {
+		return { category: "record", verb: tr("更新结果"), rawName, loader: "writing" };
+	}
+	if (low.includes("set_goal_summary")) {
+		return { category: "record", verb: tr("刷新摘要"), rawName, loader: "writing" };
+	}
+	if (low.includes("record_event") || low.includes("add_comment")) {
 		return { category: "record", verb: tr("记录"), rawName, loader: "writing" };
 	}
 	if (low.includes("memory_recall")) {
@@ -178,7 +179,7 @@ function classifyToolKind(kind: string, rawName: string): ToolMeta | null {
 export function classifyTool(step: TraceStep): ToolMeta {
 	const rawName = normalizeRawToolName(step.name, step.title, step.toolKind);
 	if (/^(?:one[-_]ide\/)?(?:get_goal|list_goals)$/i.test(rawName)) {
-		return { category: "goalQuery", verb: tr("查询"), rawName, loader: "reading" };
+		return { category: "goalQuery", verb: tr("查询目标"), rawName, loader: "reading" };
 	}
 	const nameLow = step.name.toLowerCase();
 	const titleLow = step.title.toLowerCase();
@@ -249,6 +250,10 @@ export function formatCallCount(count: number) {
 }
 
 export function summarizeToolGroup(steps: TraceStep[]): string {
+	// A failed or pending write is an attempt, not a recorded update.
+	if (steps.some((step) => step.status !== "completed")) {
+		return steps.length === 1 ? classifyTool(steps[0]).verb : formatCallCount(steps.length);
+	}
 	const counts: Record<ActionCategory, number> = {
 		goalQuery: 0,
 		run: 0,

@@ -1281,6 +1281,9 @@ header small {
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: start;
 	gap: var(--space-3);
+}
+.okrDecisionBody,
+.okrDecisionEmpty {
 	padding-left: calc(var(--icon-size-sm) + var(--space-2));
 }
 .okrDecisionText {

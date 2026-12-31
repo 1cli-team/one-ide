@@ -404,7 +404,7 @@ async function pairFromCamera(exchange, lanAddress) {
         console.log("Android control state:", label, flags?.join(" "));
       }
     }
-    for (const marker of ["desktop-only.txt", "one.manifest.toml", "手机项目 + #1", "手机项目 + #2"]) {
+    for (const marker of ["desktop-only.txt", "one.manifest.toml", "手机项目 + #1", "手机项目 + #2", "Phone file", "Desktop project"]) {
       if (tree.includes(marker)) visible.push(marker);
     }
     const { devices, inviting } = await request("/mobile");
@@ -1110,12 +1110,14 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(downloads(), beforeSave, "Cancelling Save created a file");
     console.log("Android cancelled system Save and returned to the same preview without writing a file");
     tap(await saveDialog());
-    await checkPreview(created, phoneText, resumedText, true);
+    await control("文件已保存");
     const downloadedHash = () => shell("sha256sum '/sdcard/Download/" + previewName + "'").split(/\s+/)[0];
     const savedHash = downloadedHash();
     const savedFiles = downloads().split("\n");
     assert.equal(savedHash, createHash("sha256").update(readFileSync(join(created, previewName))).digest("hex"));
     console.log("Android saved the original filename and verified the downloaded bytes against the selected project");
+    await checkPreview(created, phoneText, resumedText, true);
+    console.log("Android restored the current text, Copy and Download after system Save");
 
     // The file list is still open when the desktop renames the file. Try
     // both ways out of the missing preview without re-granting the share.

@@ -412,7 +412,14 @@ export function FilePreview({
 	const contentQuery = useQuery({
 		enabled:
 			!!meta && ((isTextLike && !tooLargeForText) || (isImage && !tooLargeForImage) || canEmbedPdf),
-		queryKey: ["project-file-body", project.id, target.path, meta?.modTime],
+		// Returning from DocumentsUI can recheck the same file before the
+		// previous body leaves the cache. Bind each phone read to that check.
+		queryKey: [
+			"project-file-body",
+			project.id,
+			target.path,
+			phone && meta ? metaQuery.dataUpdatedAt : meta?.modTime,
+		],
 		queryFn: async ({ signal }) => {
 			const blob = await fetchProjectFileBlob(project.id, target.path, signal);
 			if (isTextLike) return { kind: "text" as const, text: await blob.text() };

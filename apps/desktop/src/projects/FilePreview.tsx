@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import {
 } from "../api";
 import { tr } from "../i18n";
 import { phone, send } from "../phone/bridge";
+import { PhoneAccessIssue } from "../phone/Session";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Text, Tip, date } from "../ui";
 import { FileMark } from "./FileMark";
 
@@ -353,6 +354,7 @@ export function FilePreview({
 }) {
 	const [open, setOpen] = useState(false);
 	useEffect(() => setOpen(true), []);
+	const accessIssue = useContext(PhoneAccessIssue);
 
 	const fileName = useMemo(() => {
 		const parts = target.path.split("/");
@@ -360,6 +362,7 @@ export function FilePreview({
 	}, [target.path]);
 
 	const metaQuery = useQuery({
+		enabled: !accessIssue,
 		queryKey: ["project-file-meta", project.id, target.path],
 		queryFn: ({ signal }) =>
 			api<ProjectFileMeta>(
@@ -372,12 +375,13 @@ export function FilePreview({
 			),
 	});
 
-	// On a phone, the desktop may have changed the file since the last
-	// preview. Wait for this opening's metadata before exposing cached data.
-	const checkingFile =
-		(phone && !metaQuery.isFetchedAfterMount) || (metaQuery.isError && metaQuery.isFetching);
+	// A phone must recheck the file after the workspace reconnects as well
+	// as on first open. Ordinary workspace polls leave the preview alone.
+	const checkingFile = phone
+		? !metaQuery.isFetchedAfterMount || metaQuery.isFetching
+		: metaQuery.isError && metaQuery.isFetching;
 	const missing = metaQuery.error instanceof ApiError && metaQuery.error.status === 404;
-	const meta = checkingFile || metaQuery.isError ? undefined : metaQuery.data;
+	const meta = accessIssue || checkingFile || metaQuery.isError ? undefined : metaQuery.data;
 	const kind = meta?.kind ?? target.artifact?.kind ?? "file";
 	const isMedia = kind === "audio" || kind === "video";
 	const isImage = kind === "image";
@@ -794,6 +798,129 @@ export function FilePreview({
 		);
 	}
 
+	function renderPreview() {
+		if (accessIssue) {
+			return (
+				<>
+					<header className="previewHead">
+						<Dialog.Title className="previewIdentity">{tr("预览")}</Dialog.Title>
+						<Dialog.Close aria-label={tr("关闭")} className="icon">
+							<Icon name="close" />
+						</Dialog.Close>
+					</header>
+					<p className="previewEmpty" role="status">
+						{accessIssue}
+					</p>
+				</>
+			);
+		}
+		return (
+			<>
+				<header className="previewHead">
+					<div className="previewIdentity">
+						<FileMark name={fileName} />
+						<div className="previewTitleWrap">
+							<Dialog.Title className="clip" title={heading}>
+								{heading}
+							</Dialog.Title>
+							{showSubtitle && (
+								<span className="previewPath clip" title={target.path}>
+									{target.path}
+								</span>
+							)}
+						</div>
+					</div>
+					<div className="previewControls">
+						{onNavigate && (hasPrev || hasNext) && (
+							<div className="previewNav">
+								<Action
+									name="chevron-left"
+									label={tr("上一个产物")}
+									disabled={!hasPrev}
+									run={() => onNavigate(-1)}
+								/>
+								<Action
+									name="chevron-right"
+									label={tr("下一个产物")}
+									disabled={!hasNext}
+									run={() => onNavigate(1)}
+								/>
+							</div>
+						)}
+						{renderModeSwitch()}
+						{isTextLike && !!displayText && (
+							<Action
+								name={copied ? "check" : "copy"}
+								label={copied ? tr("已复制") : tr("复制内容")}
+								run={() => void copyText()}
+							/>
+						)}
+						{isTauri() && (
+							<Action
+								name="external"
+								label={
+									"macos" in document.documentElement.dataset
+										? tr("在访达中打开")
+										: tr("在文件管理器中打开")
+								}
+								run={revealInFinder}
+							/>
+						)}
+						<Action
+							name="download"
+							label={tr("下载文件")}
+							disabled={!meta}
+							run={() => void downloadFile()}
+						/>
+						<Tip label={tr("关闭")}>
+							<Dialog.Close aria-label={tr("关闭")} className="icon">
+								<Icon name="close" />
+							</Dialog.Close>
+						</Tip>
+					</div>
+				</header>
+
+				{(target.artifact?.summary || target.artifact?.turn || meta) && (
+					<div className="previewSubbar">
+						{target.artifact?.summary ? (
+							<span className="previewArtifactSummary clip" title={target.artifact.summary}>
+								{target.artifact.summary}
+							</span>
+						) : (
+							<span className="previewArtifactSummary muted clip" title={target.path}>
+								{target.path}
+							</span>
+						)}
+						<div className="previewSubbarMeta">
+							{meta && <span>{formatBytes(meta.size)}</span>}
+							{target.artifact?.updatedAt ? <span>{date(target.artifact.updatedAt)}</span> : null}
+							{target.artifact?.turn ? (
+								onJumpTurn ? (
+									<button
+										type="button"
+										className="okrSource"
+										onClick={() => {
+											const turn = target.artifact!.turn;
+											onClose(missing);
+											onJumpTurn(turn);
+										}}
+									>
+										#{target.artifact.turn}
+									</button>
+								) : (
+									<span>#{target.artifact.turn}</span>
+								)
+							) : null}
+						</div>
+					</div>
+				)}
+
+				<Problem error={actionError} />
+				<div className="previewBody">{renderBody()}</div>
+			</>
+		);
+	}
+
 	return (
 		<Dialog.Root
 			open={open}
@@ -804,108 +931,11 @@ export function FilePreview({
 		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="shade" />
-				<Dialog.Popup className="sheet filePreviewModal" aria-label={heading}>
-					<header className="previewHead">
-						<div className="previewIdentity">
-							<FileMark name={fileName} />
-							<div className="previewTitleWrap">
-								<Dialog.Title className="clip" title={heading}>
-									{heading}
-								</Dialog.Title>
-								{showSubtitle && (
-									<span className="previewPath clip" title={target.path}>
-										{target.path}
-									</span>
-								)}
-							</div>
-						</div>
-						<div className="previewControls">
-							{onNavigate && (hasPrev || hasNext) && (
-								<div className="previewNav">
-									<Action
-										name="chevron-left"
-										label={tr("上一个产物")}
-										disabled={!hasPrev}
-										run={() => onNavigate(-1)}
-									/>
-									<Action
-										name="chevron-right"
-										label={tr("下一个产物")}
-										disabled={!hasNext}
-										run={() => onNavigate(1)}
-									/>
-								</div>
-							)}
-							{renderModeSwitch()}
-							{isTextLike && !!displayText && (
-								<Action
-									name={copied ? "check" : "copy"}
-									label={copied ? tr("已复制") : tr("复制内容")}
-									run={() => void copyText()}
-								/>
-							)}
-							{isTauri() && (
-								<Action
-									name="external"
-									label={
-										"macos" in document.documentElement.dataset
-											? tr("在访达中打开")
-											: tr("在文件管理器中打开")
-									}
-									run={revealInFinder}
-								/>
-							)}
-							<Action
-								name="download"
-								label={tr("下载文件")}
-								disabled={!meta}
-								run={() => void downloadFile()}
-							/>
-							<Tip label={tr("关闭")}>
-								<Dialog.Close aria-label={tr("关闭")} className="icon">
-									<Icon name="close" />
-								</Dialog.Close>
-							</Tip>
-						</div>
-					</header>
-
-					{(target.artifact?.summary || target.artifact?.turn || meta) && (
-						<div className="previewSubbar">
-							{target.artifact?.summary ? (
-								<span className="previewArtifactSummary clip" title={target.artifact.summary}>
-									{target.artifact.summary}
-								</span>
-							) : (
-								<span className="previewArtifactSummary muted clip" title={target.path}>
-									{target.path}
-								</span>
-							)}
-							<div className="previewSubbarMeta">
-								{meta && <span>{formatBytes(meta.size)}</span>}
-								{target.artifact?.updatedAt ? <span>{date(target.artifact.updatedAt)}</span> : null}
-								{target.artifact?.turn ? (
-									onJumpTurn ? (
-										<button
-											type="button"
-											className="okrSource"
-											onClick={() => {
-												const turn = target.artifact!.turn;
-												onClose(missing);
-												onJumpTurn(turn);
-											}}
-										>
-											#{target.artifact.turn}
-										</button>
-									) : (
-										<span>#{target.artifact.turn}</span>
-									)
-								) : null}
-							</div>
-						</div>
-					)}
-
-					<Problem error={actionError} />
-					<div className="previewBody">{renderBody()}</div>
+				<Dialog.Popup
+					className="sheet filePreviewModal"
+					aria-label={accessIssue ? tr("预览") : heading}
+				>
+					{renderPreview()}
 				</Dialog.Popup>
 			</Dialog.Portal>
 		</Dialog.Root>

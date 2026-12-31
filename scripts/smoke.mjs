@@ -951,7 +951,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const revisedText = "Revised desktop file";
     writeFileSync(join(other, previewName), desktopText);
     writeFileSync(join(created, previewName), phoneText);
-    async function checkPreview(path, expected, previous) {
+    async function previewVisible(expected, previous) {
       await waitForControl(
         "selected project's file contents",
         (node, tree) =>
@@ -961,6 +961,26 @@ async function pairFromCamera(exchange, lanAddress) {
           controlEnabled(tree, english.messages["复制内容"], true) &&
           controlEnabled(tree, english.messages["下载文件"], true),
       );
+    }
+    function previewHidden(tree, previous) {
+      return (
+        !tree.includes(previous) &&
+        !tree.includes(previewName) &&
+        !tree.includes(english.messages["复制内容"]) &&
+        !tree.includes(english.messages["下载文件"])
+      );
+    }
+    async function pausedPreview(notice, previous) {
+      await waitForControl(
+        "file hidden until the desktop confirms access",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(notice) &&
+          previewHidden(tree, previous),
+      );
+    }
+    async function checkPreview(path, expected, previous) {
+      await previewVisible(expected, previous);
       back();
       await waitForControl(
         "Back returned to the same project's files",
@@ -1013,9 +1033,17 @@ async function pairFromCamera(exchange, lanAddress) {
           !tree.includes(desktopText),
       );
     });
-    await checkPreview(other, revisedText, desktopText);
+    await previewVisible(revisedText, desktopText);
+    await backgroundApp();
+    await request("/mobile/stop", {});
+    const resumedText = "Updated while offline";
+    writeFileSync(join(other, previewName), resumedText);
+    resumeApp();
+    await pausedPreview(offlineAccess, revisedText);
+    await request("/mobile/start", { path: address });
+    await checkPreview(other, resumedText, revisedText);
     back();
-    console.log("Android reopened a changed file without showing stale text and Back restored the file list");
+    console.log("Android hid the offline preview, read the updated file on reconnect and Back restored the file list");
 
     // The first project is cached with a folder grant. Returning to it
     // must not bring back the old grant while waiting for the desktop.
@@ -1042,7 +1070,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(created);
     await appText("one.manifest.toml");
     tap(await appText(previewName, true));
-    await checkPreview(created, phoneText, revisedText);
+    await checkPreview(created, phoneText, resumedText);
     console.log("Android previewed distinct contents for the same filename in two same-name projects");
     console.log("Android showed the full project path and manifest after folder access was removed");
 
@@ -1207,6 +1235,42 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkSavedComputer(preview, address);
     assert.deepEqual(await request("/usage"), usage, "Revocation changed the saved goal list");
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
+
+    // Re-pair the preview APK, leaving the same-name debug pairing intact.
+    // Keep a file open while the desktop revokes the new pairing in the background.
+    tap(await control("移除此电脑", true));
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
+    tap(await control("移除此电脑", true));
+    await control("扫码连接电脑");
+    await scanInvitation(await showInvitation());
+    tap(await control("展开项目列表", true));
+    const paired = (await request("/mobile")).devices;
+    assert.equal(paired.length, 2);
+    const reader = paired.find((d) => d.id !== replacement.id);
+    assert.notEqual(reader.pairingRef, preview.pairingRef);
+    assert.equal(reader.root, "");
+    assert.equal(reader.commands, 0);
+    tap(await projectRow(other));
+    tap(await control("产物与目录", true));
+    tap(await appText(previewName, true));
+    await previewVisible(resumedText, phoneText);
+    await backgroundApp();
+    await request("/mobile/revoke", { id: reader.id });
+    await delaySnapshot(async () => {
+      resumeApp();
+      await pausedPreview(checkingAccess, resumedText);
+    });
+    await waitForControl(
+      "revoked pairing without the open preview",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes(english.messages["访问已撤销，请移除此电脑并重新配对。"]) &&
+        previewHidden(tree, resumedText) &&
+        !tree.includes(other),
+    );
+    await checkSavedComputer(reader, address);
+    assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+    console.log("Android hid the open file and its actions during resume and exited after revocation with the new pairing ID");
   } finally {
     if (emulator.exitCode === null && !emulator.signalCode) {
       const exited = once(emulator, "exit");

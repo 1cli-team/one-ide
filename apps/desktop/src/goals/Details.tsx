@@ -1,5 +1,13 @@
 import { tr, useLanguage } from "../i18n";
-import { Component, createRef, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import {
+	Component,
+	createRef,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
 import { Menu } from "@base-ui/react/menu";
 import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
 import { OkrBoard } from "./OkrBoard";
@@ -161,7 +169,7 @@ export function Details({
 	comments,
 	comment,
 	turns,
-	dayOpen,
+	dayOpen: manualDays,
 	onDayChange,
 	showComments,
 	onShowCommentsChange,
@@ -212,10 +220,40 @@ export function Details({
 		() => (showComments ? turns : turns.filter((t) => t.source !== "comment")),
 		[turns, showComments],
 	);
+	const history = useRef<HTMLElement>(null);
+	const [readingDays, setReadingDays] = useState<Record<string, boolean>>({});
+	const dayOpen = useMemo(() => ({ ...readingDays, ...manualDays }), [readingDays, manualDays]);
 	const groupedDays = useMemo(
 		() => groupByDay(visibleTurns, dayOpen, lang),
 		[visibleTurns, dayOpen, lang],
 	);
+	const latestDay = groupedDays[0]?.key;
+	useLayoutEffect(() => {
+		const section = history.current;
+		const latest = section?.querySelector(".turnDay");
+		if (!section || !latest || !latestDay) return;
+		// The first turn of a new day must not unmount the rows being read.
+		// Once the reader leaves history, only manual choices survive.
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (entry.target === section && !entry.isIntersecting) {
+						setReadingDays((days) => (Object.keys(days).length ? {} : days));
+					} else if (
+						entry.target === latest &&
+						entry.isIntersecting &&
+						latest.hasAttribute("open")
+					) {
+						setReadingDays((days) => (days[latestDay] ? days : { ...days, [latestDay]: true }));
+					}
+				}
+			},
+			{ root: section.closest(".scroll") },
+		);
+		observer.observe(section);
+		observer.observe(latest);
+		return () => observer.disconnect();
+	}, [latestDay]);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
 		onSuccess: (_, action) => {
@@ -452,7 +490,7 @@ export function Details({
 						)}
 					</section>
 					<OkrBoard goal={g} turns={turns} comments={comments} comment={comment} view={view} />
-					<section className="records" aria-label={tr("执行历史")}>
+					<section className="records" ref={history} aria-label={tr("执行历史")}>
 						<div className="recordsBar">
 							<h2 className="recordsTitle">{tr("执行历史")}</h2>
 							{commentTurns.length > 0 && (

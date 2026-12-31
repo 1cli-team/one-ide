@@ -67,6 +67,7 @@ struct GoalPage: View {
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
   @State private var dayExpansion: [String: Bool] = [:]
+  @State private var readingDays: Set<String> = []
   @State private var decisionExpanded: Bool?
   @State private var infoOverride: Bool?
   @State private var okrDraft: CommentDrafts.Draft?
@@ -290,7 +291,10 @@ struct GoalPage: View {
       }
       .onChange(of: section) { _, section in
         if section != .overview { readingAnchor = nil }
-        if section != .turns { historyPosition = nil }
+        if section != .turns {
+          historyPosition = nil
+          readingDays.removeAll()
+        }
       }
       .scrollDismissesKeyboard(.interactively)
     }
@@ -758,6 +762,7 @@ struct GoalPage: View {
           .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(showCommentTurns ? .isSelected : [])
       }
     }
     if visible.isEmpty {
@@ -775,7 +780,8 @@ struct GoalPage: View {
     } else {
       let groups = groupedByDay(visible)
       ForEach(groups) { group in
-        let expanded = dayExpansion[group.id] ?? (groups.first?.id == group.id)
+        let latest = groups.first?.id == group.id
+        let expanded = dayExpansion[group.id] ?? (latest || readingDays.contains(group.id))
         Button {
           dayExpansion[group.id] = !expanded
         } label: {
@@ -784,7 +790,13 @@ struct GoalPage: View {
             GoalInfoRow(leading: Text(group.label), trailing: Text(tr("%@ 轮", group.turns.count)))
           }.font(.footnote).foregroundStyle(.inkSecondary).frame(minHeight: Deernova.hitMin)
             .contentShape(.rect)
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(expanded ? tr("已展开") : tr("已收起"))
+        .onAppear {
+          // Keep a day the reader saw open until they leave history or close it.
+          if latest && expanded { readingDays.insert(group.id) }
+        }
         Divider()
         if expanded {
           ForEach(group.turns) { item in

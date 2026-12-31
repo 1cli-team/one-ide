@@ -506,6 +506,7 @@ func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAcc
 		"POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete",
 		"POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen",
 		"GET /projects/tree", "GET /projects/files", "GET /templates",
+		"GET /projects/file", "HEAD /projects/file", "POST /artifacts/delete",
 		"GET /projects/folders", "POST /projects/folders/create", "POST /projects/create", "POST /projects/open":
 		return &phone
 	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":

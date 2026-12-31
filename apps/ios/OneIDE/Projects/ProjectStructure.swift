@@ -3,6 +3,7 @@ import SwiftUI
 struct ProjectStructure: View {
   let board: Board
   let project: Project
+  var goalId: String? = nil
   let allowed: Bool
   @State private var files: [FileItem]?
   @State private var fileError: String?
@@ -14,8 +15,52 @@ struct ProjectStructure: View {
   @State private var log: Command?
   @Environment(\.scenePhase) private var phase
   private struct CreatedFolder: Decodable { let name, path: String }
+
+  private var goalArtifacts: [GoalArtifact] {
+    guard let goalId,
+      let goal = board.snapshot?.goals.first(where: { $0.id == goalId })
+    else { return [] }
+    return goal.artifacts ?? []
+  }
+
+  private var otherArtifacts: [(item: GoalArtifact, goalTitle: String)] {
+    guard let goals = board.snapshot?.goals else { return [] }
+    var list: [(GoalArtifact, String)] = []
+    for g in goals where g.id != goalId {
+      for item in g.artifacts ?? [] {
+        list.append((item, g.title))
+      }
+    }
+    list.sort { $0.0.updatedAt > $1.0.updatedAt }
+    return list
+  }
+
   var body: some View {
+    let currentList = goalArtifacts
+    let otherList = otherArtifacts
     List {
+      Section {
+        if currentList.isEmpty && otherList.isEmpty {
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            Text(tr("暂未记录产物")).font(.subheadline).foregroundStyle(.inkSecondary)
+            Text(tr("Agent 在推进中生成的文档、音频、视频、页面等关键文件会汇总在这里。"))
+              .font(.caption).foregroundStyle(.inkTertiary)
+          }
+          .padding(.vertical, Deernova.space1)
+        } else {
+          ForEach(currentList) { item in
+            artifactRow(item, subtitle: nil)
+          }
+          if !otherList.isEmpty {
+            ForEach(otherList, id: \.item.id) { entry in
+              artifactRow(entry.item, subtitle: goalId != nil ? entry.goalTitle : nil)
+            }
+          }
+        }
+      } header: {
+        Text(tr("产物"))
+      }
+
       if allowed {
         if let error = terminal.pollError {
           RetryRow(message: error) { await terminal.poll(board.api, project.id) }
@@ -45,6 +90,7 @@ struct ProjectStructure: View {
           Text(tr("运行命令需在电脑端「手机连接」中授权。")).font(.footnote).foregroundStyle(.inkSecondary)
         }
       }
+
       Section {
         if let createError {
           Text(createError).font(.footnote).foregroundStyle(.danger)
@@ -60,6 +106,12 @@ struct ProjectStructure: View {
                 NavigationLink {
                   Directory(
                     api: board.api, project: project, root: project.path, relative: item.name)
+                } label: {
+                  FileLabel(item: item)
+                }
+              } else if !item.link {
+                NavigationLink {
+                  FilePreviewView(api: board.api, project: project, relativePath: item.name)
                 } label: {
                   FileLabel(item: item)
                 }
@@ -127,6 +179,68 @@ struct ProjectStructure: View {
         Button(tr("创建")) { createFolder() }
       }
   }
+
+  private func artifactRow(_ item: GoalArtifact, subtitle: String?) -> some View {
+    let fullPath = joinPath(project.path, item.path)
+    return NavigationLink {
+      FilePreviewView(
+        api: board.api, project: project, relativePath: item.path, artifact: item)
+    } label: {
+      HStack(alignment: .top, spacing: Deernova.space2) {
+        Mark(item.fileMark, size: Deernova.iconSizeMd)
+          .foregroundStyle(.inkSecondary)
+          .frame(width: 32, height: 32)
+          .background(.surfaceSunken, in: RoundedRectangle(cornerRadius: Deernova.radiusSm))
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+            Text(item.title)
+              .font(.subheadline.weight(.medium)).foregroundStyle(.ink)
+              .lineLimit(1)
+            Spacer(minLength: 0)
+            if item.turn > 0 {
+              Text("#\(item.turn)")
+                .font(.caption.monospacedDigit()).foregroundStyle(.inkTertiary)
+            }
+          }
+          if !item.summary.isEmpty {
+            Text(item.summary)
+              .font(.caption).foregroundStyle(.inkSecondary)
+              .lineLimit(1)
+          }
+          HStack(spacing: Deernova.space2) {
+            Text(item.path)
+              .font(.caption2.monospaced()).foregroundStyle(.inkTertiary)
+              .lineLimit(1).truncationMode(.middle)
+            if let subtitle, !subtitle.isEmpty {
+              Spacer(minLength: 0)
+              Text(subtitle).font(.caption2).foregroundStyle(.inkTertiary).lineLimit(1)
+            }
+          }
+        }
+      }
+      .padding(.vertical, 4)
+    }
+    .contextMenu {
+      Button {
+        UIPasteboard.general.string = fullPath
+      } label: {
+        Label(tr("复制路径"), systemImage: "doc.on.doc")
+      }
+      Button {
+        UIPasteboard.general.string = item.path
+      } label: {
+        Label(tr("复制相对路径"), systemImage: "link")
+      }
+      Divider()
+      Button(role: .destructive) {
+        board.action("/artifacts/delete", ["id": item.goal, "path": item.path])
+      } label: {
+        Label(tr("移出产物列表"), systemImage: "trash")
+      }
+    }
+    .workRow()
+  }
+
   func createFolder() {
     let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }

@@ -4,13 +4,25 @@ import { Menu } from "@base-ui/react/menu";
 import { Tabs } from "@base-ui/react/tabs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, client, type Project } from "../api";
+import { api, client, type Goal, type GoalArtifact, type Project } from "../api";
 import { phone } from "../phone/bridge";
-import { Action, Button, Icon, Loader, Problem, Reveal } from "../ui";
+import { Action, Button, Icon, Loader, Problem, Reveal, date } from "../ui";
 import { FileMark } from "./FileMark";
+import { FilePreview, type PreviewTarget } from "./FilePreview";
 
-type ContextMenuHandler = (e: ReactMouseEvent, relative: string, folder: boolean) => void;
-type ContextTarget = { relative: string; folder: boolean; x: number; y: number };
+type ContextMenuHandler = (
+	e: ReactMouseEvent,
+	relative: string,
+	folder: boolean,
+	artifact?: GoalArtifact,
+) => void;
+type ContextTarget = {
+	relative: string;
+	folder: boolean;
+	artifact?: GoalArtifact;
+	x: number;
+	y: number;
+};
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Task = { id: string; operation: string; module: string; interactive: boolean };
@@ -33,11 +45,15 @@ function Directory({
 	id,
 	path = "",
 	activeMenuPath,
+	previewPath,
+	onOpenFile,
 	onContextMenu,
 }: {
 	id: string;
 	path?: string;
 	activeMenuPath?: string;
+	previewPath?: string;
+	onOpenFile: (relative: string) => void;
 	onContextMenu: ContextMenuHandler;
 }) {
 	const files = useQuery({
@@ -75,18 +91,33 @@ function Directory({
 								path={relative}
 								name={item.name}
 								activeMenuPath={activeMenuPath}
+								previewPath={previewPath}
+								onOpenFile={onOpenFile}
 								onContextMenu={onContextMenu}
 							/>
-						) : (
+						) : item.link ? (
 							<div
 								className="fileLine"
 								title={relative}
 								data-popup-open={activeMenuPath === relative ? "" : undefined}
 								onContextMenu={(e) => onContextMenu(e, relative, false)}
 							>
-								{item.link ? <Icon name="link" /> : <FileMark name={item.name} />}
+								<Icon name="link" />
 								<span className="clip">{item.name}</span>
 							</div>
+						) : (
+							<button
+								type="button"
+								className="nav fileLine"
+								title={relative}
+								aria-current={previewPath === relative ? "true" : undefined}
+								data-popup-open={activeMenuPath === relative ? "" : undefined}
+								onClick={() => onOpenFile(relative)}
+								onContextMenu={(e) => onContextMenu(e, relative, false)}
+							>
+								<FileMark name={item.name} />
+								<span className="clip">{item.name}</span>
+							</button>
 						)}
 					</li>
 				);
@@ -105,12 +136,16 @@ function Folder({
 	path,
 	name,
 	activeMenuPath,
+	previewPath,
+	onOpenFile,
 	onContextMenu,
 }: {
 	id: string;
 	path: string;
 	name: string;
 	activeMenuPath?: string;
+	previewPath?: string;
+	onOpenFile: (relative: string) => void;
 	onContextMenu: ContextMenuHandler;
 }) {
 	const [open, setOpen] = useState(false);
@@ -133,6 +168,8 @@ function Folder({
 					id={id}
 					path={path}
 					activeMenuPath={activeMenuPath}
+					previewPath={previewPath}
+					onOpenFile={onOpenFile}
 					onContextMenu={onContextMenu}
 				/>
 			</Reveal>
@@ -150,14 +187,25 @@ function command(t: Task) {
 	return "one run " + t.operation + (t.module ? " -p " + t.module : "");
 }
 
+function fileBaseName(path: string) {
+	const parts = path.split("/");
+	return parts[parts.length - 1] || path;
+}
+
 export function Structure({
 	project,
+	goal,
+	goals,
 	close,
 	allowCommands,
+	onJumpTurn,
 }: {
 	project: Project;
+	goal?: Goal;
+	goals: Goal[];
 	close: () => void;
 	allowCommands: boolean;
+	onJumpTurn?: (turn: number) => void;
 }) {
 	const { id } = project;
 	const tasks = useQuery({
@@ -175,16 +223,59 @@ export function Structure({
 		mutationFn: async () => {
 			await Promise.all([
 				client.invalidateQueries({ queryKey: ["tree", id] }),
+				client.invalidateQueries({ queryKey: ["state"] }),
 				allowCommands && tasks.refetch(),
 				allowCommands && runs.refetch(),
 			]);
 		},
 	});
+	const removeArtifact = useMutation({
+		mutationFn: (item: GoalArtifact) =>
+			api("/artifacts/delete", { id: item.goal, path: item.path }),
+		onSuccess: (_, item) => {
+			setPreview((prev) =>
+				prev?.artifact?.goal === item.goal && prev.artifact.path === item.path ? undefined : prev,
+			);
+		},
+	});
+
+	const goalArtifacts = useMemo(() => goal?.artifacts ?? [], [goal?.artifacts]);
+	const otherArtifacts = useMemo(() => {
+		const goalTitles = new Map(goals.map((g) => [g.id, g.title]));
+		const list: { item: GoalArtifact; goalTitle: string }[] = [];
+		for (const g of goals) {
+			if (g.id === goal?.id) continue;
+			for (const item of g.artifacts ?? []) {
+				list.push({ item, goalTitle: goalTitles.get(g.id) ?? "" });
+			}
+		}
+		list.sort((a, b) => b.item.updatedAt - a.item.updatedAt);
+		return list;
+	}, [goals, goal?.id]);
+	const allArtifacts = useMemo(
+		() => [...goalArtifacts, ...otherArtifacts.map((x) => x.item)],
+		[goalArtifacts, otherArtifacts],
+	);
+	const totalArtifacts = allArtifacts.length;
+
 	const showCommands =
 		allowCommands && (tasks.data != null || tasks.isError || !!runs.data?.length);
-	const [commands, setCommands] = useState(false);
+	const [tab, setTab] = useState<"artifacts" | "files" | "commands">(() =>
+		totalArtifacts > 0 ? "artifacts" : "files",
+	);
+	const hadArtifacts = useRef(totalArtifacts > 0);
+	useEffect(() => {
+		const nowHas = totalArtifacts > 0;
+		if (!hadArtifacts.current && nowHas && tab === "files") {
+			setTab("artifacts");
+		}
+		hadArtifacts.current = nowHas;
+	}, [totalArtifacts, tab]);
+
+	const activeTab = !showCommands && tab === "commands" ? "files" : tab;
 	const [contextTarget, setContextTarget] = useState<ContextTarget>();
 	const [contextError, setContextError] = useState<unknown>();
+	const [preview, setPreview] = useState<PreviewTarget>();
 
 	const menuAnchor = useMemo(
 		() =>
@@ -208,11 +299,16 @@ export function Structure({
 			? project.path + menuLocal
 			: project.path + separator + menuLocal;
 
-	function openContextMenu(e: ReactMouseEvent, relative: string, folder: boolean) {
+	function openContextMenu(
+		e: ReactMouseEvent,
+		relative: string,
+		folder: boolean,
+		artifact?: GoalArtifact,
+	) {
 		e.preventDefault();
 		e.stopPropagation();
 		setContextError(undefined);
-		setContextTarget({ relative, folder, x: e.clientX, y: e.clientY });
+		setContextTarget({ relative, folder, artifact, x: e.clientX, y: e.clientY });
 	}
 
 	async function copyPath(value: string) {
@@ -223,27 +319,76 @@ export function Structure({
 		}
 	}
 
+	function openArtifact(item: GoalArtifact) {
+		setPreview({ path: item.path, title: item.title, artifact: item });
+	}
+
+	const previewIndex = preview?.artifact
+		? allArtifacts.findIndex(
+				(a) => a.goal === preview.artifact?.goal && a.path === preview.artifact?.path,
+			)
+		: -1;
+
+	function renderArtifactRow(item: GoalArtifact, extraGoalTitle?: string) {
+		const isCurrent =
+			preview?.artifact?.goal === item.goal && preview?.artifact?.path === item.path;
+		const name = fileBaseName(item.path);
+		return (
+			<button
+				key={item.goal + ":" + item.path}
+				type="button"
+				className="artifactRow"
+				aria-current={isCurrent ? "true" : undefined}
+				data-popup-open={
+					contextTarget?.artifact?.goal === item.goal && contextTarget?.relative === item.path
+						? ""
+						: undefined
+				}
+				title={item.path}
+				onClick={() => openArtifact(item)}
+				onContextMenu={(e) => openContextMenu(e, item.path, false, item)}
+			>
+				<span className="artifactIcon">
+					<FileMark name={name} />
+				</span>
+				<span className="artifactBody">
+					<span className="artifactTop">
+						<span className="artifactTitle clip">{item.title}</span>
+						{item.turn > 0 && <span className="artifactTurn">#{item.turn}</span>}
+					</span>
+					{item.summary && <span className="artifactSummary clip">{item.summary}</span>}
+					<span className="artifactMeta">
+						<span className="artifactPath clip">{item.path}</span>
+						<span className="artifactTime">
+							{extraGoalTitle ? extraGoalTitle : date(item.updatedAt)}
+						</span>
+					</span>
+				</span>
+			</button>
+		);
+	}
+
 	return (
-		<aside className="workspace" aria-label={tr("目录与命令")}>
+		<aside className="workspace" aria-label={tr("产物与目录")}>
 			<Tabs.Root
-				value={showCommands && commands ? "commands" : "files"}
-				onValueChange={(tab) => setCommands(tab === "commands")}
+				value={activeTab}
+				onValueChange={(next) => setTab(next as "artifacts" | "files" | "commands")}
 				className="workspaceBody"
 			>
 				<header data-tauri-drag-region="deep">
-					{showCommands ? (
-						<Tabs.List className="tabs" aria-label={tr("项目工具")} activateOnFocus>
-							<Tabs.Tab value="files">{tr("文件")}</Tabs.Tab>
-							<Tabs.Tab value="commands">One CLI</Tabs.Tab>
-						</Tabs.List>
-					) : (
-						<span className="filesHeading">{tr("文件")}</span>
-					)}
+					<Tabs.List className="tabs" aria-label={tr("项目工具")} activateOnFocus>
+						<Tabs.Tab value="artifacts">
+							<span>{tr("产物")}</span>
+							{totalArtifacts > 0 && <span className="tabCount">{totalArtifacts}</span>}
+						</Tabs.Tab>
+						<Tabs.Tab value="files">{tr("文件")}</Tabs.Tab>
+						{showCommands && <Tabs.Tab value="commands">One CLI</Tabs.Tab>}
+					</Tabs.List>
 					<div className="actions push">
 						{tasks.isLoading && <Loader />}
 						<Action
 							name="regenerate"
-							label={tr("刷新目录和命令")}
+							label={tr("刷新产物、目录和命令")}
 							busy={refresh.isPending}
 							run={() => {
 								setContextError(undefined);
@@ -253,13 +398,65 @@ export function Structure({
 						<Action name="close" className="rightPaneClose" label={tr("收起右侧栏")} run={close} />
 					</div>
 				</header>
-				{/* Without a tab list, a focusable named panel can swallow the
-				    path and static file names in Android's accessibility tree. */}
+
+				<Tabs.Panel
+					value="artifacts"
+					keepMounted
+					className="scroll artifactsPane"
+					aria-label={tr("目标产物")}
+					onContextMenu={(e) => e.preventDefault()}
+				>
+					<Problem error={contextError || removeArtifact.error} />
+					{totalArtifacts === 0 ? (
+						<div className="artifactsEmpty">
+							<Icon name="artifact" />
+							<p>{tr("暂未记录产物")}</p>
+							<span>
+								{tr("Agent 在推进中生成的文档、音频、视频、页面等关键文件会汇总在这里。")}
+							</span>
+							<Button type="button" className="secondary" onClick={() => setTab("files")}>
+								<Icon name="folder" />
+								{tr("浏览项目文件")}
+							</Button>
+						</div>
+					) : (
+						<>
+							{goal && (
+								<section className="artifactSection">
+									{otherArtifacts.length > 0 && (
+										<h3 className="artifactSectionHeading">{tr("当前目标")}</h3>
+									)}
+									{goalArtifacts.length > 0 ? (
+										<div className="artifactList">
+											{goalArtifacts.map((item) => renderArtifactRow(item))}
+										</div>
+									) : (
+										<p className="artifactQuiet">{tr("当前目标暂未记录产物")}</p>
+									)}
+								</section>
+							)}
+							{otherArtifacts.length > 0 && (
+								<section className="artifactSection">
+									<h3 className="artifactSectionHeading">
+										{goal ? tr("项目其他产物") : tr("项目产物")}
+									</h3>
+									<div className="artifactList">
+										{otherArtifacts.map(({ item, goalTitle }) =>
+											renderArtifactRow(item, goalTitle),
+										)}
+									</div>
+								</section>
+							)}
+						</>
+					)}
+				</Tabs.Panel>
+
+				{/* Keep the path exposed separately in Android's accessibility tree. */}
 				<Tabs.Panel
 					value="files"
 					keepMounted
 					className="scroll fileTree"
-					{...(!showCommands && { role: "region", tabIndex: phone ? undefined : 0 })}
+					{...(phone && { tabIndex: undefined })}
 					aria-label={tr("项目目录")}
 					onContextMenu={(e) => e.preventDefault()}
 				>
@@ -281,61 +478,16 @@ export function Structure({
 					<Directory
 						id={id}
 						activeMenuPath={contextTarget?.relative}
+						previewPath={preview?.path}
+						onOpenFile={(relative) => setPreview({ path: relative })}
 						onContextMenu={openContextMenu}
 					/>
-					<Menu.Root
-						open={!!contextTarget}
-						onOpenChange={(open) => {
-							if (!open) setContextTarget(undefined);
-						}}
-					>
-						<Menu.Portal>
-							<Menu.Positioner
-								className="over"
-								anchor={menuAnchor}
-								side="bottom"
-								align="start"
-								sideOffset={2}
-							>
-								<Menu.Popup className="menu goalMenu">
-									{isTauri() && contextTarget && (
-										<>
-											<Menu.Item
-												className="option"
-												onClick={() => {
-													void invoke("reveal_path", {
-														path: menuFullPath,
-														folder: contextTarget.folder,
-													}).catch(setContextError);
-												}}
-											>
-												<Icon name="external" />
-												{"macos" in document.documentElement.dataset
-													? tr("在访达中打开")
-													: tr("在文件管理器中打开")}
-											</Menu.Item>
-											<Menu.Separator />
-										</>
-									)}
-									<Menu.Item className="option" onClick={() => void copyPath(menuFullPath)}>
-										<Icon name="copy" />
-										{tr("复制路径")}
-									</Menu.Item>
-									{contextTarget?.relative && (
-										<Menu.Item className="option" onClick={() => void copyPath(menuLocal)}>
-											<Icon name="link" />
-											{tr("复制相对路径")}
-										</Menu.Item>
-									)}
-								</Menu.Popup>
-							</Menu.Positioner>
-						</Menu.Portal>
-					</Menu.Root>
 				</Tabs.Panel>
+
 				{showCommands && (
 					<Tabs.Panel value="commands" keepMounted className="commands">
 						<Commands
-							visible={commands}
+							visible={activeTab === "commands"}
 							project={id}
 							tasks={tasks.data ?? []}
 							runs={runs.data ?? []}
@@ -343,7 +495,109 @@ export function Structure({
 						/>
 					</Tabs.Panel>
 				)}
+
+				<Menu.Root
+					open={!!contextTarget}
+					onOpenChange={(open) => {
+						if (!open) setContextTarget(undefined);
+					}}
+				>
+					<Menu.Portal>
+						<Menu.Positioner
+							className="over"
+							anchor={menuAnchor}
+							side="bottom"
+							align="start"
+							sideOffset={2}
+						>
+							<Menu.Popup className="menu goalMenu">
+								{contextTarget && !contextTarget.folder && (
+									<>
+										<Menu.Item
+											className="option"
+											onClick={() =>
+												setPreview({
+													path: contextTarget.relative,
+													title: contextTarget.artifact?.title,
+													artifact: contextTarget.artifact,
+												})
+											}
+										>
+											<Icon name="eye" />
+											{tr("预览")}
+										</Menu.Item>
+										<Menu.Separator />
+									</>
+								)}
+								{isTauri() && contextTarget && (
+									<>
+										<Menu.Item
+											className="option"
+											onClick={() => {
+												void invoke("reveal_path", {
+													path: menuFullPath,
+													folder: contextTarget.folder,
+												}).catch(setContextError);
+											}}
+										>
+											<Icon name="external" />
+											{"macos" in document.documentElement.dataset
+												? tr("在访达中打开")
+												: tr("在文件管理器中打开")}
+										</Menu.Item>
+										<Menu.Separator />
+									</>
+								)}
+								<Menu.Item className="option" onClick={() => void copyPath(menuFullPath)}>
+									<Icon name="copy" />
+									{tr("复制路径")}
+								</Menu.Item>
+								{contextTarget?.relative && (
+									<Menu.Item className="option" onClick={() => void copyPath(menuLocal)}>
+										<Icon name="link" />
+										{tr("复制相对路径")}
+									</Menu.Item>
+								)}
+								{contextTarget?.artifact && (
+									<>
+										<Menu.Separator />
+										<Menu.Item
+											className="option dangerOption"
+											onClick={() => removeArtifact.mutate(contextTarget.artifact!)}
+										>
+											<Icon name="trash" />
+											{tr("移出产物列表")}
+										</Menu.Item>
+									</>
+								)}
+							</Menu.Popup>
+						</Menu.Positioner>
+					</Menu.Portal>
+				</Menu.Root>
 			</Tabs.Root>
+
+			{preview && (
+				<FilePreview
+					project={project}
+					target={preview}
+					onClose={() => setPreview(undefined)}
+					hasPrev={previewIndex > 0}
+					hasNext={previewIndex >= 0 && previewIndex < allArtifacts.length - 1}
+					onNavigate={
+						previewIndex >= 0
+							? (dir) => {
+									const next = allArtifacts[previewIndex + dir];
+									if (next) openArtifact(next);
+								}
+							: undefined
+					}
+					onJumpTurn={
+						preview.artifact && preview.artifact.goal === goal?.id && onJumpTurn
+							? onJumpTurn
+							: undefined
+					}
+				/>
+			)}
 		</aside>
 	);
 }

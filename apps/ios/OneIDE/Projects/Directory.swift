@@ -66,6 +66,12 @@ struct Directory: View {
               } label: {
                 FileLabel(item: item)
               }
+            } else if choose == nil, let project, !item.link {
+              NavigationLink {
+                FilePreviewView(api: api, project: project, relativePath: nextRelative)
+              } label: {
+                FileLabel(item: item)
+              }
             } else {
               FileLabel(item: item)
             }

@@ -108,13 +108,6 @@ struct GoalPage: View {
   private var project: Project? { data.projects.first { $0.id == data.project } }
   private var ready: Bool { data.agents.first { $0.name == goal.agent }?.ready == true }
   private var allGoalTurns: [ExecutionTurn] { data.turns.filter { $0.goal == goal.id } }
-  private func turnsByComment(_ turns: [ExecutionTurn]) -> [String: ExecutionTurn] {
-    var map: [String: ExecutionTurn] = [:]
-    for t in turns {
-      if let cid = t.commentId, map[cid] == nil { map[cid] = t }
-    }
-    return map
-  }
   private struct DiscussionIndex {
     let open: [Entry]
     let closed: [Entry]
@@ -859,7 +852,10 @@ struct GoalPage: View {
   @ViewBuilder private func commentsList(goalTurns: [ExecutionTurn], index: DiscussionIndex)
     -> some View
   {
-    let byComment = turnsByComment(goalTurns)
+    // A retried comment keeps its ID and can have several distinct turns.
+    let byComment = goalTurns.reduce(into: [String: [ExecutionTurn]]()) { runs, turn in
+      if let id = turn.commentId { runs[id, default: []].append(turn) }
+    }
     if !index.closed.isEmpty {
       Button {
         showResolved.toggle()
@@ -894,7 +890,7 @@ struct GoalPage: View {
   }
 
   @ViewBuilder private func discussion(
-    _ item: Entry, index: DiscussionIndex, byComment: [String: ExecutionTurn]
+    _ item: Entry, index: DiscussionIndex, byComment: [String: [ExecutionTurn]]
   ) -> some View {
     let source = item.turnId.flatMap { index.turnTitles[$0] }
     CommentThread(

@@ -411,15 +411,18 @@ struct CommentThread: View {
   let root: Entry
   let context: String?
   let replies: [Entry]
-  let turnsByComment: [String: ExecutionTurn]
+  let turnsByComment: [String: [ExecutionTurn]]
   let openRun: (ExecutionTurn) -> Void
   let reveal: (OKRTarget) -> Void
   let reply: () -> Void
   static func runAnchor(_ id: String) -> String { "comment-run-" + id }
 
   private func runButton(_ run: ExecutionTurn) -> some View {
-    let details = [run.callCount > 0 ? formatCallCount(run.callCount) : nil, run.elapsedText]
+    let counts = [run.callCount > 0 ? formatCallCount(run.callCount) : nil, run.elapsedText]
       .compactMap { $0 }
+    let number = tr("第 %@ 轮", run.turn)
+    let repeated = (turnsByComment[run.commentId ?? ""]?.count ?? 0) > 1
+    let details = repeated ? [number, run.outcome] : counts
     let title = tr("查看执行")
     let metrics = HStack(spacing: Deernova.space2) {
       ForEach(details, id: \.self) { Text($0) }
@@ -451,7 +454,7 @@ struct CommentThread: View {
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(([tr("第 %@ 轮", run.turn)] + details + [title]).joined(separator: " "))
+    .accessibilityLabel(([number, run.outcome] + counts + [title]).joined(separator: " "))
     .id(Self.runAnchor(run.id))
   }
 
@@ -498,22 +501,22 @@ struct CommentThread: View {
     .frame(minHeight: 22)
   }
 
-  private func attachedRuns(for messages: [Entry]) -> [String: ExecutionTurn] {
-    var result: [String: ExecutionTurn] = [:]
+  private func attachedRuns(for messages: [Entry]) -> [String: [ExecutionTurn]] {
+    var result: [String: [ExecutionTurn]] = [:]
     for i in messages.indices {
       let msg = messages[i]
-      guard let triggered = turnsByComment[msg.id] else { continue }
+      guard let runs = turnsByComment[msg.id] else { continue }
       let next = i + 1 < messages.count ? messages[i + 1] : nil
-      let withinEnd = triggered.ended.map { next?.created ?? 0 <= Double($0) / 1000 + 5 } ?? true
-      let hostId: String
-      if let next, next.author != "我", result[next.id] == nil,
-        next.created >= triggered.timestamp - 2, withinEnd
-      {
-        hostId = next.id
-      } else {
-        hostId = msg.id
+      for run in runs {
+        if let next, next.author != "我", result[next.id] == nil,
+          next.created >= run.timestamp - 2,
+          run.ended.map({ next.created <= Double($0) / 1000 + 5 }) ?? true
+        {
+          result[next.id] = [run]
+        } else {
+          result[msg.id, default: []].append(run)
+        }
       }
-      result[hostId] = triggered
     }
     return result
   }
@@ -558,7 +561,7 @@ struct CommentThread: View {
               if let attachments = item.attachments, !attachments.isEmpty {
                 SavedAttachmentStrip(api: board.api, items: attachments)
               }
-              if let run = runs[item.id] {
+              ForEach(runs[item.id] ?? []) { run in
                 runButton(run)
               }
               Group {

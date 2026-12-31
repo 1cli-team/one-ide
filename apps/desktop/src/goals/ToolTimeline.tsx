@@ -53,11 +53,12 @@ function stepDurationMs(step: TraceStep, now: number): number | null {
 }
 
 function formatStepMeta(step: TraceStep, now: number): string {
-	if (step.status === "interrupted" && step.ended == null) return tr("已中断");
 	const ms = stepDurationMs(step, now);
-	if (ms == null) return "";
-	if (ms === 0 && step.ended != null) return "";
-	return formatDuration(ms);
+	const elapsed = ms == null || (ms === 0 && step.ended != null) ? "" : formatDuration(ms);
+	// Recovery stamps interrupted calls with an end time too.
+	return step.status === "interrupted"
+		? [tr("已中断"), elapsed].filter(Boolean).join(" ")
+		: elapsed;
 }
 
 function liveActionLabel(step: TraceStep | undefined): {
@@ -492,14 +493,15 @@ function StepRow({
 	}, [step, lang]);
 	const hasDetail = !!(step.input.trim() || step.output.trim());
 	const summaryText = useMemo(() => {
-		const base = step.summary || (step.title && step.title !== step.name ? step.title : "");
+		const redundant = step.title === step.name || meta.rawName.endsWith("/" + step.title);
+		const base = step.summary || (redundant ? "" : step.title);
 		if (step.status === "failed" && errorReason) {
 			if (!base) return errorReason;
 			if (base.includes(errorReason)) return base;
 			return `${base}：${errorReason}`;
 		}
 		return base;
-	}, [step.summary, step.title, step.name, step.status, errorReason]);
+	}, [step.summary, step.title, step.name, meta.rawName, step.status, errorReason]);
 	const stateClass =
 		step.status === "completed"
 			? "is-success"
@@ -650,6 +652,10 @@ function ToolGroupBlock({
 		return summarizeToolGroup(steps);
 	}, [steps, lang]);
 	const failed = useMemo(() => steps.filter((s) => s.status === "failed").length, [steps]);
+	const interrupted = useMemo(
+		() => steps.filter((s) => s.status === "interrupted").length,
+		[steps],
+	);
 	const shown = onlyFailed ? steps : steps.slice(0, visibleCount);
 	const remaining = steps.length - shown.length;
 
@@ -661,6 +667,7 @@ function ToolGroupBlock({
 				{failed > 0 && !onlyFailed && (
 					<span className="dn-activity-failed">{tr("%@ 次失败", failed)}</span>
 				)}
+				{interrupted > 0 && <span className="muted">{tr("%@ 次中断", interrupted)}</span>}
 				<Icon name="chevron-right" />
 			</summary>
 			{open && (
@@ -733,6 +740,10 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 		() => toolSteps.filter((s) => s.status === "failed").length,
 		[toolSteps],
 	);
+	const interruptedCount = useMemo(
+		() => toolSteps.filter((s) => s.status === "interrupted").length,
+		[toolSteps],
+	);
 	const hasExpandable = useMemo(
 		() => steps.some((s) => s.kind === "thought" || s.kind === "tool"),
 		[steps],
@@ -793,6 +804,7 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 								{failedCount > 0 && (
 									<span className="processFailedCount">{tr("%@ 次失败", failedCount)}</span>
 								)}
+								{interruptedCount > 0 && <span>{tr("%@ 次中断", interruptedCount)}</span>}
 							</div>
 							<div className="processControls">
 								{failedCount > 0 && (

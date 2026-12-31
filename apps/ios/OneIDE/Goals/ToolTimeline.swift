@@ -640,6 +640,39 @@ private func nonEmptyString(_ value: Any?) -> String? {
   return trimmed.isEmpty ? nil : trimmed
 }
 
+// Let the counts move together below the label before splitting a number from its unit.
+private struct ToolCounts: View {
+  let label: String
+  let failed: Int
+  let interrupted: Int
+
+  @ViewBuilder private var outcomes: some View {
+    if failed > 0 { Text(tr("%@ 次失败", failed)).foregroundStyle(.danger) }
+    if interrupted > 0 { Text(tr("%@ 次中断", interrupted)).foregroundStyle(.inkTertiary) }
+  }
+
+  var body: some View {
+    if failed == 0 && interrupted == 0 {
+      Text(label)
+    } else {
+      let counts = HStack(spacing: Deernova.space2) { outcomes }.font(.caption).monospacedDigit()
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Deernova.space2) {
+          Text(label)
+          counts
+        }.fixedSize()
+        VStack(alignment: .leading, spacing: 0) {
+          Text(label)
+          ViewThatFits(in: .horizontal) {
+            counts.fixedSize()
+            VStack(alignment: .leading, spacing: 0) { outcomes }.font(.caption).monospacedDigit()
+          }
+        }
+      }
+    }
+  }
+}
+
 // MARK: - Main Execution Process View
 
 struct ToolTimeline: View {
@@ -666,6 +699,7 @@ struct ToolTimeline: View {
   }
   private var toolSteps: [TraceStep] { steps.filter { $0.kind == "tool" } }
   private var failedCount: Int { toolSteps.filter { $0.status == "failed" }.count }
+  private var interruptedCount: Int { toolSteps.filter { $0.status == "interrupted" }.count }
   private var hasExpandable: Bool { steps.contains { $0.kind == "thought" || $0.kind == "tool" } }
 
   var body: some View {
@@ -682,14 +716,12 @@ struct ToolTimeline: View {
           }
         } else {
           if !toolSteps.isEmpty || hasExpandable {
-            let counts = HStack(spacing: Deernova.space3) {
+            let counts = Group {
               if !toolSteps.isEmpty {
-                Text(formatCallCount(toolSteps.count))
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-              }
-              if failedCount > 0 {
-                Text(tr("%@ 次失败", failedCount))
-                  .font(.caption).monospacedDigit().foregroundStyle(.danger)
+                ToolCounts(
+                  label: formatCallCount(toolSteps.count), failed: failedCount,
+                  interrupted: interruptedCount
+                ).font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
               }
             }
             let controls = HStack(spacing: Deernova.space3) {
@@ -883,6 +915,8 @@ private struct ToolGroupView: View {
 
   private var failedCount: Int { steps.filter { $0.status == "failed" }.count }
 
+  private var interruptedCount: Int { steps.filter { $0.status == "interrupted" }.count }
+
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space2) {
       Button {
@@ -892,15 +926,13 @@ private struct ToolGroupView: View {
           Image(systemName: "wrench.adjustable")
             .font(.footnote)
             .foregroundStyle(.inkTertiary)
-          Text(summarizeToolGroup(steps))
-            .font(.deernovaBody)
-            .foregroundStyle(.inkSecondary)
-            .multilineTextAlignment(.leading)
-          if failedCount > 0 && !onlyFailed {
-            Text(tr("%@ 次失败", failedCount))
-              .font(.caption).monospacedDigit().foregroundStyle(.danger)
-              .fixedSize()
-          }
+          ToolCounts(
+            label: summarizeToolGroup(steps), failed: onlyFailed ? 0 : failedCount,
+            interrupted: interruptedCount
+          )
+          .font(.deernovaBody)
+          .foregroundStyle(.inkSecondary)
+          .multilineTextAlignment(.leading)
           Image(systemName: "chevron.right")
             .font(.caption.weight(.semibold))
             .foregroundStyle(.inkTertiary)
@@ -955,9 +987,8 @@ private struct StepRowView: View {
 
   private var meta: ToolMeta { classifyTool(step) }
   private var summaryLine: String {
-    let base =
-      !step.summary.isEmpty
-      ? step.summary : (step.title != step.name ? step.title : "")
+    let redundant = step.title == step.name || meta.rawName.hasSuffix("/" + step.title)
+    let base = step.summary.isEmpty && !redundant ? step.title : step.summary
     if step.status == "failed", let err = extractErrorReason(step) {
       if base.isEmpty { return err }
       if base.contains(err) { return base }
@@ -966,9 +997,9 @@ private struct StepRowView: View {
     return base
   }
   private var durationText: String {
-    if step.status == "interrupted" && step.ended == nil { return tr("已中断") }
-    guard let ms = step.durationMs(now: liveNow), ms > 0 || step.ended == nil else { return "" }
-    return formatElapsed(ms)
+    let state = step.status == "interrupted" ? tr("已中断") : ""
+    guard let ms = step.durationMs(now: liveNow), ms > 0 || step.ended == nil else { return state }
+    return [state, formatElapsed(ms)].filter { !$0.isEmpty }.joined(separator: " ")
   }
 
   var body: some View {
@@ -999,10 +1030,13 @@ private struct StepRowView: View {
             if !durationText.isEmpty { duration.fixedSize() }
           }
           VStack(alignment: .leading, spacing: Deernova.space1) {
-            HStack(spacing: Deernova.space2) {
+            if step.status == "interrupted" {
               action
-              Spacer(minLength: 0)
-              if !durationText.isEmpty { duration }
+              duration
+            } else if durationText.isEmpty {
+              action
+            } else {
+              GoalInfoRow(leading: action, trailing: duration)
             }
             if !summary.isEmpty { message.lineLimit(failed ? 3 : 1) }
           }

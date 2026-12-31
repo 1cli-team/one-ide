@@ -10,7 +10,7 @@ import {
 } from "react";
 import { useMutation, useMutationState } from "@tanstack/react-query";
 import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
-import { turnLabel, revealComment, type CommentTarget } from "./Turn";
+import { turnLabel, turnStatus, revealComment, type CommentTarget } from "./Turn";
 import { formatCallCount } from "./traceFormat";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
 import { useCommentDrafts, type CommentDraft } from "./CommentDrafts";
@@ -493,9 +493,13 @@ export function Comments({
 			});
 		const resolvedList = rootList.filter((c) => c.resolved);
 		const sourceMap = new Map(turns.map((p) => [p.id, turnLabel(p)]));
-		const byComment = new Map<string, ExecutionTurn>();
+		// Retrying reuses the comment but gives each attempt a new turn.
+		const byComment = new Map<string, ExecutionTurn[]>();
 		for (const t of turns) {
-			if (t.commentId && !byComment.has(t.commentId)) byComment.set(t.commentId, t);
+			if (!t.commentId) continue;
+			const runs = byComment.get(t.commentId);
+			if (runs) runs.push(t);
+			else byComment.set(t.commentId, [t]);
 		}
 		return {
 			roots: rootList,
@@ -561,21 +565,53 @@ export function Comments({
 		const selected = active?.id === root.id;
 		const replies = threads.get(root.id) ?? [];
 		const messages = [root, ...replies];
-		const attachedRuns = new Map<string, ExecutionTurn>();
-		for (let i = 0; i < messages.length; i++) {
-			const msg = messages[i];
-			const triggered = turnsByComment.get(msg.id);
-			if (!triggered) continue;
+		const attachedRuns = new Map<string, ExecutionTurn[]>();
+		for (const [i, msg] of messages.entries()) {
+			const runs = turnsByComment.get(msg.id);
+			if (!runs) continue;
 			const next = messages[i + 1];
-			const hostId =
-				next &&
-				next.author !== "我" &&
-				!attachedRuns.has(next.id) &&
-				next.created >= triggered.started / 1000 - 2 &&
-				(triggered.ended == null || next.created <= triggered.ended / 1000 + 5)
-					? next.id
-					: msg.id;
-			attachedRuns.set(hostId, triggered);
+			for (const run of runs) {
+				const host =
+					next &&
+					next.author !== "我" &&
+					!attachedRuns.has(next.id) &&
+					next.created >= run.started / 1000 - 2 &&
+					(run.ended == null || next.created <= run.ended / 1000 + 5)
+						? next
+						: msg;
+				const existing = attachedRuns.get(host.id);
+				if (existing) existing.push(run);
+				else attachedRuns.set(host.id, [run]);
+			}
+		}
+		function runButton(run: ExecutionTurn) {
+			const repeated = run.commentId && (turnsByComment.get(run.commentId)?.length ?? 0) > 1;
+			const metrics: string[] = [];
+			if (run.callCount > 0) metrics.push(formatCallCount(run.callCount));
+			if (run.ended != null && run.ended > run.started) {
+				metrics.push(formatDuration(run.ended - run.started));
+			}
+			const title = tr("查看执行");
+			const runParts = repeated ? [turnLabel(run), turnStatus(run), title] : [...metrics, title];
+			return (
+				<button
+					key={run.id}
+					type="button"
+					className="commentRun"
+					id={"comment-run-" + run.id}
+					aria-label={[turnLabel(run), turnStatus(run), ...metrics, title].join(" ")}
+					onClick={() =>
+						view(run.id, run.callCount > 0 ? "tools" : "body", !entry && !!root.okrTarget)
+					}
+				>
+					<Icon name="tool" />
+					<span className="commentRunMeta">
+						{runParts.map((part, idx) => (
+							<span key={idx}>{part}</span>
+						))}
+					</span>
+				</button>
+			);
 		}
 		const closed = !!root.resolved;
 		const openReply = (focus = true) =>
@@ -628,15 +664,6 @@ export function Comments({
 				<div className="threadMessages">
 					{messages.map((c, index) => {
 						const hasNext = index < messages.length - 1;
-						const run = attachedRuns.get(c.id);
-						const runParts: string[] = [];
-						if (run) {
-							if (run.callCount > 0) runParts.push(formatCallCount(run.callCount));
-							if (run.ended != null && run.ended > run.started) {
-								runParts.push(formatDuration(run.ended - run.started));
-							}
-							runParts.push(tr("查看执行"));
-						}
 						return (
 							<div key={c.id} className="commentRow" data-connected={hasNext || undefined}>
 								<div className="commentRail">
@@ -676,28 +703,7 @@ export function Comments({
 											onOpenImage={(id, name) => setPreview({ id, name })}
 										/>
 									)}
-									{run && (
-										<button
-											type="button"
-											className="commentRun"
-											id={"comment-run-" + run.id}
-											aria-label={[tr("第 %@ 轮", run.turn), ...runParts].join(" ")}
-											onClick={() =>
-												view(
-													run.id,
-													run.callCount > 0 ? "tools" : "body",
-													!entry && !!root.okrTarget,
-												)
-											}
-										>
-											<Icon name="tool" />
-											<span className="commentRunMeta">
-												{runParts.map((part, idx) => (
-													<span key={idx}>{part}</span>
-												))}
-											</span>
-										</button>
-									)}
+									{attachedRuns.get(c.id)?.map(runButton)}
 									{c.delivery === "failed" && (
 										<span className="actions delivery failed" role="alert">
 											{tr("执行中断")}

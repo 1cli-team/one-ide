@@ -269,15 +269,13 @@ struct GoalPage: View {
             guard showingComments else { return }
             if index.closed.contains(where: { $0.id == discussionOrigin.rootID }) {
               showResolved = true
-              proxy.scrollTo("resolved-discussions", anchor: .top)
-            } else if index.open.contains(where: { $0.id == discussionOrigin.rootID }) {
-              // Materialize the lazy row before targeting a button inside it.
-              proxy.scrollTo(discussionOrigin.rootID, anchor: .center)
-            } else {
+            } else if !index.open.contains(where: { $0.id == discussionOrigin.rootID }) {
               self.discussionOrigin = nil
               return
             }
+            // Materialize the lazy row before targeting a button inside it.
             returningToDiscussion = true
+            scrollTarget = discussionOrigin.rootID
             return
           }
           // A time zone change can move the open turn into a collapsed day.
@@ -863,15 +861,21 @@ struct GoalPage: View {
   {
     let byComment = turnsByComment(goalTurns)
     if !index.closed.isEmpty {
-      DisclosureGroup(tr("已解决 %@", index.closed.count), isExpanded: $showResolved) {
-        ForEach(index.closed) { item in
-          discussion(item, index: index, byComment: byComment)
-          if item.id != index.closed.last?.id { Divider() }
+      Button {
+        showResolved.toggle()
+      } label: {
+        HStack {
+          Text(tr("已解决 %@", index.closed.count))
+          Spacer()
+          Image(systemName: showResolved ? "chevron.down" : "chevron.right")
+            .accessibilityHidden(true)
         }
+        .font(.footnote).foregroundStyle(.inkSecondary)
+        .frame(minHeight: Deernova.hitMin)
+        .contentShape(.rect)
       }
-      .id("resolved-discussions")
-      .font(.footnote).foregroundStyle(.inkSecondary)
-      .padding(.vertical, Deernova.space2)
+      .buttonStyle(.plain)
+      .accessibilityValue(showResolved ? tr("已展开") : tr("已收起"))
       Divider()
     }
     if index.open.isEmpty && index.closed.isEmpty {
@@ -879,9 +883,13 @@ struct GoalPage: View {
         .foregroundStyle(.inkTertiary).font(.subheadline)
         .padding(.vertical, Deernova.space6)
     }
-    ForEach(index.open) { root in
-      discussion(root, index: index, byComment: byComment)
-      if root.id != index.open.last?.id { Divider() }
+    // Keep one stable lazy row per thread, even when a whole group changes at once.
+    let rows = showResolved ? index.closed + index.open : index.open
+    ForEach(rows) { root in
+      VStack(alignment: .leading, spacing: 0) {
+        discussion(root, index: index, byComment: byComment)
+        if root.id != rows.last?.id { Divider() }
+      }
     }
   }
 

@@ -14,6 +14,9 @@ export function anchorId(target: OkrTarget) {
 function measurement(result: KeyResult) {
 	return result.target ? result.progress + " / " + result.target : result.progress;
 }
+function hasDuplicateName(results: KeyResult[], row: KeyResult) {
+	return results.some((r) => r.key !== row.key && r.description === row.description);
+}
 function resultTarget(result: KeyResult): OkrTarget {
 	return {
 		kind: "keyResult",
@@ -347,17 +350,12 @@ export function OkrBoard({
 						{resultsFirst && counts}
 					</div>
 					<div className="okrList" role="list">
-						{results.map((r, index) => {
-							const repeated = results.some(
-								(other) =>
-									other.turn === r.turn &&
-									other.description === r.description &&
-									other.key !== r.key,
-							);
-							const subject = repeated
-								? tr("关键结果 %@，%@", index + 1, r.description)
-								: r.description;
+						{results.map((r) => {
 							const target = resultTarget(r);
+							const repeated = hasDuplicateName(results, r);
+							const subject = repeated
+								? tr("关键结果 %@，%@", r.key, r.description)
+								: r.description;
 							return (
 								<div
 									key={r.key}
@@ -371,6 +369,7 @@ export function OkrBoard({
 									<div className="okrResultBody">
 										<p className="okrDescription">
 											<span>{r.description}</span>
+											{repeated && <span className="okrResultKey">{r.key}</span>}
 											<span className="okrStatus">{tr(statuses[r.status])}</span>
 										</p>
 										{r.progress && <p className="okrProgress">{r.progress}</p>}

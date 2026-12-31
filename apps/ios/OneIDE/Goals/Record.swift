@@ -147,9 +147,52 @@ struct AuthorMark: View {
   }
 }
 
+private struct TurnCitation: View {
+  let quoted: OKRTarget
+  let board: GoalOKR?
+  @State private var reading = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    Button {
+      reading = true
+    } label: {
+      HStack(spacing: Deernova.space1) {
+        Text(tr("核对评论引用"))
+        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+      }
+      .font(.footnote).foregroundStyle(.ink)
+      .frame(minHeight: Deernova.hitMin).contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .sheet(isPresented: $reading) {
+      GoalDetailReader(title: tr("核对评论引用")) {
+        let current = board?.currentTarget(for: quoted)
+        let summary = quoted.kind == "summary"
+        let title = summary && board?.summaryNeedsReview == true ? tr("上次摘要") : tr("当前值")
+        let turn =
+          summary ? board?.summary?.turn : board?.keyResults.first { $0.key == quoted.key }?.turn
+        VStack(alignment: .leading, spacing: Deernova.space2) {
+          if let turn {
+            Text(title + " · " + tr("第 %@ 轮", turn)).font(.caption).foregroundStyle(.inkSecondary)
+          } else {
+            Text(title).font(.caption).foregroundStyle(.inkSecondary)
+          }
+          Text(current?.citation(in: board) ?? (turn == nil ? "—" : tr("此项已清空")))
+          Divider().padding(.vertical, Deernova.space2)
+          Text(tr("评论引用")).font(.caption).foregroundStyle(.inkSecondary)
+          Text(quoted.citation(in: board))
+        }.foregroundStyle(.ink)
+      }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+  }
+}
+
 struct TurnBody: View {
   @Environment(\.goalDay) private var today
   let item: ExecutionTurn
+  let quoted: OKRTarget?
+  let board: GoalOKR?
   let waiting: Bool
   var onOpenTools: (() -> Void)? = nil
   var onRetry: (() -> Void)? = nil
@@ -157,10 +200,11 @@ struct TurnBody: View {
   private var isCommentTurn: Bool { item.source == "comment" }
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space4) {
-      if !item.prompt.isEmpty {
+      if !item.prompt.isEmpty || quoted != nil {
         VStack(alignment: .leading, spacing: Deernova.space1) {
           Text(tr("本轮输入")).font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
-          CollapsibleText(text: item.prompt, lineLimit: 3)
+          if !item.prompt.isEmpty { CollapsibleText(text: item.prompt, lineLimit: 3) }
+          if let quoted { TurnCitation(quoted: quoted, board: board) }
         }
         .padding(.leading, Deernova.space3)
         .overlay(alignment: .leading) {

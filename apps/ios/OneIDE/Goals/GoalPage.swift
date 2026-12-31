@@ -889,6 +889,15 @@ struct GoalPage: View {
     )
   }
 
+  // A reply inherits the snapshot on its original discussion, even after resolution.
+  private func triggerQuote(for turn: ExecutionTurn) -> OKRTarget? {
+    guard turn.source == "comment", let id = turn.commentId,
+      let trigger = data.comments.first(where: { $0.goal == goal.id && $0.id == id })
+    else { return nil }
+    guard let root = trigger.thread else { return trigger.okrTarget }
+    return data.comments.first { $0.goal == goal.id && $0.id == root }?.okrTarget
+  }
+
   @ViewBuilder private func turnDetail(
     _ entry: ExecutionTurn, goalTurns: [ExecutionTurn], index: DiscussionIndex, waiting: Bool
   )
@@ -939,6 +948,8 @@ struct GoalPage: View {
         && !goal.isArchived && goal.busy != true && ready
       TurnBody(
         item: entry,
+        quoted: triggerQuote(for: entry),
+        board: goal.okr,
         waiting: waiting,
         onOpenTools: { turnSection = .tools },
         onRetry: canRetry

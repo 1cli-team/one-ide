@@ -8,7 +8,8 @@ import {
 import { createPortal } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
 import { ToolTimeline, turnSources } from "./ToolTimeline";
-import type { Entry, ExecutionTurn, TurnEventKind, OkrTarget } from "../api";
+import type { Entry, ExecutionTurn, Goal, TurnEventKind, OkrTarget } from "../api";
+import { currentOkrTarget, okrLabel } from "./OkrBoard";
 import { tr } from "../i18n";
 import {
 	AgentMark,
@@ -21,6 +22,7 @@ import {
 	isIMEEvent,
 	Loader,
 	Problem,
+	Sheet,
 	Text,
 } from "../ui";
 
@@ -88,6 +90,8 @@ export type CommentTarget = {
 
 type TurnProps = {
 	entry: ExecutionTurn;
+	quoted?: OkrTarget;
+	board: Goal["okr"];
 	agent: string;
 	comments: (Entry & { active?: boolean })[];
 	comment: (target: CommentTarget) => void;
@@ -191,8 +195,50 @@ export function revealComment(item: Entry, attempts = 15) {
 	run(attempts);
 }
 
+function TurnCitation({ quoted, board }: { quoted: OkrTarget; board: Goal["okr"] }) {
+	const [reading, setReading] = useState(false);
+	const current = currentOkrTarget(board, quoted);
+	const previous = quoted.kind === "summary" && board?.summaryNeedsReview;
+	const turn =
+		quoted.kind === "summary"
+			? board?.summary?.turn
+			: board?.keyResults.find((result) => result.key === quoted.key)?.turn;
+	return (
+		<>
+			<button
+				type="button"
+				className="inlineLink"
+				aria-haspopup="dialog"
+				onClick={(event) => {
+					// WebKit doesn't focus buttons on click. Give the dialog a return target.
+					event.currentTarget.focus({ preventScroll: true });
+					setReading(true);
+				}}
+			>
+				{tr("核对评论引用")}
+				<Icon name="chevron-right" />
+			</button>
+			{reading && (
+				<Sheet title={tr("核对评论引用")} close={() => setReading(false)}>
+					<dl className="turnCitation">
+						<dt>
+							{previous ? tr("上次摘要") : tr("当前值")}
+							{turn ? " · " + tr("第 %@ 轮", turn) : null}
+						</dt>
+						<dd>{current ? okrLabel(current, board) : turn ? tr("此项已清空") : "—"}</dd>
+						<dt>{tr("评论引用")}</dt>
+						<dd>{okrLabel(quoted, board)}</dd>
+					</dl>
+				</Sheet>
+			)}
+		</>
+	);
+}
+
 function TurnBody({
 	entry,
+	quoted,
+	board,
 	agent,
 	comments,
 	comment,
@@ -327,16 +373,19 @@ function TurnBody({
 
 	return (
 		<div className="turnBody">
-			{entry.prompt && (
+			{(entry.prompt || quoted) && (
 				<section className="turnSection turnInput" aria-label={tr("本轮输入")}>
 					<div className="actions turnSectionHeader">
 						<Icon name="user" />
 						<h2>{tr("本轮输入")}</h2>
 						<span className="muted">{tr(turnSources[entry.source])}</span>
 					</div>
-					<Clamp watch={entry.prompt} contentClassName="turnPrompt">
-						{entry.prompt}
-					</Clamp>
+					{entry.prompt && (
+						<Clamp watch={entry.prompt} contentClassName="turnPrompt">
+							{entry.prompt}
+						</Clamp>
+					)}
+					{quoted && <TurnCitation quoted={quoted} board={board} />}
 				</section>
 			)}
 			<section className="turnSection" aria-label={sectionTitle}>

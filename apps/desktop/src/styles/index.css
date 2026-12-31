@@ -1759,6 +1759,20 @@ header small {
 	font: var(--type-callout);
 	color: var(--ink-secondary);
 }
+.turnCitation {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.turnCitation dt {
+	margin-top: var(--space-4);
+	font: var(--type-caption);
+	color: var(--ink-secondary);
+}
+.turnCitation dd {
+	margin: var(--space-1) 0 0;
+	font: var(--type-callout);
+	user-select: text;
+}
 .turnSectionHeader {
 	gap: var(--gap-inline);
 	color: var(--ink-secondary);

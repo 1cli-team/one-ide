@@ -190,6 +190,14 @@ export default function App() {
 		}
 	}, [modal, d, editingGoal]);
 	const entry = d ? d.turns.find((p) => p.id === turnId && p.goal === goal?.id) : undefined;
+	// The comment that started a run belongs to the goal, not to the run's own discussion.
+	const trigger =
+		entry?.source === "comment" && entry.commentId
+			? d?.comments.find((c) => c.goal === entry.goal && c.id === entry.commentId)
+			: undefined;
+	const quoted = trigger?.thread
+		? d?.comments.find((c) => c.goal === trigger.goal && c.id === trigger.thread)?.okrTarget
+		: trigger?.okrTarget;
 	useLayoutEffect(() => resetRetry, [goal?.id, entry?.id, resetRetry]);
 	const turns = useMemo(() => (d ? d.turns.filter((p) => p.goal === goal?.id) : []), [d, goal?.id]);
 	const commentsOpen = !!goal && panel === "comments";
@@ -500,6 +508,8 @@ export default function App() {
 									>
 										<TurnDetail
 											entry={entry}
+											quoted={quoted}
+											board={goal.okr}
 											agent={goal.agent}
 											comments={anchors}
 											comment={comment}

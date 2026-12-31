@@ -152,18 +152,22 @@ function prepareAndroid() {
         in.mark(1);
         if (in.read() != 0xfeff) in.reset();
         var screen = new Robot();
-        String cancelled = readWindowCode(screen, in, port);
-        out.println("decoded");
-        if (!"cancelled".equals(in.readLine())) throw new EOFException("Missing desktop cancellation");
-        try {
-          Desktop.pair(cancelled, "Android");
-          throw new AssertionError("Windows accepted a cancelled invitation");
-        } catch (IOException denied) {
-          if (!"expired".equals(denied.getMessage())) throw denied;
+        var rejected = new java.util.HashSet<String>();
+        for (String reason : java.util.List.of("cancelled", "expired")) {
+          String previous = readWindowCode(screen, in, port);
+          if (!rejected.add(previous)) throw new AssertionError("Windows reused a rejected code");
+          out.println("decoded");
+          if (!reason.equals(in.readLine())) throw new EOFException("Expected " + reason + " invitation");
+          try {
+            Desktop.pair(previous, "Android");
+            throw new AssertionError("Windows accepted a " + reason + " invitation");
+          } catch (IOException denied) {
+            if (!"expired".equals(denied.getMessage())) throw denied;
+          }
+          out.println("rejected");
         }
-        out.println("rejected");
         String code = readWindowCode(screen, in, port);
-        if (code.equals(cancelled)) throw new AssertionError("Windows displayed the cancelled code again");
+        if (rejected.contains(code)) throw new AssertionError("Windows displayed a rejected code again");
         out.println("decoded");
         if (!code.equals(readWindowCode(screen, in, port)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
@@ -734,6 +738,8 @@ async function pairFromCamera(exchange, lanAddress) {
       await sleep(1000);
     }
     assert.equal(shell("getprop", "sys.boot_completed"), "1", "Android did not boot");
+    // Keep the disposable emulator awake while the two-minute invitation expires.
+    shell("svc", "power", "stayon", "true");
     adb("install", previewApk);
     const flags = shell("dumpsys", "package", pkg).match(/pkgFlags=\[([^\]]*)\]/);
     assert.ok(flags && !flags[1].includes("DEBUGGABLE"), "Expected a non-debuggable preview");
@@ -1450,20 +1456,40 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(await request("/usage"), usage, "Revocation changed the saved goal list");
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
-    // Re-pair the preview APK, leaving the same-name debug pairing intact.
-    // Leave the app in the background with a distinct destination in DocumentsUI.
+    // Leave the same-name debug pairing intact while the preview re-pairs.
     tap(await control("移除此电脑", true));
     await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     tap(await control("移除此电脑", true));
     await control("扫码连接电脑");
+    const issued = Math.floor(Date.now() / 1000);
+    const expiring = await request("/mobile/invite", {});
+    assert.ok(expiring.expires >= issued + 120 && expiring.expires <= Math.floor(Date.now() / 1000) + 120);
+    await showInvitation(expiring.png);
+    // Check the published deadline before scanning. Neither cancel nor replace
+    // this invitation until the camera has actually seen it rejected.
+    const expiresAt = expiring.expires * 1000;
+    await sleep(expiresAt - Date.now() - 5000);
+    assert.ok((await request("/mobile")).inviting, "Invitation ended before the countdown");
+    await sleep(expiresAt - Date.now() + 1);
+    const expired = await request("/mobile");
+    assert.ok(expired.running && !expired.inviting, "Invitation outlived the displayed deadline");
+    console.log("Android pairing invitation became inactive at the published two-minute deadline");
+    await scanInvitation(expiring.png);
+    await control(invalidInvitation);
+    const refused = await request("/mobile");
+    assert.deepEqual(refused.devices.map((device) => device.id), [replacement.id]);
+    console.log("Android rejected the naturally expired QR with only the same-name debug app paired");
     await scanInvitation(await showInvitation());
     tap(await control("展开项目列表", true));
-    const paired = (await request("/mobile")).devices;
+    const { devices: paired, inviting: stillInviting } = await request("/mobile");
+    assert.equal(stillInviting, false);
     assert.equal(paired.length, 2);
+    assert.ok(paired.some((device) => device.id === replacement.id));
     const reader = paired.find((d) => d.id !== replacement.id);
     assert.notEqual(reader.pairingRef, preview.pairingRef);
     assert.equal(reader.root, "");
     assert.equal(reader.commands, 0);
+    console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
     tap(await projectRow(other));
     tap(await control("产物与目录", true));
     const deniedName = "desktop-only.txt";
@@ -1517,9 +1543,9 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
     # Node and the Android transport both write UTF-8, independent of the host code page.
     [Console]::SetIn([IO.StreamReader]::new([Console]::OpenStandardInput(), [Text.Encoding]::UTF8))
     $regular = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_RELEASE_DIR 'one-ide.exe') -PassThru
-    function Wait-Control([string]$name, [switch]$probe) {
+    function Wait-Control([string]$name, [switch]$probe, [int]$timeoutSeconds = 30) {
       $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
-      $deadline = [DateTime]::UtcNow.AddSeconds(30)
+      $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
       if ($probe) { $deadline = [DateTime]::UtcNow.AddSeconds(3) }
       do {
         $app.Refresh()
@@ -1753,6 +1779,16 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $phone.StandardInput.WriteLine('cancelled')
         if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected the cancelled code to fail' }
         Write-Output 'Windows rejected the decoded QR after Cancel pairing and before issuing another code'
+        # Let the enlarged code expire naturally before asking for another one.
+        $elapsed = [Diagnostics.Stopwatch]::StartNew()
+        (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $expiring = Wait-PairingImage -enlarged
+        if ((Read-PairingCode $phone $expiring) -ne 'decoded') { throw 'Cannot read the code before expiry' }
+        $null = Wait-Control 'Pair phone' -timeoutSeconds 135
+        if ($elapsed.Elapsed.TotalSeconds -lt 119) { throw 'Pairing code disappeared too early' }
+        $phone.StandardInput.WriteLine('expired')
+        if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected the expired code to fail' }
+        Write-Output 'Windows closed the enlarged QR at expiry and rejected it before a fresh invitation'
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
@@ -1881,7 +1917,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
     stdio: ["pipe", "inherit", "inherit"],
-    timeout: 150_000,
+    timeout: 150_000 + 120_000, // Include the real two-minute pairing countdown.
   });
   const exited = once(desktopUI, "close");
   desktopUI.stdin.end(

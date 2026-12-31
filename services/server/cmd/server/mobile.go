@@ -315,6 +315,20 @@ func (a *app) refreshMobileHosts() (mobileAdapters, error) {
 	return hosts, nil
 }
 
+// Caller holds m.Lock(). Honor the whole-second deadline shown by the desktop,
+// and keep the elapsed-time limit if the wall clock moves backwards.
+func (m *mobileServer) inviting() bool {
+	if m.invite == "" {
+		return false
+	}
+	now := time.Now()
+	if now.Unix() >= m.expires.Unix() || !now.Before(m.expires) {
+		m.invite = ""
+		return false
+	}
+	return true
+}
+
 func (a *app) mobileStatus() (object, error) {
 	m := &a.mobile
 	m.Lock()
@@ -340,7 +354,7 @@ func (a *app) mobileStatus() (object, error) {
 		"hosts": hosts, "adapters": adapters, "address": address,
 		"running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
-		"inviting": m.invite != "" && time.Now().Before(m.expires),
+		"inviting": m.inviting(),
 	}, nil
 }
 
@@ -396,7 +410,7 @@ func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	m := &a.mobile
 	m.Lock()
 	defer m.Unlock()
-	if m.server != srv || m.invite == "" || !time.Now().Before(m.expires) || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
+	if m.server != srv || !m.inviting() || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
 		http.Error(w, "invalid invitation", 401)
 		return
 	}

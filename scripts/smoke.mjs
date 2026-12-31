@@ -500,11 +500,13 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
-  async function backgroundApp(key = "KEYCODE_HOME") {
-    shell("input", "keyevent", key);
-    await waitForControl("Android home", (node, tree) =>
+  const waitForHome = () =>
+    waitForControl("Android home", (node, tree) =>
       node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
     );
+  async function backgroundApp(key = "KEYCODE_HOME") {
+    shell("input", "keyevent", key);
+    await waitForHome();
   }
   const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
   const resumeApp = () =>
@@ -595,7 +597,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await appText(appName() + " " + hostedVersion());
     await checkPairingID(device);
   }
-  async function checkNewPairing({ existing, background = false } = {}) {
+  async function waitForNewDevice(existing) {
     // Check the desktop before resuming the phone. Reopening must not be
     // required to submit an invitation or to finish the desktop pairing.
     const { devices, address } = await waitFor((s) => !s.inviting, "/mobile");
@@ -608,6 +610,10 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(device.name, "Android");
     assert.equal(device.root, "");
     assert.equal(device.commands, 0);
+    return { device, devices, address };
+  }
+  async function checkNewPairing({ existing, background = false } = {}) {
+    const { device, devices, address } = await waitForNewDevice(existing);
     if (background) resumeApp();
     await control("设置");
     // Verify the identity on the welcome page before looking in settings.
@@ -628,6 +634,19 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.deepEqual(ids(restored.devices), ids(devices));
     }
     return { device, address };
+  }
+  async function restartRevokedOffline(device, address) {
+    shell("am", "force-stop", pkg);
+    await request("/mobile/stop", {});
+    start();
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkSavedComputer(device, address);
+  }
+  async function removeRevokedComputer() {
+    tap(await control("移除此电脑", true));
+    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
+    tap(await control("移除此电脑", true));
+    await control("扫码连接电脑");
   }
   const waitingForFolder = () => control("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。");
   async function checkWelcomeFolder(device, root) {
@@ -996,21 +1015,14 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkPairingID(debug);
     // A confirmed revocation must survive a cold start even when the desktop
     // cannot reply. An ordinary offline restart above still offers Retry.
-    shell("am", "force-stop", pkg);
-    await request("/mobile/stop", {});
-    start();
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    await checkSavedComputer(debug, address);
+    await restartRevokedOffline(debug, address);
     console.log("Android retained the revocation, address and pairing ID after an offline restart");
     tap(await control("移除此电脑", true));
     await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
     back();
     await control("访问已撤销，请移除此电脑并重新配对。");
     console.log("Android Back dismissed the removal dialog without forgetting the computer");
-    tap(await control("移除此电脑", true));
-    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
-    tap(await control("移除此电脑", true));
-    await control("扫码连接电脑");
+    await removeRevokedComputer();
     shell("am", "force-stop", pkg);
     await request("/mobile/start", { path: address });
     start();
@@ -1535,10 +1547,33 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
     // Leave the same-name debug pairing intact while the preview re-pairs.
-    tap(await control("移除此电脑", true));
-    await control("电脑已撤销访问。移除本机保存的连接后即可重新配对。");
-    tap(await control("移除此电脑", true));
-    await control("扫码连接电脑");
+    await removeRevokedComputer();
+    await showInvitation(undefined, "close");
+    await backDuringPairing(await control("扫码连接电脑"));
+    const { device: withdrawn } = await waitForNewDevice(replacement);
+    assert.notEqual(withdrawn.pairingRef, preview.pairingRef);
+    await request("/mobile/revoke", { id: withdrawn.id });
+    assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+    await waitForHome();
+    resumeApp();
+    await waitForControl(
+      "new pairing revoked before the first return to the preview",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + english.messages["访问已撤销，请移除此电脑并重新配对。"] + '"') &&
+        !tree.includes(pairingPending) &&
+        !tree.includes(english.messages["展开项目列表"]) &&
+        !tree.includes(english.messages["产物与目录"]) &&
+        !tree.includes(draft),
+      { stable: true },
+    );
+    await checkSavedComputer(withdrawn, address);
+    console.log("Android showed revocation on first return from background pairing with only the debug device left");
+    await restartRevokedOffline(withdrawn, address);
+    await removeRevokedComputer();
+    await request("/mobile/start", { path: address });
+    console.log("Android retained the withdrawn pairing ID offline and returned to scanning after removal");
+
     const issued = Math.floor(Date.now() / 1000);
     const expiring = await request("/mobile/invite", {});
     assert.ok(expiring.expires >= issued + 120 && expiring.expires <= Math.floor(Date.now() / 1000) + 120);
@@ -1559,14 +1594,9 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android rejected the naturally expired QR with only the same-name debug app paired");
     await scanInvitation(await showInvitation());
     tap(await control("展开项目列表", true));
-    const { devices: paired, inviting: stillInviting } = await request("/mobile");
-    assert.equal(stillInviting, false);
-    assert.equal(paired.length, 2);
-    assert.ok(paired.some((device) => device.id === replacement.id));
-    const reader = paired.find((d) => d.id !== replacement.id);
+    const { device: reader } = await waitForNewDevice(replacement);
     assert.notEqual(reader.pairingRef, preview.pairingRef);
-    assert.equal(reader.root, "");
-    assert.equal(reader.commands, 0);
+    assert.notEqual(reader.pairingRef, withdrawn.pairingRef);
     console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
     tap(await projectRow(other));
     tap(await control("产物与目录", true));
@@ -1592,11 +1622,7 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
     console.log("Android blocked Save after revocation, preserved the previous copy and left " +
       checkFailedSave(savedFiles, deniedName));
-    shell("am", "force-stop", pkg);
-    await request("/mobile/stop", {});
-    start();
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    await checkSavedComputer(reader, address);
+    await restartRevokedOffline(reader, address);
     await request("/mobile/start", { path: address });
     console.log("Android retained the revoked pairing ID offline after returning from system Save");
   } finally {

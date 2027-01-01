@@ -90,6 +90,7 @@ struct GoalPage: View {
   @State private var composerGeneration = 0
   @State private var commentDrafts = CommentDrafts()
   @FocusState private var composing: Bool
+  @State private var shortViewport = false
   @State private var editing = false
   @State private var archiveConfirm = false
   @State private var deleteConfirm = false
@@ -232,10 +233,10 @@ struct GoalPage: View {
     }
     let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     VStack(spacing: 0) {
-      // While editing in landscape at accessibility sizes the keyboard leaves only two rows.
-      let editing =
-        showingComments && composing && verticalSize == .compact && typeSize.isAccessibilitySize
-      if thread == nil && !editing {
+      let hideTabs =
+        shortViewport && showingComments && composing && verticalSize == .compact
+        && typeSize.isAccessibilitySize
+      if thread == nil && !hideTabs {
         goalHeader(visibleCount: visible.count, openCommentsCount: index.open.count)
       }
       ScrollViewReader { proxy in
@@ -549,6 +550,11 @@ struct GoalPage: View {
         .overlay(alignment: .top) { Divider() }
       }
     }
+    // Measure the whole page, independent of the tabs. A hardware keyboard can leave room
+    // for the tabs, a discussion row and the quoted draft even while the editor has focus.
+    .onGeometryChange(for: Bool.self) { page in
+      page.size.height < 6 * Deernova.hitMin
+    } action: { shortViewport = $0 }
   }
 
   private var compactHeader: Bool {

@@ -94,6 +94,7 @@ function prepareAndroid() {
     import com.google.zxing.*;
     import com.google.zxing.common.GlobalHistogramBinarizer;
     import com.google.zxing.common.HybridBinarizer;
+    import com.google.zxing.multi.qrcode.QRCodeMultiReader;
     import com.google.zxing.qrcode.QRCodeReader;
     import java.awt.Rectangle;
     import java.awt.Robot;
@@ -136,19 +137,34 @@ function prepareAndroid() {
       }
 
       static String readWindowCode(Robot screen, BufferedReader in, PrintWriter out, String port) throws Exception {
+        return readWindowCode(screen, in, out, port, false);
+      }
+
+      static String readWindowCode(Robot screen, BufferedReader in, PrintWriter out, String port,
+                                   boolean checkOnReturn) throws Exception {
+        var thorough = java.util.Map.of(DecodeHintType.TRY_HARDER, true);
         for (int frame = 1; ; frame++) {
           String[] rect = in.readLine().split(" ");
           var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
                                      Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
           var pixels = luminance(screen.createScreenCapture(bounds));
-          // A stationary screen gives the detector the same sampling grid on
-          // every capture. Search more rows, then try one screen-wide threshold.
-          var image = new BinaryBitmap(frame == 3
-              ? new GlobalHistogramBinarizer(pixels) : new HybridBinarizer(pixels));
           try {
-            var reader = new QRCodeReader();
-            String code = (frame == 1 ? reader.decode(image)
-                : reader.decode(image, java.util.Map.of(DecodeHintType.TRY_HARDER, true))).getText();
+            String code;
+            // A stationary screen can repeat the same missed finder pattern.
+            // Also exercise the alternate detector on the return to Phone,
+            // where the exact invitation is already known from the first read.
+            if (frame == 3 || (checkOnReturn && frame == 1)) {
+              var image = new BinaryBitmap(new GlobalHistogramBinarizer(pixels));
+              var matches = new QRCodeMultiReader().decodeMultiple(image, thorough);
+              if (matches.length == 0) throw NotFoundException.getNotFoundInstance();
+              if (matches.length != 1) throw new AssertionError("Ambiguous Windows pairing image");
+              code = matches[0].getText();
+              System.err.println("Windows resolved one QR from candidate finder patterns in frame " + frame);
+            } else {
+              var image = new BinaryBitmap(new HybridBinarizer(pixels));
+              var reader = new QRCodeReader();
+              code = (frame == 1 ? reader.decode(image) : reader.decode(image, thorough)).getText();
+            }
             if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
               throw new AssertionError("Rendered code did not identify the temporary listener");
             if (frame > 1) System.err.println("Windows decoded the recaptured QR in frame " + frame);
@@ -217,7 +233,7 @@ function prepareAndroid() {
         String code = readWindowCode(screen, in, out, port);
         if (rejected.contains(code)) throw new AssertionError("Windows displayed a rejected code again");
         out.println("decoded");
-        if (!code.equals(readWindowCode(screen, in, out, port)))
+        if (!code.equals(readWindowCode(screen, in, out, port, true)))
           throw new AssertionError("Switching settings tabs changed the invitation");
         out.println("unchanged");
         if (!code.equals(readWindowCode(screen, in, out, port)))

@@ -1227,6 +1227,24 @@ async function pairFromCamera(exchange, lanAddress) {
     await request("/projects/open", { path: other });
     const shareHint = english.messages["要添加项目，请在电脑的「设置 → 手机连接」中共享目录。"];
     const addProject = english.messages["添加项目"];
+    const reconnect = english.messages["重试连接"];
+    const projectAccessPending = (tree, device, notice) =>
+      tree.includes(pairingLabel(device)) &&
+      tree.includes(notice) &&
+      !tree.includes(shareHint) &&
+      !tree.includes('="' + addProject + '"');
+    const availableAddProject = () =>
+      waitForControl(
+        "Add project restored in place without the sharing prompt",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + addProject + '"') &&
+          node.includes('clickable="true"') &&
+          !tree.includes(shareHint) &&
+          !tree.includes(reconnect) &&
+          !tree.includes(offlineAccess),
+        { stable: true },
+      );
     async function checkUnsharedProjects(device) {
       const id = pairingLabel(device);
       await waitForControl(
@@ -1309,8 +1327,7 @@ async function pairFromCamera(exchange, lanAddress) {
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes('="' + english.messages["设置"] + '"') &&
-          !tree.includes(shareHint) &&
-          !tree.includes('="' + addProject + '"'),
+          projectAccessPending(tree, preview, checkingAccess),
       ));
       await checkPendingAccess(root, { checking: true });
     });
@@ -1601,7 +1618,6 @@ async function pairFromCamera(exchange, lanAddress) {
     await removeRevokedComputer();
     const revokedRefs = new Set([preview.pairingRef]);
     const revokedNotice = english.messages["访问已撤销，请移除此电脑并重新配对。"];
-    const reconnect = english.messages["重试连接"];
     const outsideWorkspace = (tree) =>
       !tree.includes(pairingPending) &&
       !tree.includes(english.messages["展开项目列表"]) &&
@@ -1712,15 +1728,52 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("展开项目列表", true));
     await checkUnsharedProjects(unshared);
     await request("/mobile/access", { id: unshared.id, root });
-    await waitForControl(
-      "Add project restored in place without the sharing prompt",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + addProject + '"') &&
-        node.includes('clickable="true"') &&
-        !tree.includes(shareHint),
-    );
+    await availableAddProject();
     console.log("Android replaced the pairing ID and folder guidance with Add project after sharing resumed");
+
+    // Keep the drawer open across an outage. A share granted while offline
+    // must become usable without reopening the drawer or tapping Reconnect.
+    const restoredShare = join(work, "恢复共享 + #3");
+    const existingFolder = "已有项目 + #4";
+    const existingPath = join(restoredShare, existingFolder);
+    const existingText = "Existing project after reconnect";
+    mkdirSync(existingPath, { recursive: true });
+    writeFileSync(join(existingPath, previewName), existingText);
+    const resumedAccess = await whileDisconnected(async () => {
+      await waitForControl(
+        "offline project list with pairing ID and inline retry",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + reconnect + '"') &&
+          node.includes('clickable="true"') &&
+          projectAccessPending(tree, unshared, offlineAccess) &&
+          !tree.includes(english.messages["连接中断，正在重连…"]),
+        { stable: true },
+      );
+      await request("/mobile/access", { id: unshared.id, root: restoredShare });
+      await projectRow(other);
+    });
+    const grant = resumedAccess.devices.find((device) => device.id === unshared.id);
+    assert.ok(grant?.root === restoredShare && grant.commands === 1);
+    assert.equal(resumedAccess.devices.length, 2);
+    assert.ok(resumedAccess.devices.some((d) => d.id === replacement.id && !d.root && d.commands === 0));
+    console.log("Android kept the pairing ID and inline retry in the offline project list without stale guidance");
+    tap(await availableAddProject());
+    tap(await control("打开项目"));
+    tap(await workspace(existingFolder));
+    await appText(existingPath);
+    await control("没有子目录");
+    tap(await control("选择此目录", true));
+    const opened = await waitFor((s) => s.projects.some((p) => p.path === existingPath));
+    assert.deepEqual(opened.projects.map((p) => p.path).sort(), [created, other, existingPath].sort());
+    await appText(existingFolder);
+    tap(await control("产物与目录", true));
+    await appText(existingPath);
+    tap(await appText(previewName, true));
+    await checkPreview(existingPath, existingText, resumedText);
+    assert.deepEqual(readdirSync(existingPath), [previewName]);
+    assert.equal(readFileSync(join(existingPath, previewName), "utf8"), existingText);
+    console.log("Android automatically restored Add project, opened the existing folder and verified its file and path");
     await request("/mobile/revoke", { id: unshared.id });
     revokedRefs.add(unshared.pairingRef);
     await control("访问已撤销，请移除此电脑并重新配对。");

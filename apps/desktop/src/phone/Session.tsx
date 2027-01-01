@@ -46,6 +46,26 @@ export function PhoneReconnect({ error }: { error: Error | null }) {
 	);
 }
 
+export function PhoneProjectAccess({
+	mobile,
+	retry,
+}: {
+	mobile: State["mobile"];
+	retry: ReactNode;
+}) {
+	const issue = useContext(PhoneAccessIssue);
+	const computer = useContext(ComputerContext);
+	if (!issue && mobile?.root !== "") return null;
+	const pairingRef = mobile?.pairingRef ?? computer?.pairingRef;
+	return (
+		<div className="phoneAccess" aria-live="polite">
+			{pairingRef && <bdi>{tr("配对编号 %@", pairingRef)}</bdi>}
+			<p>{issue ?? tr("要添加项目，请在电脑的「设置 → 手机连接」中共享目录。")}</p>
+			{retry}
+		</div>
+	);
+}
+
 export function PhoneAccess({
 	mobile,
 	welcome = false,

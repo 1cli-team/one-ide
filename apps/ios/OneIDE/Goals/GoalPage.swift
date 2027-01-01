@@ -87,6 +87,7 @@ struct GoalPage: View {
   @State private var returningToDiscussion = false
   @State private var showResolved = false
   @State private var replying = ""
+  @State private var composerGeneration = 0
   @State private var commentDrafts = CommentDrafts()
   @State private var focusTick = 0
   @State private var editing = false
@@ -354,6 +355,12 @@ struct GoalPage: View {
     }
     .background(.surface)
     .environment(\.goalDay, today)
+    .onChange(of: !replying.isEmpty && activeReply.isEmpty, initial: true) { _, lostReply in
+      guard lostReply else { return }
+      // Keep the draft, but retire its editor so a dismissing sheet can't refocus a different draft.
+      replying = ""
+      composerGeneration += 1
+    }
     .onChange(of: approval?.id) { readingApprovalID = nil }
     .sheet(isPresented: Binding(
       get: { readingApprovalID != nil && readingApprovalID == approval?.id },
@@ -515,6 +522,7 @@ struct GoalPage: View {
           recipient: recipient,
           focusTick: focusTick
         )
+        .id(composerGeneration)
       } else if showingComments {
         let notice = tr("已归档目标为只读，取消归档后可继续讨论")
         HStack(spacing: Deernova.space2) {

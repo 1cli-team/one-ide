@@ -786,16 +786,24 @@ async function pairFromCamera(exchange, lanAddress) {
       if (scanButton) tap(scanButton);
       else shell("input", "keyevent", "KEYCODE_ENTER");
       const otherMethod = english.messages[scanButton ? "粘贴配对信息" : "返回扫码"];
+      // The scanner and the WebView belong to the same package. Wait until
+      // the main window owns input before sending a single Back after a scan.
+      const returningFromCamera = background && !!scanButton;
+      const mainFocused = () => shell("dumpsys window | grep -F mCurrentFocus= || true")
+        .split("\n").some((line) => line.includes(pkg + "/") && line.includes(".MainActivity"));
       await waitForControl(
-        "submitted pairing with a locked device name",
+        returningFromCamera ? "pending pairing in the focused main window" : "submitted pairing with a locked device name",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
           node.includes('class="android.widget.EditText"') &&
           node.includes('text="Android"') &&
           node.includes('enabled="false"') &&
           tree.includes(pairingPending) &&
-          controlEnabled(tree, otherMethod, false),
+          controlEnabled(tree, otherMethod, false) &&
+          (!returningFromCamera || mainFocused()),
+        { stable: returningFromCamera },
       );
+      if (returningFromCamera) console.log("Android confirmed main window focus and stable pairing controls before Back");
       if (background) await backgroundApp("KEYCODE_BACK");
     });
   }

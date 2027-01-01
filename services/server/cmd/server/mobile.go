@@ -38,6 +38,7 @@ type mobileServer struct {
 	invite, problem, pin string
 	expires              time.Time
 	pending              *pendingPhone
+	confirmationExpired  bool
 }
 
 // One receipt may be outstanding per invitation. It is not a device grant.
@@ -325,15 +326,21 @@ func (a *app) refreshMobileHosts() (mobileAdapters, error) {
 // Caller holds m.Lock(). Honor the whole-second deadline shown by the desktop,
 // and keep the elapsed-time limit if the wall clock moves backwards.
 func (m *mobileServer) expireInvitation() {
+	if m.invite == "" && m.pending == nil {
+		return
+	}
 	now := time.Now()
 	if now.Unix() >= m.expires.Unix() || !now.Before(m.expires) {
+		wasConfirming := m.pending != nil
 		m.clearInvitation()
+		m.confirmationExpired = wasConfirming
 	}
 }
 
 func (m *mobileServer) clearInvitation() {
 	m.invite = ""
 	m.pending = nil
+	m.confirmationExpired = false
 }
 
 func (a *app) mobileStatus() (object, error) {
@@ -363,6 +370,7 @@ func (a *app) mobileStatus() (object, error) {
 		"running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
 		"inviting": m.invite != "", "confirming": m.pending != nil,
+		"confirmationExpired": m.confirmationExpired,
 	}, nil
 }
 
@@ -402,7 +410,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		m.pending = nil
+		m.clearInvitation()
 		m.invite = nonce
 		m.expires = time.Now().Add(2 * time.Minute)
 		return object{"code": code, "png": base64.StdEncoding.EncodeToString(png), "expires": m.expires.Unix()}, nil

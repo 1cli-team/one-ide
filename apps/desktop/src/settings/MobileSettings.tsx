@@ -13,6 +13,7 @@ type Status = {
 	retrying: boolean;
 	inviting: boolean;
 	confirming?: boolean;
+	confirmationExpired?: boolean;
 	legacyCertificate: boolean;
 	address: string;
 	problem: string;
@@ -83,7 +84,9 @@ function PairingPanel({
 		seconds > 0
 			? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
 			: undefined;
-	if (invite && !remaining) return <small>{tr("配对码已过期")}</small>;
+	if (invite && !remaining) {
+		return <small>{confirming ? tr("正在读取连接状态") : tr("配对码已过期")}</small>;
+	}
 	if (confirming) {
 		return (
 			<div className="pairing line">
@@ -593,6 +596,9 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
+				{showPairing && data?.confirmationExpired && (
+					<small role="status">{tr("手机确认超时，未添加设备。请点「配对手机」重新扫码。")}</small>
+				)}
 				{showPairing && (data?.confirming || (data?.inviting && invite)) && (
 					<PairingPanel
 						key={manage.submittedAt}

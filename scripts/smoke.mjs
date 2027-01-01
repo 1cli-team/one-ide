@@ -242,20 +242,21 @@ function prepareAndroid() {
           }
           out.println("rejected");
         }
-        // Hold the real Android receipt inside this process until Windows
-        // leaves Settings. Never pass its token to the UI automation driver.
-        String pending = readWindowCode(screen, in, out, port);
-        if (!rejected.add(pending)) throw new AssertionError("Windows reused a rejected code");
-        try (var pairing = Desktop.beginPairing(pending, "Android")) {
-          out.println("submitted");
-          if (!"left".equals(in.readLine())) throw new EOFException("Expected exit during confirmation");
-          try {
-            pairing.finish();
-            throw new AssertionError("Windows accepted a late phone confirmation");
-          } catch (IOException denied) {
-            if (!"expired".equals(denied.getMessage())) throw denied;
+        // Keep each receipt in the Android client until exit or natural expiry.
+        for (String reason : java.util.List.of("left", "timed-out")) {
+          String pending = readWindowCode(screen, in, out, port);
+          if (!rejected.add(pending)) throw new AssertionError("Windows reused a rejected code");
+          try (var pairing = Desktop.beginPairing(pending, "Android")) {
+            out.println("submitted");
+            if (!reason.equals(in.readLine())) throw new EOFException("Expected " + reason + " during confirmation");
+            try {
+              pairing.finish();
+              throw new AssertionError("Windows accepted a late phone confirmation");
+            } catch (IOException denied) {
+              if (!"expired".equals(denied.getMessage())) throw denied;
+            }
+            out.println("rejected");
           }
-          out.println("rejected");
         }
         String code = readWindowCode(screen, in, out, port);
         if (rejected.contains(code)) throw new AssertionError("Windows displayed a rejected code again");
@@ -2466,16 +2467,42 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       } while ($reply -eq 'recapture')
       return $reply
     }
+    $timeoutNotice = 'Phone confirmation timed out. No device was added. Choose Pair phone to scan again.'
     function Wait-PhoneConfirmation {
       $null = Wait-Control 'Waiting for phone confirmation'
       $null = Wait-Control 'Leaving Settings cancels pairing. If disconnected, generate a new code.'
       $null = Wait-Control 'Generate new pairing code' -button
       $null = Wait-Control 'Cancel pairing' -button
       $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-      foreach ($name in @('Copy pairing details', 'One-time pairing code for One IDE', 'Enlarged one-time pairing code')) {
+      foreach ($name in @('Copy pairing details', 'One-time pairing code for One IDE', 'Enlarged one-time pairing code', $timeoutNotice)) {
         $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
-        if ($window.FindFirst([TreeScope]::Descendants, $match)) { throw 'Used invitation remained visible' }
+        if ($window.FindFirst([TreeScope]::Descendants, $match)) { throw "Stale pairing control: $name" }
       }
+    }
+    function Wait-ConfirmationExpiry($phone) {
+      (Wait-Control 'Pair phone' -button).GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $qr = Wait-PairingImage
+      $before = Wait-PairingTime 121
+      $elapsed = [Diagnostics.Stopwatch]::StartNew()
+      # Leave enough time between issue and submission to catch a renewed deadline.
+      Start-Sleep -Seconds 15
+      if ((Read-PairingCode $phone $qr) -ne 'submitted') { throw 'Missing Android receipt' }
+      Wait-PhoneConfirmation
+      $waiting = Wait-PairingTime 121
+      if ([Math]::Abs($before - $waiting - $elapsed.Elapsed.TotalSeconds) -gt 2) {
+        throw 'Submitting the QR changed the confirmation deadline'
+      }
+      $null = Wait-Control $timeoutNotice -timeoutSeconds 125
+      $seconds = [Math]::Round($elapsed.Elapsed.TotalSeconds, 1)
+      if ($seconds -lt ($before - 1) -or $seconds -gt ($before + 8)) { throw 'Unexpected confirmation deadline' }
+      $null = Wait-Control 'Pair phone' -button
+      $phone.StandardInput.WriteLine('timed-out')
+      if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expired confirmation was accepted' }
+      [Console]::WriteLine('verify-expired')
+      if ([Console]::ReadLine() -ne 'unchanged') { throw 'Expired confirmation changed paired devices' }
+      if (Wait-Control 'Cancel pairing' -probe) { throw 'Expired confirmation still active' }
+      $null = Wait-Control $timeoutNotice
+      Write-Output "Windows confirmation timed out after $seconds seconds ($before before submission, $waiting waiting), late confirmation returned 401"
     }
     function Switch-PairingTab($phone, $image) {
       $before = Wait-PairingTime 121
@@ -2596,6 +2623,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         $null = Wait-Control "Pairing ID $first"
         $null = Wait-Control $firstRoot
         Write-Output 'Windows reopened Settings after a quick exit and retained the original phone and folder'
+        Wait-ConfirmationExpiry $phone
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
@@ -2747,14 +2775,16 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
   `;
   const regularDB = join(profile, ".one-ide", "one-ide.db");
   assert.ok(!existsSync(regularDB), "Preview opened the regular database");
-  const desktopUI = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  // Keep the inline command below the Windows command-line limit. Stdin carries the UI handshake.
+  const command = script.replace(/^ +/gm, "");
+  const desktopUI = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command], {
     cwd: work,
     env: {
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
     stdio: ["pipe", "pipe", "inherit"],
-    timeout: 150_000 + 120_000, // Include the real two-minute pairing countdown.
+    timeout: 150_000 + 2 * 120_000, // Let both the unused QR and the pending receipt expire naturally.
   });
   const exited = once(desktopUI, "close");
   desktopUI.stdin.write(
@@ -2764,7 +2794,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
   // passing the paired client's credentials to the UI automation process.
   try {
     for await (const line of createInterface({ input: desktopUI.stdout })) {
-      if (line === "verify-restoration" || line === "verify-late-confirmation" || line === "verify-pending") {
+      if (["verify-restoration", "verify-late-confirmation", "verify-expired", "verify-pending"].includes(line)) {
         const response = await androidRequest("/state");
         assert.equal(response.status, 200);
         const access = JSON.parse(response.data).mobile;
@@ -3025,7 +3055,9 @@ try {
   assert.equal((await phone("/pair", null, submission)).status, 401);
   assert.equal((await phone("/pair/confirm", token, {})).status, 401);
   await request("/mobile/cancel", {});
-  assert.equal((await request("/mobile")).confirming, false);
+  const cancelled = await request("/mobile");
+  assert.equal(cancelled.confirming, false);
+  assert.equal(cancelled.confirmationExpired, false);
   const incomplete = await request("/mobile/invite", {});
   const staged = await phone("/pair", null, { ...submission, code: incomplete.code.split(":").at(-1) });
   assert.equal(staged.status, 202);
@@ -3054,6 +3086,7 @@ try {
   const code = invitation.code.split(":").at(-1);
   assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
   const afterReplay = await request("/mobile");
+  assert.equal(afterReplay.confirmationExpired, false);
   assert.ok(!afterReplay.inviting && !afterReplay.confirming && afterReplay.devices.length === 1 && afterReplay.devices[0].pairingRef === savedRef);
   console.log("Desktop replacement during pairing returned 401 for the old code, paired Android once and rejected reuse");
   assert.equal((await phone("/state", token)).status, 401);

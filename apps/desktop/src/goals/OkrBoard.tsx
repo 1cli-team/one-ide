@@ -222,6 +222,9 @@ export function OkrBoard({
 	const decisionCount = commentCounts.get(decisionId) ?? 0;
 	const isDecisionExpanded =
 		decisionOpen ?? (decisionCount > 0 || (goal.status !== "archived" && hasDraft(decisionId)));
+	// Capture the default on the first nonempty decision, including on legacy goals.
+	// Live discussion updates must not shift the results under the reader.
+	if (decisionOpen === undefined && summary?.decision) setDecisionOpen(isDecisionExpanded);
 
 	return (
 		<section className="okrBoard" aria-label={tr("当前现状")}>

@@ -117,6 +117,12 @@ function prepareAndroid() {
         return new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
       }
 
+      // Only for a single axis-aligned symbol, never for desktop screen captures.
+      static String readSymbol(BufferedImage image) throws Exception {
+        return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance(image))),
+            java.util.Map.of(DecodeHintType.PURE_BARCODE, true)).getText();
+      }
+
       static JSONObject access(Desktop desktop) throws Exception {
         return new JSONObject(desktop.request("/state", null).getString("data")).getJSONObject("mobile");
       }
@@ -337,21 +343,32 @@ function prepareAndroid() {
           var g = frame.createGraphics();
           g.setColor(java.awt.Color.WHITE);
           g.fillRect(0, 0, frame.getWidth(), frame.getHeight());
-          // The desktop PNG uses eight pixels per module. Move half the code
-          // out of frame when the user needs time to cancel before recognition.
-          int size = image.getWidth() / 8 * (frameInput[1].equals("close") ? 7 : 6);
-          int x = frameInput[1].equals("partial") ? -size / 2 : (540 - size) / 2;
+          // The desktop PNG uses eight pixels per module, including the quiet zone.
+          // Fill the camera crop with whole modules without clipping the symbol.
+          int crop = 540;
+          int modules = image.getWidth() / 8;
+          int scale = switch (frameInput[1]) {
+            case "fill" -> crop / modules;
+            case "close" -> 7;
+            case "normal", "partial" -> 6;
+            default -> throw new IllegalArgumentException("Unexpected camera framing");
+          };
+          int size = modules * scale;
+          int x = frameInput[1].equals("partial") ? -size / 2 : (crop - size) / 2;
           g.drawImage(image, x, (frame.getHeight() - size) / 2, size, size, null);
           g.dispose();
+          if (frameInput[1].equals("fill")) {
+            if (scale <= 6 || !readSymbol(frame.getSubimage(0, 0, crop, frame.getHeight())).equals(readSymbol(image)))
+              throw new AssertionError("Expected the complete desktop invitation in the camera crop");
+            System.err.println("Android verified the full desktop QR in the camera input at " + size + " of " + crop + " pixels");
+          }
           ImageIO.write(frame, "png", new File(args[0]));
           out.println("ready");
           png = in.readLine();
         }
         if (png == null) return;
-        // Only the server's original PNG has exactly one unscaled, axis-aligned symbol.
         var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
-        String code = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance(image))),
-            java.util.Map.of(DecodeHintType.PURE_BARCODE, true)).getText();
+        String code = readSymbol(image);
         String[] wrong = code.split(":");
         wrong[4] = (wrong[4].startsWith("A") ? "B" : "A") + wrong[4].substring(1);
         try {
@@ -597,7 +614,7 @@ async function pairFromCamera(exchange, lanAddress) {
   const pairingPending = english.messages["正在等待电脑回复。按返回键后，配对会在后台继续。"];
   // The virtual camera only loads its static frame when the scanner opens.
   // Don't send Back during a window transition or once pairing has started.
-  const scanPrompt = english.messages["对准电脑上的配对二维码"];
+  const scanPrompt = english.messages["将电脑上的二维码放入框内，放不下就把手机拿远些。"];
   function stalledViewfinder() {
     let since;
     return (tree) => {
@@ -939,9 +956,9 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(png, "Expected the current pairing image");
     const initial = await request("/mobile");
     if (cancelOnPhone) assert.ok(initial.inviting && initial.devices.length === 0);
-    // The half frame exercises cancellation. For a complete but unreadable
-    // frame, step back once using the same source image and invitation.
-    const frames = cancelOnPhone ? ["partial", "close", "normal"] : ["close", "normal"];
+    // After cancelling a partial scan, try the whole code at the closest
+    // distance. If already recognized, don't scan again just to exercise Back.
+    const frames = cancelOnPhone ? ["partial", "fill", "normal"] : ["close", "normal"];
     let button = await control("扫码连接电脑");
     for (const framing of frames) {
       await showInvitation(png, framing);
@@ -952,6 +969,9 @@ async function pairFromCamera(exchange, lanAddress) {
       });
       if (submitted) {
         assert.notEqual(framing, "partial", "Expected Back to cancel the partial scan");
+        if (cancelOnPhone) console.log(framing === "fill"
+          ? "Android read the full-size QR without a framing retry"
+          : "Android read the same QR after stepping back from the full-size frame");
         return;
       }
       button = await readyToRescan();

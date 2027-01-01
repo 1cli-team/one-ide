@@ -556,6 +556,7 @@
     "电脑未接受请求，请检查连接和权限。": "Request declined. Check the connection and permissions.",
     "粘贴配对信息": "Paste pairing details",
     "对准电脑上的配对二维码": "Point the camera at the code on your computer",
+    "将电脑上的二维码放入框内，放不下就把手机拿远些。": "Fit the whole QR code in the frame. Move back if needed.",
     "在电脑端打开「设置 → 手机连接」": "Open Settings → Phone on your computer",
     "正在连接…": "Connecting…",
     "连接电脑": "Connect",

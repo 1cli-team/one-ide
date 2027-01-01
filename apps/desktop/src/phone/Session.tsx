@@ -133,7 +133,10 @@ export function PhoneSession({ children }: { children: ReactNode }) {
 			setError(undefined);
 			const invitation = paste
 				? code.trim()
-				: await send<string>({ action: "scan", prompt: tr("对准电脑上的配对二维码") });
+				: await send<string>({
+						action: "scan",
+						prompt: tr("将电脑上的二维码放入框内，放不下就把手机拿远些。"),
+					});
 			if (!invitation) return;
 			setCode("");
 			// Back still cancels the viewfinder until it returns an invitation.

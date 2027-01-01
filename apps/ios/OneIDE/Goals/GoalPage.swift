@@ -11,6 +11,7 @@ private enum TurnSection: Hashable { case body, tools, comments }
 @MainActor private final class CommentDrafts {
   @MainActor @Observable final class Draft {
     var text = ""
+    var selection: Range<String.Index>?
     let attachments = AttachmentDrafts()
     var okrTarget: OKRTarget?
 
@@ -508,6 +509,7 @@ struct GoalPage: View {
           goal: goal,
           thread: thread,
           text: $draft.text,
+          selection: $draft.selection,
           drafts: draft.attachments,
           okrTarget: Binding(
             get: { okrDraft?.okrTarget },
@@ -1240,6 +1242,7 @@ private struct CommentComposer: View {
   let goal: Goal
   let thread: String?
   @Binding var text: String
+  @Binding var selection: Range<String.Index>?
   @Bindable var drafts: AttachmentDrafts
   @Binding var okrTarget: OKRTarget?
   @Binding var detachedDraft: OKRTarget?
@@ -1258,10 +1261,63 @@ private struct CommentComposer: View {
     !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !drafts.items.isEmpty
   }
 
-  private var activeMention: ActiveMentionMatch? {
-    guard let match = activeMentionMatch(in: text) else { return nil }
-    if dismissedMentionAt == match.startOffset { return nil }
-    return match
+  private var editRange: Range<String.Index> {
+    guard let selection,
+      let start = String.Index(selection.lowerBound, within: text),
+      let end = String.Index(selection.upperBound, within: text)
+    else { return text.endIndex..<text.endIndex }
+    return start..<end
+  }
+
+  @ViewBuilder private var input: some View {
+    if #available(iOS 18, *) {
+      let cursor = Binding<TextSelection?>(
+        get: {
+          guard let selection else { return nil }
+          return selection.isEmpty
+            ? TextSelection(insertionPoint: selection.lowerBound) : TextSelection(range: selection)
+        },
+        set: { value in
+          if case let .selection(range) = value?.indices {
+            selection = range
+          } else {
+            selection = nil
+          }
+        })
+      TextField(commentHint, text: $text, selection: cursor, axis: .vertical)
+    } else {
+      TextField(commentHint, text: $text, axis: .vertical)
+    }
+  }
+
+  // Match and replace only up to the caret. The rest of the draft isn't part of the query.
+  private var mentionAtCursor: ActiveMentionMatch? {
+    let range = editRange
+    guard range.isEmpty else { return nil }
+    return activeMentionMatch(in: String(text[..<range.lowerBound]))
+  }
+
+  private func insertMention(_ path: String? = nil) {
+    let range = editRange
+    var prefix = String(text[..<range.lowerBound])
+    var suffix = text[range.upperBound...]
+    if let path {
+      applyMention(path, to: &prefix)
+      if suffix.first == " " { suffix = suffix.dropFirst() }
+    } else {
+      insertMentionTrigger(into: &prefix)
+    }
+    if #available(iOS 18, *) {
+      // The multiline field edits UTF-16. A UTF-8 index after a Chinese filename can
+      // put the next keystroke past the suffix, even though the mention itself is correct.
+      let units = Array((prefix + suffix).utf16)
+      text = NSString(characters: units, length: units.count) as String
+      let caret = String.Index(utf16Offset: prefix.utf16.count, in: text)
+      selection = caret..<caret
+    } else {
+      text = prefix
+    }
+    dismissedMentionAt = nil
   }
 
   private var mentionAttachments: [MentionAttachmentItem] {
@@ -1415,20 +1471,18 @@ private struct CommentComposer: View {
   var body: some View {
     let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
     let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
+    let mention = composing ? mentionAtCursor : nil
     let compact = verticalSize == .compact
     let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 36
     VStack(spacing: compact ? Deernova.space1 : Deernova.space2) {
-      if composing, let match = activeMention {
+      if let match = mention, dismissedMentionAt != match.startOffset {
         MentionSuggestBar(
           api: board.api,
           projectId: goal.project,
           cwd: goal.execution?.cwd ?? "",
           query: match.query,
           attachments: mentionAttachments,
-          onSelect: { path in
-            applyMention(path, to: &text)
-            dismissedMentionAt = nil
-          },
+          onSelect: { path in insertMention(path) },
           onDismiss: {
             dismissedMentionAt = match.startOffset
           }
@@ -1472,7 +1526,7 @@ private struct CommentComposer: View {
         .padding(.leading, Deernova.space1)
         .accessibilityLabel(tr("添加文件"))
 
-        TextField(commentHint, text: $text, axis: .vertical)
+        input
           .font(.callout)
           .lineLimit(1...(compact ? 1 : typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
           .padding(.vertical, compact ? 0 : Deernova.space2)
@@ -1492,8 +1546,7 @@ private struct CommentComposer: View {
         }
 
         Button {
-          dismissedMentionAt = nil
-          insertMentionTrigger(into: &text)
+          insertMention()
           composing = true
         } label: {
           Image(systemName: "at")
@@ -1535,13 +1588,7 @@ private struct CommentComposer: View {
     .overlay(alignment: .top) { Divider() }
     .onChange(of: replying) { _, _ in dismissedMentionAt = nil }
     .onChange(of: okrTarget) { _, _ in dismissedMentionAt = nil }
-    .onChange(of: text) { _, newValue in
-      if let dismissed = dismissedMentionAt,
-        activeMentionMatch(in: newValue)?.startOffset != dismissed
-      {
-        dismissedMentionAt = nil
-      }
-    }
+    .onChange(of: mention?.startOffset) { dismissedMentionAt = nil }
     .attachmentPickers(drafts, existingCount: 0)
   }
 
@@ -1560,7 +1607,10 @@ private struct CommentComposer: View {
           okrTarget: citation,
           attachments: uploads.isEmpty ? nil : uploads)
         let _: Reply = try await board.api.post("/comments", body: fields)
-        if text == content { text = "" }
+        if text == content {
+          selection = nil
+          text = ""
+        }
         if replying == targetReply { replying = "" }
         if okrTarget == selected { okrTarget = nil }
         if detachedDraft == detached { detachedDraft = nil }

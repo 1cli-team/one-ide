@@ -18,6 +18,8 @@ type Message =
 
 const errors = {
 	expired: "配对信息已失效，请使用电脑上的最新配对码或重新生成。",
+	pairingInterrupted: "未收到配对结果。请检查网络，在电脑上生成新码后重试。",
+	pairingStorage: "手机未能保存连接。请在电脑上核对新增设备后重新配对。",
 	certificate: "无法验证电脑证书，请更新桌面端并重新扫码。",
 	invalid: "请使用 One IDE 设置中生成的配对信息。",
 	camera: "相机不可用，请粘贴电脑端的配对信息。",
@@ -32,6 +34,13 @@ const errors = {
 type Reply = { id: number; value: unknown; error?: keyof typeof errors; pull?: boolean };
 
 function errorMessage(error: keyof typeof errors, value: unknown) {
+	if (
+		(error === "pairingInterrupted" || error === "pairingStorage") &&
+		typeof value === "string" &&
+		/^[A-Z2-7]{8}$/.test(value)
+	) {
+		return tr("手机未完成配对。若电脑上出现配对编号 %@，请先撤销该编号，再用新码重试。", value);
+	}
 	if (error === "unreachable" && typeof value === "string") {
 		return value.startsWith("127.")
 			? tr(

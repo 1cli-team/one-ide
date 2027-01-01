@@ -79,6 +79,15 @@ final class Desktop implements AutoCloseable {
         }
     }
 
+    static final class PairingInterrupted extends IOException {
+        final String pairingRef;
+
+        PairingInterrupted(String pairingRef, Exception cause) {
+            super("Pairing reply interrupted", cause);
+            this.pairingRef = pairingRef;
+        }
+    }
+
     static JSONObject pair(String invitation, String name) throws Exception {
         String[] parts = invitation.trim().split(":", -1);
         if (parts.length != 6 || !parts[0].equals("oneide") || !parts[1].equals("1")
@@ -88,22 +97,63 @@ final class Desktop implements AutoCloseable {
                 || name.trim().isEmpty()) throw new IllegalArgumentException();
         String address = parts[2] + ":" + parts[3];
         JSONObject saved = new JSONObject().put("address", address).put("pin", parts[4]);
-        JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim());
-        try (Desktop candidate = new Desktop(saved);
-             Response response = candidate.execute("/pair", RequestBody.create(body.toString(), JSON))) {
-            if (response.code() == 401) throw new IOException("expired");
-            if (!response.isSuccessful()) throw new IOException();
-            JSONObject receipt = new JSONObject(response.body().string());
-            String token = receipt.getString("token");
-            if (token.isEmpty()) throw new IOException();
-            // Older desktops only return the token. Never use the display ID for access.
-            String ref = receipt.optString("pairingRef");
-            if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
-            return saved.put("token", token);
+        JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim()).put("confirm", true);
+        try (Desktop candidate = new Desktop(saved)) {
+            // A timeout before sending anything is a connectivity problem. After
+            // submission the QR may already be consumed, even if no reply arrives.
+            AtomicBoolean submitted = new AtomicBoolean();
+            OkHttpClient pairing = candidate.writes.newBuilder().eventListener(new okhttp3.EventListener() {
+                @Override public void requestBodyEnd(okhttp3.Call call, long byteCount) {
+                    submitted.set(true);
+                }
+            }).build();
+            Request request = new Request.Builder().url(candidate.endpoint.newBuilder().addPathSegment("pair").build())
+                    .post(RequestBody.create(body.toString(), JSON)).build();
+            Response first;
+            try {
+                first = pairing.newCall(request).execute();
+            } catch (IOException e) {
+                if (submitted.get()) throw new PairingInterrupted(null, e);
+                throw e;
+            }
+            boolean confirm;
+            try (Response response = first) {
+                if (response.code() == 401) throw new IOException("expired");
+                confirm = response.code() == 202;
+                if (!confirm && response.code() != 200) throw new IOException();
+                try {
+                    JSONObject receipt = new JSONObject(response.body().string());
+                    String token = receipt.getString("token");
+                    if (token.isEmpty()) throw new IOException();
+                    saved.put("token", token);
+                    // Older desktops complete pairing with 200 and may omit the display ID.
+                    String ref = receipt.optString("pairingRef");
+                    if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
+                } catch (IOException | org.json.JSONException e) {
+                    throw new PairingInterrupted(null, e);
+                }
+            }
+            if (confirm) candidate.confirmPairing(saved);
+            return saved;
         } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
             // Only the validated endpoint is suitable for display, never the invitation.
             throw new PairingUnavailable(address, e);
         }
+    }
+
+    private void confirmPairing(JSONObject saved) throws Exception {
+        Request confirm = new Request.Builder().url(endpoint.newBuilder().addPathSegments("pair/confirm").build())
+                .header("Authorization", "Bearer " + saved.getString("token"))
+                .post(RequestBody.create("{}", JSON)).build();
+        int status;
+        try (Response response = writes.newCall(confirm).execute()) {
+            status = response.code();
+        } catch (IOException e) {
+            // The desktop might already have recorded this ID. Never retry a write.
+            throw new PairingInterrupted(saved.optString("pairingRef", null), e);
+        }
+        if (status == 401) throw new IOException("expired");
+        if (status != 204) throw new IOException();
     }
 
     private static boolean privateAddress(String host) {

@@ -37,6 +37,13 @@ type mobileServer struct {
 	legacyCertificate    bool
 	invite, problem, pin string
 	expires              time.Time
+	pending              *pendingPhone
+}
+
+// One receipt may be outstanding per invitation. It is not a device grant.
+type pendingPhone struct {
+	id, name string
+	digest   [sha256.Size]byte
 }
 
 type mobileRetry struct {
@@ -204,7 +211,7 @@ func (m *mobileServer) close() {
 		m.server.Close()
 		m.server = nil
 	}
-	m.invite = ""
+	m.clearInvitation()
 	m.problem = ""
 	m.legacyCertificate = false
 }
@@ -317,16 +324,16 @@ func (a *app) refreshMobileHosts() (mobileAdapters, error) {
 
 // Caller holds m.Lock(). Honor the whole-second deadline shown by the desktop,
 // and keep the elapsed-time limit if the wall clock moves backwards.
-func (m *mobileServer) inviting() bool {
-	if m.invite == "" {
-		return false
-	}
+func (m *mobileServer) expireInvitation() {
 	now := time.Now()
 	if now.Unix() >= m.expires.Unix() || !now.Before(m.expires) {
-		m.invite = ""
-		return false
+		m.clearInvitation()
 	}
-	return true
+}
+
+func (m *mobileServer) clearInvitation() {
+	m.invite = ""
+	m.pending = nil
 }
 
 func (a *app) mobileStatus() (object, error) {
@@ -350,11 +357,12 @@ func (a *app) mobileStatus() (object, error) {
 	}
 	var address string
 	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
+	m.expireInvitation()
 	return object{
 		"hosts": hosts, "adapters": adapters, "address": address,
 		"running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
-		"inviting": m.inviting(),
+		"inviting": m.invite != "", "confirming": m.pending != nil,
 	}, nil
 }
 
@@ -375,7 +383,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		_, err := a.db.Exec("DELETE FROM mobile_devices WHERE id=?", p.ID)
 		return nil, err
 	case "/mobile/cancel":
-		m.invite = ""
+		m.clearInvitation()
 	case "/mobile/invite":
 		if _, err := a.refreshMobileHosts(); err != nil {
 			return nil, err
@@ -394,6 +402,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		m.pending = nil
 		m.invite = nonce
 		m.expires = time.Now().Add(2 * time.Minute)
 		return object{"code": code, "png": base64.StdEncoding.EncodeToString(png), "expires": m.expires.Unix()}, nil
@@ -401,8 +410,20 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 	return nil, nil
 }
 
+func (a *app) registerPhone(w http.ResponseWriter, phone *pendingPhone) bool {
+	const insert = "INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?)"
+	if _, err := a.db.Exec(insert, phone.id, phone.name, phone.digest[:]); err != nil {
+		http.Error(w, "cannot save device", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}
+
 func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
-	var req struct{ Code, Name string }
+	var req struct {
+		Code, Name string
+		Confirm    bool
+	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || strings.TrimSpace(req.Name) == "" || len(req.Name) > 128 {
 		http.Error(w, "invalid request", 400)
 		return
@@ -410,21 +431,44 @@ func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	m := &a.mobile
 	m.Lock()
 	defer m.Unlock()
-	if m.server != srv || !m.inviting() || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
+	m.expireInvitation()
+	if m.server != srv || m.invite == "" || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
 		http.Error(w, "invalid invitation", 401)
 		return
 	}
 	token := rand.Text() + rand.Text()
-	digest := sha256.Sum256([]byte(token))
-	const insert = "INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?) RETURNING " + mobilePairingRef
-	var pairingRef string
-	if err := a.db.QueryRow(insert, rand.Text(), req.Name, digest[:]).Scan(&pairingRef); err != nil {
-		http.Error(w, "cannot save device", 500)
+	phone := &pendingPhone{id: rand.Text(), name: req.Name, digest: sha256.Sum256([]byte(token))}
+	if req.Confirm {
+		// Consume the QR now but do not grant access until the phone proves
+		// it received the response. Keep the original invitation deadline.
+		m.pending = phone
+	} else if !a.registerPhone(w, phone) {
 		return
 	}
 	m.invite = ""
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(object{"token": token, "pairingRef": pairingRef})
+	if req.Confirm {
+		w.WriteHeader(http.StatusAccepted)
+	}
+	_ = json.NewEncoder(w).Encode(object{"token": token, "pairingRef": phone.id[:8]})
+}
+
+func (a *app) confirmPairing(srv *http.Server, w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	digest := sha256.Sum256([]byte(token))
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	m.expireInvitation()
+	if !ok || m.server != srv || m.pending == nil || subtle.ConstantTimeCompare(digest[:], m.pending.digest[:]) != 1 {
+		http.Error(w, "invalid receipt", http.StatusUnauthorized)
+		return
+	}
+	phone := m.pending
+	m.pending = nil
+	if a.registerPhone(w, phone) {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 type mobileSnapshot struct {
@@ -485,6 +529,10 @@ func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Req
 	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r))
 	if r.Method == "POST" && r.URL.Path == "/pair" {
 		a.pair(srv, w, r)
+		return
+	}
+	if r.Method == "POST" && r.URL.Path == "/pair/confirm" {
+		a.confirmPairing(srv, w, r)
 		return
 	}
 	if phone := a.authorizeMobile(w, r); phone != nil {

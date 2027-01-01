@@ -12,6 +12,7 @@ type Status = {
 	running: boolean;
 	retrying: boolean;
 	inviting: boolean;
+	confirming?: boolean;
 	legacyCertificate: boolean;
 	address: string;
 	problem: string;
@@ -485,11 +486,11 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 		mutate(action);
 	}
 	useEffect(() => {
-		if (invite && !data?.inviting && !manage.isPending) {
+		if (invite && !data?.inviting && !data?.confirming && !manage.isPending) {
 			wantsInvite.current = false;
 			setInvite(undefined);
 		}
-	}, [invite, data?.inviting, manage.isPending]);
+	}, [invite, data?.inviting, data?.confirming, manage.isPending]);
 	useLayoutEffect(() => {
 		// Reveal keeps the page mounted through the exit animation.
 		if (!open) return;
@@ -528,7 +529,7 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 						</div>
 						{data.running && (
 							<button className="primary" disabled={pairingBusy} onClick={() => start("invite")}>
-								{invite && data.inviting ? tr("生成新配对码") : tr("配对手机")}
+								{(invite && data.inviting) || data.confirming ? tr("生成新配对码") : tr("配对手机")}
 							</button>
 						)}
 						<button disabled={manage.isPending} onClick={() => mutate("stop")}>
@@ -564,6 +565,12 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
+				{data?.confirming && !pairingBusy && (
+					<div className="line">
+						<small role="status">{tr("正在等手机确认配对。若连接中断，请生成新配对码。")}</small>
+						<button onClick={() => mutate("cancel")}>{tr("取消配对")}</button>
+					</div>
+				)}
 				{showInvite && invite && (
 					<PairingInvite key={manage.submittedAt} invite={invite} cancel={() => mutate("cancel")} />
 				)}

@@ -332,7 +332,7 @@ public final class MainActivity extends ComponentActivity {
                         try {
                             store.save(saved);
                         } catch (Exception e) {
-                            reply.send(null, "storage");
+                            reply.send(saved.optString("pairingRef", null), "pairingStorage");
                             return;
                         }
                         reply.send(connect(saved), null);
@@ -369,6 +369,8 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "certificate");
             } catch (Desktop.PairingUnavailable e) {
                 reply.send(e.address, "unreachable");
+            } catch (Desktop.PairingInterrupted e) {
+                reply.send(e.pairingRef, "pairingInterrupted");
             } catch (ConnectException | NoRouteToHostException e) {
                 reply.send(null, "unreachable");
             } catch (IllegalArgumentException e) {

@@ -2,10 +2,10 @@
 // peer holds a turn open so the busy/idle reminder boundary is reproducible.
 import { execFileSync, execSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { request as https } from "node:https";
+import { createServer as httpsServer, request as https } from "node:https";
 import { createServer } from "node:net";
 import { createServer as httpServer } from "node:http";
-import { X509Certificate, createHash } from "node:crypto";
+import { X509Certificate, createHash, createPrivateKey, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   copyFileSync,
@@ -464,6 +464,16 @@ function makeCommandAccessUnreadable(id, expected) {
   }
 }
 
+function smokeIdentity() {
+  const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
+  try {
+    const { identity } = storage.prepare("SELECT identity FROM mobile_listener").get();
+    return JSON.parse(Buffer.from(identity).toString());
+  } finally {
+    storage.close();
+  }
+}
+
 async function pairFromCamera(exchange, lanAddress) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
@@ -705,7 +715,7 @@ async function pairFromCamera(exchange, lanAddress) {
   async function waitForNewDevice(existing) {
     // Check the desktop before resuming the phone. Reopening must not be
     // required to submit an invitation or to finish the desktop pairing.
-    const { devices, address } = await waitFor((s) => !s.inviting, "/mobile");
+    const { devices, address } = await waitFor((s) => !s.inviting && !s.confirming, "/mobile");
     assert.equal(devices.length, existing ? 2 : 1);
     const device = devices.find((d) => d.id !== existing?.id);
     if (existing) {
@@ -1074,6 +1084,47 @@ async function pairFromCamera(exchange, lanAddress) {
     await scanInvitation(stoppedImage);
     await checkUnreachable(privateUnreachable, lanAddress);
     console.log("Android showed the unreachable private address and port before pairing");
+    // The listener is stopped and this QR is void. Only the disposable emulator
+    // network uses this peer. Drop each reply in turn without reading phone data.
+    const [cert, key] = smokeIdentity();
+    const calls = [];
+    let sendReceipt = false;
+    const peer = httpsServer({
+      cert: new X509Certificate(Buffer.from(cert, "base64")).toString(),
+      key: createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "sec1" })
+        .export({ format: "pem", type: "sec1" }),
+      minVersion: "TLSv1.3",
+    }, (req, res) => {
+      req.once("end", () => {
+        calls.push(req.method + " " + req.url);
+        if (sendReceipt && req.url === "/pair") {
+          res.writeHead(202, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ token: randomBytes(32).toString("hex"), pairingRef: "ABCDEFG2" }));
+        } else {
+          res.destroy();
+        }
+      });
+      req.resume();
+    });
+    peer.listen(Number(lanAddress.split(":")[1]), phoneHost);
+    await once(peer, "listening");
+    try {
+      await scanInvitation(await showInvitation(stoppedImage));
+      await control("未收到配对结果。请检查网络，在电脑上生成新码后重试。");
+      await control("扫码连接电脑", true);
+      assert.deepEqual(calls, ["POST /pair"]);
+      sendReceipt = true;
+      await scanInvitation(await showInvitation(stoppedImage));
+      await appText(english.messages["手机未完成配对。若电脑上出现配对编号 %@，请先撤销该编号，再用新码重试。"].replace("%@", "ABCDEFG2"));
+      await control("扫码连接电脑", true);
+      assert.deepEqual(calls, ["POST /pair", "POST /pair", "POST /pair/confirm"]);
+      console.log("Android prompted for a new QR on lost reply and showed the receipt ID on lost confirmation without replay");
+    } finally {
+      const closed = once(peer, "close");
+      peer.close();
+      peer.closeAllConnections();
+      await closed;
+    }
     await request("/mobile/start", { path: lanAddress });
     const { original: cancelledImage } = await changeWhileFraming(() => request("/mobile/cancel", {}));
     const inactive = await request("/mobile");
@@ -2829,17 +2880,12 @@ try {
   }
   const pendingInvitation = await request("/mobile/invite", {});
   const [, , , , pin, pendingCode] = pendingInvitation.code.split(":");
-  const storage = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
-  const identity = storage.prepare("SELECT identity FROM mobile_listener").get().identity;
-  storage.close();
-  const leaf = new X509Certificate(
-    Buffer.from(JSON.parse(Buffer.from(identity).toString())[0], "base64"),
-  );
+  const leaf = new X509Certificate(Buffer.from(smokeIdentity()[0], "base64"));
   // Apple rejects long-lived TLS certificates before the phone can submit a pairing code.
   assert.ok(leaf.validToDate - leaf.validFromDate <= 365 * 86400000);
   assert.equal(leaf.checkIP(phoneHost), phoneHost);
   assert.equal(createHash("sha256").update(leaf.raw).digest("base64url"), pin);
-  function phone(path, credential, body, beforeBody) {
+  function phone(path, credential, body, beforeBody, { discardReply = false } = {}) {
     return new Promise((resolve, reject) => {
       const req = https(
         "https://" + address + path,
@@ -2850,6 +2896,11 @@ try {
           headers: credential ? { Authorization: "Bearer " + credential } : {},
         },
         (res) => {
+          if (discardReply) {
+            res.destroy();
+            resolve({ status: res.statusCode });
+            return;
+          }
           let data = "";
           res.setEncoding("utf8");
           res.on("data", (part) => (data += part));
@@ -2878,7 +2929,25 @@ try {
   const afterCancel = await request("/mobile");
   assert.ok(afterCancel.running && !afterCancel.inviting && afterCancel.devices.length === 0);
   console.log("Desktop cancellation during pairing returned 401 and left the listener ready");
+  const dropped = await request("/mobile/invite", {});
+  const submission = { code: dropped.code.split(":").at(-1), name: "Android", confirm: true };
+  const discarded = await phone("/pair", null, submission, undefined, { discardReply: true });
+  assert.equal(discarded.status, 202);
+  const awaitingReceipt = await request("/mobile");
+  assert.ok(awaitingReceipt.running && awaitingReceipt.confirming && !awaitingReceipt.inviting && awaitingReceipt.devices.length === 0);
+  assert.equal((await phone("/pair", null, submission)).status, 401);
+  assert.equal((await phone("/pair/confirm", token, {})).status, 401);
+  await request("/mobile/cancel", {});
+  assert.equal((await request("/mobile")).confirming, false);
+  const incomplete = await request("/mobile/invite", {});
+  const staged = await phone("/pair", null, { ...submission, code: incomplete.code.split(":").at(-1) });
+  assert.equal(staged.status, 202);
+  const provisional = JSON.parse(staged.data).token;
+  assert.equal((await phone("/state", provisional)).status, 401);
   const previousInvitation = await request("/mobile/invite", {});
+  assert.equal((await phone("/pair/confirm", provisional, {})).status, 401);
+  assert.equal((await request("/mobile")).devices.length, 0);
+  console.log("Desktop discarded pairing reply left zero devices and rejected reuse, early access and late confirmation");
   let invitation;
   const superseded = await phone(
     "/pair", null, { code: previousInvitation.code.split(":").at(-1), name: "Android" },
@@ -2898,7 +2967,7 @@ try {
   const code = invitation.code.split(":").at(-1);
   assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
   const afterReplay = await request("/mobile");
-  assert.ok(!afterReplay.inviting && afterReplay.devices.length === 1 && afterReplay.devices[0].pairingRef === savedRef);
+  assert.ok(!afterReplay.inviting && !afterReplay.confirming && afterReplay.devices.length === 1 && afterReplay.devices[0].pairingRef === savedRef);
   console.log("Desktop replacement during pairing returned 401 for the old code, paired Android once and rejected reuse");
   assert.equal((await phone("/state", token)).status, 401);
   assert.equal((await androidRequest("/projects/run", {})).status, 403);

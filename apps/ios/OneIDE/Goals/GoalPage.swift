@@ -89,7 +89,7 @@ struct GoalPage: View {
   @State private var replying = ""
   @State private var composerGeneration = 0
   @State private var commentDrafts = CommentDrafts()
-  @State private var focusTick = 0
+  @FocusState private var composing: Bool
   @State private var editing = false
   @State private var archiveConfirm = false
   @State private var deleteConfirm = false
@@ -520,7 +520,7 @@ struct GoalPage: View {
             },
           commentHint: commentHint(activeReply: activeReply),
           recipient: recipient,
-          focusTick: focusTick
+          composing: $composing
         )
         .id(composerGeneration)
       } else if showingComments {
@@ -708,7 +708,7 @@ struct GoalPage: View {
         detachedDraft = draft.okrTarget == nil ? target : nil
         okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
-        focusTick += 1
+        composing = true
         scrollTarget = "goal-top"
       }
       goalSummary(hasTurns: !goalTurns.isEmpty)
@@ -953,6 +953,8 @@ struct GoalPage: View {
       board: board, goal: goal, root: item, context: thread == nil ? source : nil,
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       openRun: { run in
+        // Return to the execution link without restoring the keyboard over the saved draft.
+        composing = false
         discussionOrigin = (item.id, run.id)
         openTurn(run.id, run.callCount > 0)
       },
@@ -971,7 +973,7 @@ struct GoalPage: View {
         okrDraft = nil
         detachedDraft = nil
         replying = item.id
-        focusTick += 1
+        composing = true
       }
     )
     .background {
@@ -1236,11 +1238,10 @@ private struct CommentComposer: View {
   let replySource: String?
   let commentHint: String
   let recipient: String
-  let focusTick: Int
+  @FocusState.Binding var composing: Bool
   @State private var dismissedMentionAt: Int?
   @State private var readingCitation = false
   @State private var contextHeight: CGFloat = 0
-  @FocusState private var composing: Bool
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var verticalSize
 
@@ -1523,11 +1524,6 @@ private struct CommentComposer: View {
     .background(.surface)
     .toolbar(compact && composing ? .hidden : .automatic, for: .navigationBar)
     .overlay(alignment: .top) { Divider() }
-    .onAppear { if okrTarget != nil { composing = true } }
-    .onChange(of: focusTick) { _, _ in
-      dismissedMentionAt = nil
-      composing = true
-    }
     .onChange(of: replying) { _, _ in dismissedMentionAt = nil }
     .onChange(of: okrTarget) { _, _ in dismissedMentionAt = nil }
     .onChange(of: text) { _, newValue in

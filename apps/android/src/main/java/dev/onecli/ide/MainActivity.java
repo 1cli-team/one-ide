@@ -47,6 +47,7 @@ public final class MainActivity extends ComponentActivity {
     private PairingStore store;
     private volatile Desktop desktop;
     private Reply scanReply;
+    private Reply pairReply;
     private ValueCallback<Uri[]> upload;
     private final ConcurrentHashMap<Long, UploadBody> uploads = new ConcurrentHashMap<>();
     private record Download(Desktop source, String attachment, String fileQuery, Reply reply) {}
@@ -184,6 +185,12 @@ public final class MainActivity extends ComponentActivity {
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
+                // After submission the native request owns the result. There is
+                // no form to dismiss, and Back must not cancel or repeat it.
+                if (pairReply != null) {
+                    moveTaskToBack(true);
+                    return;
+                }
                 web.evaluateJavascript("window.dispatchEvent(new Event('phoneback',{cancelable:true}))",
                         unhandled -> { if ("true".equals(unhandled)) moveTaskToBack(true); });
             }
@@ -284,6 +291,13 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         Desktop source = desktop;
+        if ("pair".equals(action)) {
+            if (source != null || pairReply != null) {
+                reply.send(null, "invalid");
+                return;
+            }
+            pairReply = reply;
+        }
         if ("download".equals(action)) {
             if (download != null || source == null) {
                 reply.send(null, "download");
@@ -314,7 +328,6 @@ public final class MainActivity extends ComponentActivity {
                     }
                     case "restore" -> reply.send(connect(store.load()), null);
                     case "pair" -> {
-                        if (source != null) throw new IllegalStateException();
                         JSONObject saved = Desktop.pair(input.getString("code"), input.getString("name"));
                         try {
                             store.save(saved);
@@ -386,6 +399,7 @@ public final class MainActivity extends ComponentActivity {
                 if (pull) message.put("pull", true);
                 String data = message.toString();
                 runOnUiThread(() -> {
+                    if (pairReply == this) pairReply = null;
                     if (!isDestroyed() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                         proxy.postMessage(data);
                     }

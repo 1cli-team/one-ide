@@ -562,12 +562,20 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const tap = (point) => shell("input", "tap", ...point);
   const back = () => shell("input", "keyevent", "KEYCODE_BACK");
-  const waitForHome = () =>
-    waitForControl("Android home", (node, tree) =>
+  function focusedWindow() {
+    // Keep raw dumpsys output, including component names, out of the log.
+    const focus = shell("dumpsys window | grep -F mCurrentFocus= || true");
+    if (focus.includes(pkg + "/") && focus.includes(".MainActivity")) return "main";
+    if (focus.includes(pkg + "/") && focus.includes("CaptureActivity")) return "scanner";
+    if (focus.includes("launcher")) return "launcher";
+    return "other or transitioning";
+  }
+  const waitForHome = (label = "Android home") =>
+    waitForControl(label, (node, tree) =>
       node.includes("launcher") && !tree.includes('package="' + pkg + '"'),
     );
-  async function backgroundApp(key = "KEYCODE_HOME") {
-    shell("input", "keyevent", key);
+  async function backgroundApp() {
+    shell("input", "keyevent", "KEYCODE_HOME");
     await waitForHome();
   }
   const start = () => shell("am", "start", "-W", "-n", pkg + "/" + appId + ".MainActivity");
@@ -849,8 +857,6 @@ async function pairFromCamera(exchange, lanAddress) {
       const otherMethod = english.messages[scanButton ? "粘贴配对信息" : "返回扫码"];
       // The scanner and the WebView belong to the same package. Wait until
       // the main window owns input before sending a single Back after a scan.
-      const mainFocused = () => shell("dumpsys window | grep -F mCurrentFocus= || true")
-        .split("\n").some((line) => line.includes(pkg + "/") && line.includes(".MainActivity"));
       await waitForControl(
         returningFromCamera ? "pending pairing in the focused main window" : "submitted pairing with a locked device name",
         (node, tree) =>
@@ -860,11 +866,14 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('enabled="false"') &&
           tree.includes(pairingPending) &&
           controlEnabled(tree, otherMethod, false) &&
-          (!returningFromCamera || mainFocused()),
+          (!returningFromCamera || focusedWindow() === "main"),
         { stable: returningFromCamera },
       );
       if (returningFromCamera) console.log("Android confirmed main window focus and stable pairing controls before Back");
-      if (background) await backgroundApp("KEYCODE_BACK");
+      if (background) {
+        back();
+        await waitForHome("Android home after Back (initial focus: " + focusedWindow() + ")");
+      }
     }, returningFromCamera ? 30_000 : undefined);
     if (returningFromCamera) console.log("Android reached the launcher before the desktop resumed in %d ms", Date.now() - started);
   }

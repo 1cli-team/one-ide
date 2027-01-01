@@ -428,6 +428,7 @@ async function pairFromCamera(exchange, lanAddress) {
       timeout: 30_000,
     }).trim();
   const shell = (...args) => adb("shell", ...args);
+  const privateUnreachable = "无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。";
   const readControls = () =>
     shell(
       "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
@@ -456,6 +457,10 @@ async function pairFromCamera(exchange, lanAddress) {
     const visible = Object.values(english.messages).filter((text) =>
       tree.includes('="' + text + '"'),
     );
+    // Recognize the formatted alert without printing its address or the UI tree.
+    if (tree.includes(english.messages[privateUnreachable].replace("%@", lanAddress))) {
+      visible.push("Private listener unreachable");
+    }
     if (visible.includes(label)) {
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
         if (!node.includes('="' + label + '"')) continue;
@@ -466,9 +471,9 @@ async function pairFromCamera(exchange, lanAddress) {
     for (const marker of ["desktop-only.txt", "one.manifest.toml", "手机项目 + #1", "手机项目 + #2", "Phone file", "Desktop project"]) {
       if (tree.includes(marker)) visible.push(marker);
     }
-    const { devices, inviting } = await request("/mobile");
+    const { devices, inviting, running } = await request("/mobile");
     throw Error(
-      `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, UI=${visible.join(", ")}`,
+      `Android control missing: ${label}, devices=${devices.length}, inviting=${inviting}, running=${running}, UI=${visible.join(", ")}`,
     );
   }
   function control(key, clickable = false) {
@@ -574,7 +579,10 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(!cancelFrom, "Expected to cancel the partial scan from the Android viewfinder");
   }
   async function checkUnreachable(message, address) {
-    await appText(english.messages[message].replace("%@", address));
+    const label = english.messages[message].replace("%@", address);
+    await waitForControl("unreachable desktop address", (node) =>
+      node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
+    );
     assert.equal((await request("/mobile")).devices.length, 0);
   }
   const appName = () => (pkg === previewId ? "One IDE Preview" : "One IDE");
@@ -773,7 +781,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await waitForEntry("ready");
   }
 
-  async function backDuringPairing(scanButton) {
+  async function submitPairing({ scanButton, background = false }) {
     await delayDesktop(async () => {
       if (scanButton) tap(scanButton);
       else shell("input", "keyevent", "KEYCODE_ENTER");
@@ -788,7 +796,7 @@ async function pairFromCamera(exchange, lanAddress) {
           tree.includes(pairingPending) &&
           controlEnabled(tree, otherMethod, false),
       );
-      await backgroundApp("KEYCODE_BACK");
+      if (background) await backgroundApp("KEYCODE_BACK");
     });
   }
 
@@ -869,21 +877,20 @@ async function pairFromCamera(exchange, lanAddress) {
     const stoppedImage = await showInvitation();
     await request("/mobile/stop", {});
     await scanInvitation(stoppedImage);
-    await checkUnreachable(
-      "无法连接 %@。请核对电脑「设置 → 手机连接」中的地址和端口，检查两端网络和电脑防火墙。",
-      lanAddress,
-    );
+    await checkUnreachable(privateUnreachable, lanAddress);
     console.log("Android showed the unreachable private address and port before pairing");
     await request("/mobile/start", { path: lanAddress });
-    const oldImage = await showInvitation();
+    await showInvitation(undefined, "close");
     // Keep the old frame in the camera while the desktop replaces the invitation.
     const { png: replacementImage } = await request("/mobile/invite", {});
-    await scanInvitation(oldImage);
+    await submitPairing({ scanButton: await control("扫码连接电脑") });
+    console.log("Android showed the pending request for the superseded QR before the desktop resumed");
     await control(invalidInvitation);
     const unused = await request("/mobile");
-    assert.ok(unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
+    assert.ok(unused.running && unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
+    console.log("Android rejected the superseded QR with no devices and the new invitation still active");
     const cancelledScan = await scanInvitation(replacementImage, { cancelFrom: "desktop" });
-    await backDuringPairing(cancelledScan);
+    await submitPairing({ scanButton: cancelledScan, background: true });
     resumeApp();
     await control(invalidInvitation);
     const cancelled = await request("/mobile");
@@ -892,7 +899,7 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android returned from Back after scanning the cancelled QR with no paired device");
     const { png: freshImage } = await request("/mobile/invite", {});
     const validScan = await scanInvitation(freshImage, { cancelFrom: "phone" });
-    await backDuringPairing(validScan);
+    await submitPairing({ scanButton: validScan, background: true });
     const { device: preview, address } = await checkNewPairing({ background: true });
     console.log("Android kept the fresh invitation on Back and paired exactly once on rescan");
     console.log("Android paired in the background after scanning and retained the same ID on resume and cold start");
@@ -990,7 +997,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const cancelledInvite = await request("/mobile/invite", {});
     await request("/mobile/cancel", {});
     await enterInvitation(field, cancelledInvite.code);
-    await backDuringPairing();
+    await submitPairing({ background: true });
     resumeApp();
     const retryField = await waitForEntry("expired");
     const rejected = await request("/mobile");
@@ -1044,7 +1051,7 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(pairedPreview.id === preview.id && pairedPreview.root === nextRoot && pairedPreview.commands === 1);
     console.log("Android reopened manual pairing with Connect disabled and the unsubmitted invitation still active");
     await enterInvitation(reopenedField, code);
-    await backDuringPairing();
+    await submitPairing({ background: true });
     const { device: replacement } = await checkNewPairing({ existing: preview, background: true });
     assert.notEqual(replacement.id, debug.id);
     assert.notEqual(replacement.pairingRef, debug.pairingRef);
@@ -1549,7 +1556,7 @@ async function pairFromCamera(exchange, lanAddress) {
     // Leave the same-name debug pairing intact while the preview re-pairs.
     await removeRevokedComputer();
     await showInvitation(undefined, "close");
-    await backDuringPairing(await control("扫码连接电脑"));
+    await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
     const { device: withdrawn } = await waitForNewDevice(replacement);
     assert.notEqual(withdrawn.pairingRef, preview.pairingRef);
     await request("/mobile/revoke", { id: withdrawn.id });
@@ -1853,6 +1860,13 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         # WM_COMMAND. No keyboard input goes to the foreground window.
         if (![Smoke.FolderPicker]::PostMessageW($handle, 0x0111, [IntPtr]::new($command), $button)) {
           throw "Windows did not accept $caption"
+        }
+        if ($path) {
+          if ($pending -eq [IntPtr]::Zero) {
+            Write-Output 'Windows posted the first folder confirmation'
+          } else {
+            Write-Output 'Windows posted the second folder confirmation after checking the same dialog and path'
+          }
         }
         # The initial path entry may leave the picker open. Recheck the
         # same dialog, button and full path before one more confirmation.

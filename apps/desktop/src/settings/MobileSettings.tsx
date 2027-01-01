@@ -246,9 +246,15 @@ function PairedDevice({
 	refresh: () => Promise<unknown>;
 }) {
 	const { id, name, pairingRef, root, commands } = device;
+	// The device list can still return a raw value the phone service cannot
+	// read as a grant. Keep revocation and an explicit reset available.
+	const commandsKnown = commands === 0 || commands === 1;
 	const identity = "device-" + id;
 	const label = pairingRef ? name + " (" + tr("配对编号 %@", pairingRef) + ")" : name;
 	const [confirm, setConfirm] = useState<"enable" | "revoke">();
+	useEffect(() => {
+		if (confirm === "enable" && commands !== 0) setConfirm(undefined);
+	}, [commands, confirm]);
 	const access = useMutation({
 		mutationFn: async (action: "folder" | "clear" | "enable" | "disable" | "revoke") => {
 			if (action === "revoke") return api("/mobile/revoke", { id });
@@ -310,22 +316,40 @@ function PairedDevice({
 			</div>
 			{root && <small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>}
 			<div className="line">
-				<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
-				<button
-					type="button"
-					className="switch"
-					role="switch"
-					aria-label={tr("%@ 的命令权限", label)}
-					aria-checked={!!commands}
-					disabled={busy}
-					onClick={() => (commands ? access.mutate("disable") : setConfirm("enable"))}
-				>
-					<span />
-				</button>
+				<span className="commandAccess" aria-live="polite">
+					{commandsKnown ? tr("运行 One CLI 命令和查看日志") : tr("无法核对命令权限")}
+				</span>
+				{commandsKnown ? (
+					<button
+						type="button"
+						className="switch"
+						role="switch"
+						aria-label={tr("%@ 的命令权限", label)}
+						aria-checked={commands === 1}
+						disabled={busy}
+						onClick={() => (commands === 1 ? access.mutate("disable") : setConfirm("enable"))}
+					>
+						<span />
+					</button>
+				) : (
+					<button
+						type="button"
+						className="secondary"
+						aria-label={tr("关闭 %@ 的命令权限", label)}
+						disabled={busy}
+						onClick={() => access.mutate("disable")}
+					>
+						{tr("关闭命令权限")}
+					</button>
+				)}
 			</div>
-			<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
+			<small>
+				{commandsKnown
+					? tr("以当前电脑用户身份运行所有已打开项目的命令。")
+					: tr("关闭命令权限可保留配对和共享目录。若要停止此设备访问，请撤销访问。")}
+			</small>
 			<Problem error={access.error} />
-			{confirm && (
+			{confirm && (revoke || commands === 0) && (
 				<Sheet
 					title={revoke ? tr("撤销这台手机的访问权限？") : tr("允许运行命令和查看日志？")}
 					close={() => setConfirm(undefined)}

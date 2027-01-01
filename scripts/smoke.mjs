@@ -417,6 +417,18 @@ function hostedVersion() {
   return `v${desktop.version} (${sha.slice(0, 10)})`;
 }
 
+// Only the smoke workspace is affected. The listener cannot read this
+// permission as a boolean, but the desktop can still reset or revoke it.
+function makeCommandAccessUnreadable(id, expected) {
+  const store = new DatabaseSync(join(home, "one-ide.db"));
+  try {
+    const change = store.prepare("UPDATE mobile_devices SET commands=2 WHERE id=? AND commands=?");
+    assert.equal(change.run(id, expected).changes, 1);
+  } finally {
+    store.close();
+  }
+}
+
 async function pairFromCamera(exchange, lanAddress) {
   const sdk = process.env.ANDROID_HOME;
   const tools = join(sdk, "cmdline-tools/latest/bin");
@@ -1100,16 +1112,8 @@ async function pairFromCamera(exchange, lanAddress) {
 
     shell("am", "force-stop", pkg);
     pkg = previewId;
-    // Make only this temporary device's permission unreadable. The desktop
-    // must withhold access without telling the preview to discard its pairing.
     async function withUnavailableAccess(device, restore, check) {
-      const store = new DatabaseSync(join(home, "one-ide.db"));
-      try {
-        const changed = store.prepare("UPDATE mobile_devices SET commands=2 WHERE id=? AND commands=1");
-        assert.equal(changed.run(device.id).changes, 1);
-      } finally {
-        store.close();
-      }
+      makeCommandAccessUnreadable(device.id, 1);
       try {
         await check();
       } finally {
@@ -1682,6 +1686,9 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('package="' + pkg + '"') &&
           node.includes('="' + revokedNotice + '"') &&
           !tree.includes(reconnect) &&
+          !tree.includes(unavailableAccess) &&
+          !tree.includes(english.messages["立即重试"]) &&
+          !tree.includes(english.messages["暂时无法核对授权，重试"]) &&
           !tree.includes(addProject) &&
           !tree.includes(shareHint) &&
           outsideWorkspace(tree),
@@ -1869,6 +1876,27 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkRevokedPreview(unshared);
     console.log("Android left the project list after offline revocation and kept the same-name debug pairing unprivileged");
     await removeRevokedComputer();
+
+    // Revoke during a lookup failure without stopping the listener or
+    // restoring the grant. The next automatic poll must retire the pairing.
+    const unavailable = await pairPreviewInBackground();
+    revokedRefs.add(unavailable.pairingRef);
+    await request("/mobile/access", { id: unavailable.id, root, commands: true });
+    await waitForHome();
+    resumeApp();
+    tap(await control("展开项目列表", true));
+    await availableAddProject();
+    makeCommandAccessUnreadable(unavailable.id, 1);
+    await projectRetry(unavailable, unavailableAccess);
+    await request("/mobile/revoke", { id: unavailable.id });
+    await checkRevokedPreview(unavailable);
+    assert.ok((await request("/mobile")).running);
+    console.log("Android replaced the project list 503 with revocation on automatic refresh without restoring access");
+    await restartRevokedOffline(unavailable, address);
+    await checkRevokedPreview(unavailable);
+    await removeRevokedComputer();
+    await request("/mobile/start", { path: address });
+    console.log("Android retained the same revoked ID offline after 503 and left the same-name debug pairing unchanged");
 
     const issued = Math.floor(Date.now() / 1000);
     const expiring = await request("/mobile/invite", {});
@@ -2368,6 +2396,13 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $firstRoot = [Console]::ReadLine()
       $null = Wait-Control "Pairing ID $first"
       $null = Wait-Control $firstRoot
+      $label = "Android (Pairing ID $first)"
+      $reset = Wait-Control "Turn off command access for $label" -button
+      if (Wait-Control "Command access for $label" -probe) { throw 'Unreadable permission exposed a switch' }
+      $reset.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $null = Wait-Control "Command access for $label"
+      $null = Wait-Control $firstRoot
+      Write-Output 'Windows replaced an unreadable command grant with an explicit reset and preserved the paired folder'
       $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
@@ -2682,6 +2717,10 @@ try {
   } finally {
     await new Promise((resolve) => reserve.close(resolve));
   }
+  makeCommandAccessUnreadable(deviceID, 0);
+  assert.equal((await androidRequest("/state")).status, 503);
+  assert.equal((await phone("/state", iphone)).status, 200);
+  console.log("Android received 503 for an unreadable command grant while the other device retained access");
   if (showDesktop) {
     // Only the original phone starts with a grant. The new phone must receive
     // the other folder by its newly issued pairing ID.
@@ -2692,6 +2731,7 @@ try {
     }
     await request("/mobile/access", { id: deviceID, root: prepareFolder("A") });
     const first = (await request("/mobile")).devices.find((d) => d.id === deviceID);
+    assert.equal(first.commands, 2);
     const existing = join(first.root, "Project A", "Phone files", "phoneDraft");
     mkdirSync(existing);
     await request("/projects/open", { path: existing });
@@ -2711,6 +2751,13 @@ try {
     assert.equal(JSON.parse((await phone("/state", iphone)).data).mobile.commands, false);
     await request("/mobile/access", { id: deviceID, root: "", commands: false });
     console.log("Windows granted commands and revoked access for the intended same-name phones");
+  } else {
+    await request("/mobile/access", { id: deviceID, commands: false });
+    const reset = await androidRequest("/state");
+    assert.equal(reset.status, 200);
+    const access = JSON.parse(reset.data).mobile;
+    assert.equal(access.pairingRef, savedRef);
+    assert.equal(access.commands, false);
   }
   assert.equal((await request("/mobile")).address, address);
   assert.equal((await androidRequest("/state")).status, 200);

@@ -92,6 +92,7 @@ function prepareAndroid() {
     `
     package dev.onecli.ide;
     import com.google.zxing.*;
+    import com.google.zxing.common.GlobalHistogramBinarizer;
     import com.google.zxing.common.HybridBinarizer;
     import com.google.zxing.qrcode.QRCodeReader;
     import java.awt.Rectangle;
@@ -110,10 +111,9 @@ function prepareAndroid() {
     import static java.nio.charset.StandardCharsets.UTF_8;
 
     class Phone {
-      static BinaryBitmap bitmap(BufferedImage qr) {
+      static RGBLuminanceSource luminance(BufferedImage qr) {
         int w = qr.getWidth(), h = qr.getHeight();
-        var pixels = new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
-        return new BinaryBitmap(new HybridBinarizer(pixels));
+        return new RGBLuminanceSource(w, h, qr.getRGB(0, 0, w, h, null, 0, w));
       }
 
       static JSONObject access(Desktop desktop) throws Exception {
@@ -140,14 +140,25 @@ function prepareAndroid() {
           String[] rect = in.readLine().split(" ");
           var bounds = new Rectangle(Integer.parseInt(rect[0]), Integer.parseInt(rect[1]),
                                      Integer.parseInt(rect[2]), Integer.parseInt(rect[3]));
-          var image = bitmap(screen.createScreenCapture(bounds));
+          var pixels = luminance(screen.createScreenCapture(bounds));
+          // A stationary screen gives the detector the same sampling grid on
+          // every capture. Search more rows, then try one screen-wide threshold.
+          var image = new BinaryBitmap(frame == 3
+              ? new GlobalHistogramBinarizer(pixels) : new HybridBinarizer(pixels));
           try {
-            String code = new QRCodeReader().decode(image).getText();
+            var reader = new QRCodeReader();
+            String code = (frame == 1 ? reader.decode(image)
+                : reader.decode(image, java.util.Map.of(DecodeHintType.TRY_HARDER, true))).getText();
             if (!code.startsWith("oneide:1:127.0.0.1:" + port + ":"))
               throw new AssertionError("Rendered code did not identify the temporary listener");
+            if (frame > 1) System.err.println("Windows decoded the recaptured QR in frame " + frame);
             return code;
           } catch (NotFoundException missing) {
-            System.err.println("Windows QR not found in frame " + frame + " (" + bounds.width + "x" + bounds.height + ")");
+            // Report only aggregate contrast information, never pixels or a code.
+            int dark = 0;
+            for (byte value : pixels.getMatrix()) if ((value & 255) < 128) dark++;
+            System.err.println("Windows QR not found in frame " + frame + " (" + bounds.width + "x" + bounds.height
+                + ", " + (100 * dark / (bounds.width * bounds.height)) + "% dark)");
             if (frame == 3) throw missing;
             out.println("recapture");
           }
@@ -305,7 +316,7 @@ function prepareAndroid() {
         if (png == null) return;
         // Only the server's original PNG has exactly one unscaled, axis-aligned symbol.
         var image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(png)));
-        String code = new QRCodeReader().decode(bitmap(image),
+        String code = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(luminance(image))),
             java.util.Map.of(DecodeHintType.PURE_BARCODE, true)).getText();
         String[] wrong = code.split(":");
         wrong[4] = (wrong[4].startsWith("A") ? "B" : "A") + wrong[4].substring(1);

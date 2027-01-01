@@ -490,20 +490,26 @@ async function pairFromCamera(exchange, lanAddress) {
     shell(
       "rm -f /data/local/tmp/one.xml; uiautomator dump /data/local/tmp/one.xml >/dev/null; if [ -f /data/local/tmp/one.xml ]; then cat /data/local/tmp/one.xml; fi",
     );
-  async function waitForControl(label, matches, { stable = false } = {}) {
+  function controlBounds(node) {
+    const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (!bounds) return;
+    const [, x, y, right, bottom] = bounds.map(Number);
+    if (right > x && bottom > y) return { x, y, right, bottom, key: bounds[0] };
+  }
+  async function waitForControl(label, matches, { stable = false, stopWhen } = {}) {
     const deadline = Date.now() + 45_000;
     let tree = "";
     let previous;
     while (Date.now() < deadline) {
       tree = readControls();
+      if (stopWhen?.(tree)) return null;
       let current;
       for (const [node] of tree.matchAll(/<node\b[^>]+>/g)) {
         if (!matches(node, tree)) continue;
-        const bounds = node.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+        const bounds = controlBounds(node);
         if (!bounds) continue;
-        const [, x, y, right, bottom] = bounds.map(Number);
-        if (right <= x || bottom <= y) continue;
-        current = bounds[0];
+        const { x, y, right, bottom } = bounds;
+        current = bounds.key;
         if (stable && current !== previous) break;
         return [String((x + right) >> 1), String((y + bottom) >> 1)];
       }
@@ -538,19 +544,19 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(label, "Missing Android label: " + key);
     return appText(label, clickable);
   }
-  function appText(label, clickable = false) {
+  function appLabel(label, clickable = false) {
     const xmlLabel = label
       .replaceAll("&", "&amp;")
       .replaceAll('"', "&quot;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
-    return waitForControl(
-      label,
-      (node) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + xmlLabel + '"') &&
-        (!clickable || (node.includes('clickable="true"') && node.includes('enabled="true"'))),
-    );
+    return (node) =>
+      node.includes('package="' + pkg + '"') &&
+      node.includes('="' + xmlLabel + '"') &&
+      (!clickable || (node.includes('clickable="true"') && node.includes('enabled="true"')));
+  }
+  function appText(label, clickable = false) {
+    return waitForControl(label, appLabel(label, clickable));
   }
   function permissionButton(id) {
     return waitForControl(
@@ -589,59 +595,62 @@ async function pairFromCamera(exchange, lanAddress) {
   const cameraDenied = "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。";
   const invalidInvitation = "配对信息已失效，请使用电脑上的最新配对码或重新生成。";
   const pairingPending = english.messages["正在等待电脑回复。按返回键后，配对会在后台继续。"];
-  async function scanInvitation(png, { allowCamera = false, cancelFrom } = {}) {
-    if (cancelFrom) await showInvitation(png, "partial");
+  // The virtual camera only loads its static frame when the scanner opens.
+  // Don't send Back during a window transition or once pairing has started.
+  const scanPrompt = english.messages["对准电脑上的配对二维码"];
+  function stalledViewfinder() {
+    let since;
+    return (tree) => {
+      if (!tree.includes(scanPrompt) || tree.includes(pairingPending)) {
+        since = undefined;
+        return false;
+      }
+      since ??= Date.now();
+      return Date.now() - since >= 10_000 && focusedWindow() === "scanner";
+    };
+  }
+  function readyToRescan() {
+    const scan = english.messages["扫码连接电脑"];
+    const enabled = appLabel(scan, true);
+    return waitForControl(
+      scan,
+      (node, tree) =>
+        enabled(node) &&
+        !tree.includes(pairingPending) &&
+        !tree.includes(english.messages[cameraDenied]) &&
+        !tree.includes(english.messages[invalidInvitation]),
+      { stable: true },
+    );
+  }
+  async function scanInvitation(png, { allowCamera = false, cancelOnDesktop = false } = {}) {
+    if (cancelOnDesktop) await showInvitation(png, "partial");
     tap(await control("扫码连接电脑"));
     if (allowCamera) {
       tap(await permissionButton("permission_allow_foreground_only_button"));
       console.log("Allowed camera access while using the Android app");
     }
-    // A static AVD image never changes distance. Only reopen a stuck
-    // viewfinder, once, with the exact same invitation at a different scale.
-    const prompt = english.messages["对准电脑上的配对二维码"];
+    const stalled = stalledViewfinder();
     const deadline = Date.now() + 25_000;
-    let visibleSince;
     while (Date.now() < deadline) {
       await sleep(600);
       const tree = readControls();
-      if (!tree) continue;
-      if (!tree.includes(prompt)) {
-        if (!cancelFrom) return;
-        visibleSince = undefined;
-        continue;
-      }
-      visibleSince ??= Date.now();
-      if (Date.now() - visibleSince < 10_000) continue;
-      // Cancel while the viewfinder is still active. The AVD loads the complete
-      // frame only when the camera reopens, so Back is needed in both cases.
-      if (cancelFrom === "desktop") await request("/mobile/cancel", {});
+      if (tree && !tree.includes(scanPrompt) && !cancelOnDesktop) return;
+      if (!stalled(tree)) continue;
+      if (cancelOnDesktop) await request("/mobile/cancel", {});
       back();
-      const scan = english.messages["扫码连接电脑"];
-      const retry = await waitForControl(
-        scan,
-        (node, tree) =>
-          node.includes('package="' + pkg + '"') &&
-          node.includes('="' + scan + '"') &&
-          node.includes('enabled="true"') &&
-          !tree.includes(pairingPending) &&
-          !tree.includes(english.messages[cameraDenied]) &&
-          !tree.includes(english.messages[invalidInvitation]),
-        { stable: true },
-      );
-      if (cancelFrom) {
+      const retry = await readyToRescan();
+      if (cancelOnDesktop) {
         const { running, inviting, devices } = await request("/mobile");
-        assert.ok(running && devices.length === 0, "Unexpected listener or device after cancellation");
-        assert.equal(inviting, cancelFrom === "phone");
-        console.log("Android returned from the viewfinder after cancellation on the " + cancelFrom);
+        assert.ok(running && !inviting && devices.length === 0, "Unexpected listener or device after cancellation");
+        console.log("Android returned from the viewfinder after cancellation on the desktop");
+        return;
       }
       await showInvitation(png, "close");
       console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
-      // For deliberate cancellations the caller controls when to rescan.
-      if (cancelFrom) return retry;
       tap(retry);
       return;
     }
-    assert.ok(!cancelFrom, "Expected to cancel the partial scan from the Android viewfinder");
+    assert.ok(!cancelOnDesktop, "Expected to cancel the partial scan from the Android viewfinder");
   }
   async function checkUnreachable(message, address) {
     const label = english.messages[message].replace("%@", address);
@@ -729,6 +738,44 @@ async function pairFromCamera(exchange, lanAddress) {
     await control("新建项目", true);
     console.log("Android confirmed enabled Open and New project buttons for the current shared folder");
   }
+  async function checkNarrowWelcome(device, root) {
+    // Change only the disposable AVD and restore it before any further scans.
+    const original = shell("wm", "size");
+    const size = original.match(/^Physical size: (\d+)x(\d+)$/);
+    const density = shell("wm", "density").match(/^Physical density: (\d+)$/);
+    assert.ok(size && density, "Expected the original emulator size and density");
+    const width = Math.round(280 * Number(density[1]) / 160);
+    assert.ok(width < Number(size[1]));
+    try {
+      shell("wm", "size", width + "x" + size[2]);
+      assert.ok(shell("wm", "size").includes("Override size: " + width + "x" + size[2]));
+      await checkWelcomeFolder(device, root);
+      const isOpen = appLabel(english.messages["打开项目"], true);
+      const isNew = appLabel(english.messages["新建项目"], true);
+      const open = await waitForControl(
+        "two separate rows of project buttons on the narrow welcome screen",
+        (node, tree) => {
+          if (!isOpen(node)) return false;
+          const create = [...tree.matchAll(/<node\b[^>]+>/g)].find(([item]) => isNew(item))?.[0];
+          if (!create) return false;
+          const first = controlBounds(create);
+          const second = controlBounds(node);
+          return first && second && first.bottom <= second.y &&
+            [first, second].every((box) => box.x > 0 && box.right < width);
+        },
+        { stable: true },
+      );
+      tap(open);
+      await control("选择此目录", true);
+      await appText(root);
+      back();
+      await control("打开项目", true);
+    } finally {
+      shell("wm", "size", "reset");
+    }
+    assert.equal(shell("wm", "size"), original);
+    console.log("Android wrapped project actions at 280dp, opened the shared folder picker and restored the display");
+  }
   async function checkGrantedFolder(root) {
     await control("已允许运行命令和查看日志");
     await waitForControl(
@@ -768,8 +815,9 @@ async function pairFromCamera(exchange, lanAddress) {
     };
     const safety = setTimeout(resume, safetyMs);
     try {
-      await check();
+      const result = await check();
       assert.ok(!resumed, "Desktop resumed before the pending action was observed");
+      return result;
     } finally {
       clearTimeout(safety);
       resume();
@@ -848,18 +896,18 @@ async function pairFromCamera(exchange, lanAddress) {
     await waitForEntry("ready");
   }
 
-  async function submitPairing({ scanButton, background = false }) {
+  async function submitPairing({ scanButton, background = false, stopWhen }) {
     const returningFromCamera = background && !!scanButton;
     // Camera startup, two stable WebView observations and the launcher can
     // exceed the snapshot timeout. Pairing is a write with a 120s read timeout.
     const started = Date.now();
-    await delayDesktop(async () => {
+    const submitted = await delayDesktop(async () => {
       if (scanButton) tap(scanButton);
       else shell("input", "keyevent", "KEYCODE_ENTER");
       const otherMethod = english.messages[scanButton ? "粘贴配对信息" : "返回扫码"];
       // The scanner and the WebView belong to the same package. Wait until
       // the main window owns input before sending a single Back after a scan.
-      await waitForControl(
+      const pending = await waitForControl(
         returningFromCamera ? "pending pairing in the focused main window" : "submitted pairing with a locked device name",
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
@@ -869,15 +917,56 @@ async function pairFromCamera(exchange, lanAddress) {
           tree.includes(pairingPending) &&
           controlEnabled(tree, otherMethod, false) &&
           (!returningFromCamera || focusedWindow() === "main"),
-        { stable: returningFromCamera },
+        { stable: returningFromCamera, stopWhen },
       );
+      if (!pending) {
+        back();
+        return false;
+      }
       if (returningFromCamera) console.log("Android confirmed main window focus and stable pairing controls before Back");
       if (background) {
         back();
         await waitForHome("Android home after Back (initial focus: " + focusedWindow() + ")");
       }
+      return true;
     }, returningFromCamera ? 30_000 : undefined);
-    if (returningFromCamera) console.log("Android reached the launcher before the desktop resumed in %d ms", Date.now() - started);
+    if (returningFromCamera && submitted)
+      console.log("Android reached the launcher before the desktop resumed in %d ms", Date.now() - started);
+    return submitted;
+  }
+
+  async function scanInBackground(png, { cancelOnPhone = false } = {}) {
+    assert.ok(png, "Expected the current pairing image");
+    const initial = await request("/mobile");
+    if (cancelOnPhone) assert.ok(initial.inviting && initial.devices.length === 0);
+    // The half frame exercises cancellation. For a complete but unreadable
+    // frame, step back once using the same source image and invitation.
+    const frames = cancelOnPhone ? ["partial", "close", "normal"] : ["close", "normal"];
+    let button = await control("扫码连接电脑");
+    for (const framing of frames) {
+      await showInvitation(png, framing);
+      const submitted = await submitPairing({
+        scanButton: button,
+        background: true,
+        stopWhen: framing === "normal" ? undefined : stalledViewfinder(),
+      });
+      if (submitted) {
+        assert.notEqual(framing, "partial", "Expected Back to cancel the partial scan");
+        return;
+      }
+      button = await readyToRescan();
+      const current = await request("/mobile");
+      assert.ok(current.running && current.inviting === initial.inviting, "Invitation changed during framing");
+      assert.ok(
+        current.devices.length === initial.devices.length &&
+          current.devices.every((d) => initial.devices.some((original) => original.id === d.id)),
+        "Device list changed during framing",
+      );
+      console.log(framing === "partial"
+        ? "Android cancelled the partial scan on the phone with the invitation and device list unchanged"
+        : "Android stepped back from a stalled full QR with the invitation and device list unchanged");
+    }
+    throw Error("Android did not submit the scanned invitation");
   }
 
   adb("start-server");
@@ -969,8 +1058,8 @@ async function pairFromCamera(exchange, lanAddress) {
     const unused = await request("/mobile");
     assert.ok(unused.running && unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
     console.log("Android rejected the superseded QR with no devices and the new invitation still active");
-    const cancelledScan = await scanInvitation(replacementImage, { cancelFrom: "desktop" });
-    await submitPairing({ scanButton: cancelledScan, background: true });
+    await scanInvitation(replacementImage, { cancelOnDesktop: true });
+    await scanInBackground(replacementImage);
     resumeApp();
     await control(invalidInvitation);
     const cancelled = await request("/mobile");
@@ -978,8 +1067,7 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android rejected the QR cancelled on the desktop during framing");
     console.log("Android returned from Back after scanning the cancelled QR with no paired device");
     const { png: freshImage } = await request("/mobile/invite", {});
-    const validScan = await scanInvitation(freshImage, { cancelFrom: "phone" });
-    await submitPairing({ scanButton: validScan, background: true });
+    await scanInBackground(freshImage, { cancelOnPhone: true });
     const { device: preview, address } = await checkNewPairing({ background: true });
     console.log("Android kept the fresh invitation on Back and paired exactly once on rescan");
     console.log("Android paired in the background after scanning and retained the same ID on resume and cold start");
@@ -992,7 +1080,7 @@ async function pairFromCamera(exchange, lanAddress) {
     }
     prepareShare(root);
     await request("/mobile/access", { id: preview.id, root, commands: true });
-    await checkWelcomeFolder(preview, root);
+    await checkNarrowWelcome(preview, root);
     console.log("Android welcome showed the preview build, pairing ID and newly shared folder");
     await openPhoneAccess(preview);
     await checkGrantedFolder(root);
@@ -1729,8 +1817,8 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.ok(!devices[0].root && devices[0].commands === 0);
     }
     async function pairPreviewInBackground() {
-      await showInvitation(undefined, "close");
-      await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
+      const { png } = await request("/mobile/invite", {});
+      await scanInBackground(png);
       const { device } = await waitForNewDevice(replacement);
       assert.ok(!revokedRefs.has(device.pairingRef));
       return device;

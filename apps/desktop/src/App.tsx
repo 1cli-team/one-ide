@@ -1,5 +1,5 @@
 import { tr, useLanguage } from "./i18n";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -179,8 +179,19 @@ export default function App() {
 				.map((c) => ({ ...c, active: commentsOpen && target?.thread === c.id })),
 		[comments, commentsOpen, target?.thread],
 	);
+	// Let a tap join an automatic poll without cancelling it. Only a user
+	// request should put the reconnect control into its busy state.
+	const [retrying, startRetry] = useTransition();
+	const retryConnection = {
+		busy: retrying,
+		"aria-label": retrying && phone ? tr("正在重连电脑") : undefined,
+		onClick: () =>
+			startRetry(async () => {
+				await snapshot.refetch({ cancelRefetch: false });
+			}),
+	};
 	const reconnect = (
-		<Button busy={snapshot.isFetching} className="secondary" onClick={() => snapshot.refetch()}>
+		<Button className="secondary" {...retryConnection}>
 			{tr("重试连接")}
 		</Button>
 	);
@@ -577,7 +588,7 @@ export default function App() {
 					</Sheet>
 				)}
 				<Reveal open={snapshot.isError && !retryInProjects} className="offlineLayer">
-					<Button busy={snapshot.isFetching} className="offline" onClick={() => snapshot.refetch()}>
+					<Button className="offline" {...retryConnection}>
 						{phone ? tr("连接中断，正在重连…") : tr("本地服务连接中断，重试")}
 					</Button>
 				</Reveal>

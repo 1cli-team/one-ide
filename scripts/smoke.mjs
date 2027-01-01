@@ -1244,11 +1244,25 @@ async function pairFromCamera(exchange, lanAddress) {
     const shareHint = english.messages["要添加项目，请在电脑的「设置 → 手机连接」中共享目录。"];
     const addProject = english.messages["添加项目"];
     const reconnect = english.messages["重试连接"];
+    const revokedNotice = english.messages["访问已撤销，请移除此电脑并重新配对。"];
     const projectAccessPending = (tree, device, notice) =>
       tree.includes(pairingLabel(device)) &&
       tree.includes(notice) &&
       !tree.includes(shareHint) &&
       !tree.includes('="' + addProject + '"');
+    const projectRetry = (device, busy = false) =>
+      waitForControl(
+        busy ? "manual retry waiting for the desktop" : "offline project list with pairing ID and inline retry",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + (busy ? english.messages["正在重连电脑"] : reconnect) + '"') &&
+          node.includes('enabled="' + !busy + '"') &&
+          (busy || node.includes('clickable="true"')) &&
+          projectAccessPending(tree, device, offlineAccess) &&
+          !tree.includes(english.messages["连接中断，正在重连…"]) &&
+          !tree.includes(revokedNotice),
+        { stable: !busy },
+      );
     const availableAddProject = () =>
       waitForControl(
         "Add project restored in place without the sharing prompt",
@@ -1636,12 +1650,28 @@ async function pairFromCamera(exchange, lanAddress) {
     // Leave the same-name debug pairing intact while the preview re-pairs.
     await removeRevokedComputer();
     const revokedRefs = new Set([preview.pairingRef]);
-    const revokedNotice = english.messages["访问已撤销，请移除此电脑并重新配对。"];
     const outsideWorkspace = (tree) =>
       !tree.includes(pairingPending) &&
       !tree.includes(english.messages["展开项目列表"]) &&
       !tree.includes(english.messages["产物与目录"]) &&
       !tree.includes(draft);
+    async function checkRevokedPreview(device) {
+      await waitForControl(
+        "revoked phone outside the workspace with no project controls",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + revokedNotice + '"') &&
+          !tree.includes(reconnect) &&
+          !tree.includes(addProject) &&
+          !tree.includes(shareHint) &&
+          outsideWorkspace(tree),
+        { stable: true },
+      );
+      await checkSavedComputer(device, address);
+      const devices = (await request("/mobile")).devices;
+      assert.deepEqual(devices.map((d) => d.id), [replacement.id]);
+      assert.ok(!devices[0].root && devices[0].commands === 0);
+    }
     async function pairPreviewInBackground() {
       await showInvitation(undefined, "close");
       await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
@@ -1687,17 +1717,7 @@ async function pairFromCamera(exchange, lanAddress) {
         await waitForHome();
         resumeApp();
       }
-      await waitForControl(
-        "new pairing revoked before the first return to the preview",
-        (node, tree) =>
-          node.includes('package="' + pkg + '"') &&
-          node.includes('="' + revokedNotice + '"') &&
-          !tree.includes(reconnect) &&
-          outsideWorkspace(tree),
-        { stable: true },
-      );
-      await checkSavedComputer(withdrawn, address);
-      assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+      await checkRevokedPreview(withdrawn);
       console.log(offline
         ? "Android confirmed revocation for the same ID on automatic reconnect with only the debug device left"
         : "Android showed revocation on first return from background pairing with only the debug device left");
@@ -1759,16 +1779,7 @@ async function pairFromCamera(exchange, lanAddress) {
     mkdirSync(existingPath, { recursive: true });
     writeFileSync(join(existingPath, previewName), existingText);
     const resumedAccess = await whileDisconnected(async () => {
-      await waitForControl(
-        "offline project list with pairing ID and inline retry",
-        (node, tree) =>
-          node.includes('package="' + pkg + '"') &&
-          node.includes('="' + reconnect + '"') &&
-          node.includes('clickable="true"') &&
-          projectAccessPending(tree, unshared, offlineAccess) &&
-          !tree.includes(english.messages["连接中断，正在重连…"]),
-        { stable: true },
-      );
+      await projectRetry(unshared);
       await request("/mobile/access", { id: unshared.id, root: restoredShare });
       await projectRow(other);
     });
@@ -1792,11 +1803,27 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(readdirSync(existingPath), [previewName]);
     assert.equal(readFileSync(join(existingPath, previewName), "utf8"), existingText);
     console.log("Android automatically restored Add project, opened the existing folder and verified its file and path");
+
+    // Revoke the active phone while the expanded list is offline. Hold the
+    // response so an automatic poll alone cannot satisfy the manual check.
+    back();
+    tap(await control("展开项目列表", true));
+    await availableAddProject();
+    await request("/mobile/stop", {});
+    const retryPoint = await projectRetry(unshared);
     await request("/mobile/revoke", { id: unshared.id });
     revokedRefs.add(unshared.pairingRef);
-    await control("访问已撤销，请移除此电脑并重新配对。");
-    await checkSavedComputer(unshared, address);
-    assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+    const stopped = await request("/mobile");
+    assert.ok(!stopped.running);
+    assert.deepEqual(stopped.devices.map((d) => d.id), [replacement.id]);
+    await request("/mobile/start", { path: address });
+    await delayDesktop(async () => {
+      tap(retryPoint);
+      await projectRetry(unshared, true);
+    });
+    console.log("Android manual retry kept the pairing ID and hid Add project while waiting for the desktop");
+    await checkRevokedPreview(unshared);
+    console.log("Android left the project list after offline revocation and kept the same-name debug pairing unprivileged");
     await removeRevokedComputer();
 
     const issued = Math.floor(Date.now() / 1000);

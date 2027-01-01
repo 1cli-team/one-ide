@@ -89,9 +89,8 @@ struct GoalPage: View {
   @State private var returningToDiscussion = false
   @State private var showResolved = false
   @State private var replying = ""
-  @State private var composerGeneration = 0
   @State private var commentDrafts = CommentDrafts()
-  @FocusState private var composing: Bool
+  @FocusState private var focusedDraft: String?
   @State private var shortViewport = false
   @State private var editing = false
   @State private var archiveConfirm = false
@@ -236,7 +235,7 @@ struct GoalPage: View {
     let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     VStack(spacing: 0) {
       let hideTabs =
-        shortViewport && showingComments && composing && verticalSize == .compact
+        shortViewport && showingComments && focusedDraft != nil && verticalSize == .compact
         && typeSize.isAccessibilitySize
       if thread == nil && !hideTabs {
         goalHeader(visibleCount: visible.count, openCommentsCount: index.open.count)
@@ -363,9 +362,9 @@ struct GoalPage: View {
     .environment(\.goalDay, today)
     .onChange(of: !replying.isEmpty && activeReply.isEmpty, initial: true) { _, lostReply in
       guard lostReply else { return }
-      // Keep the draft, but retire its editor so a dismissing sheet can't refocus a different draft.
+      // A dismissing sheet must not refocus the general comment after its reply closes.
       replying = ""
-      composerGeneration += 1
+      focusedDraft = nil
     }
     .onChange(of: approval?.id) { readingApprovalID = nil }
     .sheet(isPresented: Binding(
@@ -504,7 +503,8 @@ struct GoalPage: View {
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       if showingComments && !goal.isArchived {
-        @Bindable var draft = okrDraft ?? commentDrafts.draft(for: detachedDraft?.id ?? activeReply)
+        let draftKey = okrDraft?.okrTarget?.id ?? detachedDraft?.id ?? activeReply
+        @Bindable var draft = commentDrafts.draft(for: draftKey)
         CommentComposer(
           board: board,
           goal: goal,
@@ -527,9 +527,11 @@ struct GoalPage: View {
             },
           commentHint: commentHint(activeReply: activeReply),
           recipient: recipient,
-          composing: $composing
+          draftKey: draftKey,
+          focusedDraft: $focusedDraft
         )
-        .id(composerGeneration)
+        // Keep IME and undo state within a single draft, including when its quote changes.
+        .id(draftKey)
       } else if showingComments {
         let notice = tr("已归档目标为只读，取消归档后可继续讨论")
         HStack(spacing: Deernova.space2) {
@@ -720,7 +722,7 @@ struct GoalPage: View {
         detachedDraft = draft.okrTarget == nil ? target : nil
         okrDraft = draft.okrTarget == nil ? nil : draft
         section = .comments
-        composing = true
+        focusedDraft = target.id
         scrollTarget = "goal-top"
       }
       goalSummary(hasTurns: !goalTurns.isEmpty)
@@ -966,7 +968,7 @@ struct GoalPage: View {
       replies: index.replies[item.id] ?? [], turnsByComment: byComment,
       openRun: { run in
         // Return to the execution link without restoring the keyboard over the saved draft.
-        composing = false
+        focusedDraft = nil
         discussionOrigin = (item.id, run.id)
         openTurn(run.id, run.callCount > 0)
       },
@@ -985,7 +987,7 @@ struct GoalPage: View {
         okrDraft = nil
         detachedDraft = nil
         replying = item.id
-        composing = true
+        focusedDraft = item.id
       }
     )
     .background {
@@ -1251,7 +1253,9 @@ private struct CommentComposer: View {
   let replySource: String?
   let commentHint: String
   let recipient: String
-  @FocusState.Binding var composing: Bool
+  let draftKey: String
+  @FocusState.Binding var focusedDraft: String?
+  private var composing: Bool { focusedDraft == draftKey }
   @State private var inputReady = false
   @State private var hasMarkedText = false
   @State private var dismissedMentionAt: Int?
@@ -1535,7 +1539,8 @@ private struct CommentComposer: View {
 
         input
           .font(.callout)
-          .lineLimit(1...(compact ? 1 : typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
+          .lineLimit(1...(compact ? 1 : typeSize.isAccessibilitySize ? 2 : 5))
+          .focused($focusedDraft, equals: draftKey)
           // SwiftUI's binding includes provisional IME text before the candidate is committed.
           .onReceive(
             NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)
@@ -1554,7 +1559,7 @@ private struct CommentComposer: View {
 
         if composing && (compact || typeSize.isAccessibilitySize) {
           Button {
-            composing = false
+            focusedDraft = nil
           } label: {
             Image(systemName: "keyboard.chevron.compact.down")
               .font(.subheadline).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -1567,7 +1572,7 @@ private struct CommentComposer: View {
 
         Button {
           insertMention()
-          composing = true
+          focusedDraft = draftKey
         } label: {
           Image(systemName: "at")
             .font(.subheadline)
@@ -1606,7 +1611,6 @@ private struct CommentComposer: View {
     .background(.surface)
     .toolbar(compact && composing ? .hidden : .automatic, for: .navigationBar)
     .overlay(alignment: .top) { Divider() }
-    .onChange(of: replying) { _, _ in dismissedMentionAt = nil }
     .onChange(of: okrTarget) { _, _ in dismissedMentionAt = nil }
     .onChange(of: mention?.startOffset) { dismissedMentionAt = nil }
     .attachmentPickers(drafts, existingCount: 0)

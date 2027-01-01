@@ -265,7 +265,12 @@ function prepareAndroid() {
         out.println("unchanged");
         if (!code.equals(readWindowCode(screen, in, out, port)))
           throw new AssertionError("Enlarging the pairing code changed the invitation");
-        var saved = Desktop.pair(code, "Android");
+        JSONObject saved;
+        try (var pairing = Desktop.beginPairing(code, "Android")) {
+          out.println("submitted");
+          if (!"returned".equals(in.readLine())) throw new EOFException("Expected return to Phone");
+          saved = pairing.finish();
+        }
         var revocations = new java.util.concurrent.atomic.AtomicInteger();
         try (var desktop = new Desktop(saved, source -> revocations.incrementAndGet())) {
           out.println(unprivilegedPhoneID(desktop, saved));
@@ -2461,6 +2466,36 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       } while ($reply -eq 'recapture')
       return $reply
     }
+    function Wait-PhoneConfirmation {
+      $null = Wait-Control 'Waiting for phone confirmation'
+      $null = Wait-Control 'Leaving Settings cancels pairing. If disconnected, generate a new code.'
+      $null = Wait-Control 'Generate new pairing code' -button
+      $null = Wait-Control 'Cancel pairing' -button
+      $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+      foreach ($name in @('Copy pairing details', 'One-time pairing code for One IDE', 'Enlarged one-time pairing code')) {
+        $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+        if ($window.FindFirst([TreeScope]::Descendants, $match)) { throw 'Used invitation remained visible' }
+      }
+    }
+    function Switch-PairingTab($phone, $image) {
+      $before = Wait-PairingTime 121
+      $elapsed = [Diagnostics.Stopwatch]::StartNew()
+      if ($image) {
+        if ((Read-PairingCode $phone $image) -ne 'submitted') { throw 'Missing Android receipt' }
+        Wait-PhoneConfirmation
+      }
+      $agents = Select-AgentsTab
+      # Several ticks distinguish the original deadline from a paused or reset timer.
+      Start-Sleep -Seconds 5
+      if (!$agents.Current.IsSelected) { throw 'Local agents tab did not open' }
+      (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
+      if ($image) { Wait-PhoneConfirmation }
+      $after = Wait-PairingTime 121
+      if ([Math]::Abs(($before - $after) - $elapsed.Elapsed.TotalSeconds) -gt 2) {
+        throw "Pairing countdown paused or reset across tabs ($before to $after seconds)"
+      }
+      return "$before to $after seconds"
+    }
     function Revoke-Phone([string]$id, [switch]$cancel) {
       (Wait-Control "Revoke access for Android (Pairing ID $id)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control "Check pairing ID $id on the phone"
@@ -2545,14 +2580,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         Open-PhoneTab "One IDE Preview $version"
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         if ((Read-PairingCode $phone (Wait-PairingImage)) -ne 'submitted') { throw 'Missing Android receipt' }
-        $null = Wait-Control 'Waiting for phone confirmation. Leaving Settings cancels pairing. If disconnected, generate a new code.'
-        $null = Wait-Control 'Generate new pairing code' -button
-        $null = Wait-Control 'Cancel pairing' -button
-        $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
-        foreach ($name in @('Copy pairing details', 'One-time pairing code for One IDE')) {
-          $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
-          if ($window.FindFirst([TreeScope]::Descendants, $match)) { throw 'Used invitation remained visible' }
-        }
+        Wait-PhoneConfirmation
         (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $null = Wait-Control 'Settings' -button
         $phone.StandardInput.WriteLine('left')
@@ -2571,27 +2599,25 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'decoded') { throw 'Cannot read the settings QR code' }
-        $before = Wait-PairingTime 121
-        $away = [Diagnostics.Stopwatch]::StartNew()
-        $agents = Select-AgentsTab
-        # Stay away for several ticks to distinguish a running countdown from a paused one.
-        Start-Sleep -Seconds 5
-        if (!$agents.Current.IsSelected) { throw 'Local agents tab did not open' }
-        (Wait-Control 'Phone').GetCurrentPattern([SelectionItemPattern]::Pattern).Select()
-        $after = Wait-PairingTime 121
-        if ([Math]::Abs(($before - $after) - $away.Elapsed.TotalSeconds) -gt 2) {
-          throw "Pairing countdown paused or reset across tabs ($before to $after seconds)"
-        }
+        $countdown = Switch-PairingTab
         $qr = Wait-PairingImage
         if ((Read-PairingCode $phone $qr) -ne 'unchanged') { throw 'Expected the same QR after switching tabs' }
-        Write-Output "Windows kept the same QR across settings tabs and the countdown went from $before to $after seconds"
+        Write-Output "Windows kept the same QR across settings tabs and the countdown went from $countdown"
         $normalWidth = (Get-PairingBounds $qr).Width
         $large = Wait-PairingImage -enlarged
         if ((Get-PairingBounds $large).Width -le $normalWidth) { throw 'Pairing code did not enlarge' }
-        $id = Read-PairingCode $phone $large
+        $countdown = Switch-PairingTab $phone $large
+        [Console]::WriteLine('verify-pending')
+        if ([Console]::ReadLine() -ne 'unchanged') { throw 'Device registered before confirmation' }
+        $phone.StandardInput.WriteLine('returned')
+        $id = Read-PhoneReply $phone
         if ($id -cnotmatch '^[A-Z2-7]{8}$' -or $id -eq $first) { throw 'Expected a new pairing ID' }
         $label = "Android (Pairing ID $id)"
         $null = Wait-Control "Choose folder for $label"
+        $null = Wait-Control 'Pair phone'
+        [Console]::WriteLine("confirmed $id")
+        if ([Console]::ReadLine() -ne 'added') { throw 'Expected one new phone after confirmation' }
+        Write-Output "Windows kept the pending receipt across tabs from $countdown and registered one phone on return"
         Write-Output 'Android decoded the same invitation in both Windows QR sizes and pairing dismissed the enlarged view'
         Grant-FirstPhoneCommands
         Pair-WhileAway $phone $id
@@ -2738,7 +2764,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
   // passing the paired client's credentials to the UI automation process.
   try {
     for await (const line of createInterface({ input: desktopUI.stdout })) {
-      if (line === "verify-restoration" || line === "verify-late-confirmation") {
+      if (line === "verify-restoration" || line === "verify-late-confirmation" || line === "verify-pending") {
         const response = await androidRequest("/state");
         assert.equal(response.status, 200);
         const access = JSON.parse(response.data).mobile;
@@ -2751,10 +2777,19 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         } else {
           const currentIDs = pairedIDs();
           assert.ok(currentIDs.length === originalIDs.length && currentIDs.every((id, i) => id === originalIDs[i]),
-            "Late confirmation changed the original device list");
-          console.log("Windows kept exactly two original devices and the same Android ID, folder and commands off before reissue");
+            "Unconfirmed pairing changed the original device list");
+          console.log(line === "verify-pending"
+            ? "Windows retained only the original devices, Android folder and commands off while awaiting confirmation"
+            : "Windows kept exactly two original devices and the same Android ID, folder and commands off before reissue");
           desktopUI.stdin.write("unchanged\n");
         }
+      } else if (line.startsWith("confirmed ")) {
+        const currentIDs = pairedIDs();
+        const added = currentIDs.filter((id) => !originalIDs.includes(id));
+        assert.equal(currentIDs.length, originalIDs.length + 1);
+        assert.equal(added.length, 1);
+        assert.ok(added[0].slice(0, 8) === line.slice("confirmed ".length), "Unexpected Android pairing ID");
+        desktopUI.stdin.write("added\n");
       } else if (line.startsWith("restrict ")) {
         const ref = line.slice("restrict ".length);
         assert.match(ref, /^[A-Z2-7]{8}$/);

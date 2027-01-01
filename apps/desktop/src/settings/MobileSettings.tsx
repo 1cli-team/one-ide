@@ -33,11 +33,18 @@ function requestsInvite(action: ConnectionAction) {
 	return typeof action === "string" ? action === "invite" : action.pair;
 }
 
-function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
+function PairingPanel({
+	invite,
+	confirming,
+	cancel,
+}: {
+	invite?: Invitation;
+	confirming: boolean;
+	cancel: () => void;
+}) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
 	const [enlarged, setEnlarged] = useState(false);
 	const [now, setNow] = useState(Date.now);
-	const seconds = invite.expires - Math.floor(now / 1000);
 	useEffect(() => {
 		// Use the local service's deadline even after the computer wakes from sleep.
 		function tick() {
@@ -57,6 +64,7 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 	}, [copy]);
 
 	async function copyDetails() {
+		if (!invite || confirming) return;
 		if (Date.now() >= invite.expires * 1000) {
 			setNow(Date.now());
 			return;
@@ -69,8 +77,28 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 		}
 	}
 
-	if (seconds <= 0) return <small>{tr("配对码已过期")}</small>;
-	const remaining = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+	// Submission consumes the QR without extending the original deadline.
+	const seconds = invite ? invite.expires - Math.floor(now / 1000) : 0;
+	const remaining =
+		seconds > 0
+			? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+			: undefined;
+	if (invite && !remaining) return <small>{tr("配对码已过期")}</small>;
+	if (confirming) {
+		return (
+			<div className="pairing line">
+				<div>
+					<h3 role="status">{tr("正在等手机确认配对")}</h3>
+					{remaining && (
+						<small role="timer">{tr("剩余 %@，切换设置标签不影响配对。", remaining)}</small>
+					)}
+					<small>{tr("退出设置会取消本次配对。若连接中断，请生成新配对码。")}</small>
+				</div>
+				<button onClick={cancel}>{tr("取消配对")}</button>
+			</div>
+		);
+	}
+	if (!invite || !remaining) return null;
 	const timer = <small role="timer">{tr("剩余 %@，仅限一次，请勿分享。", remaining)}</small>;
 	const png = "data:image/png;base64," + invite.png;
 	return (
@@ -565,16 +593,13 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
-				{showPairing && data?.confirming && (
-					<div className="line">
-						<small role="status">
-							{tr("正在等手机确认配对。退出设置会取消本次配对。若连接中断，请生成新配对码。")}
-						</small>
-						<button onClick={() => mutate("cancel")}>{tr("取消配对")}</button>
-					</div>
-				)}
-				{showPairing && data?.inviting && invite && (
-					<PairingInvite key={manage.submittedAt} invite={invite} cancel={() => mutate("cancel")} />
+				{showPairing && (data?.confirming || (data?.inviting && invite)) && (
+					<PairingPanel
+						key={manage.submittedAt}
+						invite={invite}
+						confirming={!!data.confirming}
+						cancel={() => mutate("cancel")}
+					/>
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((device) => (

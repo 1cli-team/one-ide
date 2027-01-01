@@ -189,6 +189,7 @@ export default function App() {
 		d?.goals.find((g) => g.status === "active") ??
 		d?.goals.find((g) => g.status === "resting") ??
 		d?.goals[0];
+	const savedReply = discussion?.target?.thread;
 	// Pin the initial choice across refreshes. A replacement must never render with
 	// the previous goal's quote or focus ID, even if both use the same KR key.
 	if (d && selected !== (goal?.id ?? "")) {
@@ -197,6 +198,13 @@ export default function App() {
 		setTarget(undefined);
 		setTurn({ turnId: "", sourceId: "" });
 		if (pane === "comments" || pane === "auto") setPanel("closed");
+	} else if (
+		d &&
+		savedReply &&
+		!d.comments.some((c) => c.goal === goal?.id && c.id === savedReply && !c.resolved)
+	) {
+		// Keep the return route and draft, but reopening a thread must not resume its reply.
+		setTurn({ turnId, sourceId, discussion: {} });
 	}
 	const editingGoal =
 		modal === "edit" && d ? d.goals.find((g) => g.id === editingGoalId) : undefined;

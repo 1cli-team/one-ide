@@ -252,7 +252,7 @@ function deviceConfirmation(action: DeviceConfirmation) {
 			return {
 				title: tr("恢复这台手机的工作区访问？"),
 				detail: tr(
-					"这台手机将能再次查看全部项目、执行目标和批准 Agent 请求。命令和日志访问将关闭。",
+					"这台手机将能再次访问已打开的项目、执行目标和批准 Agent 请求。命令和日志访问将关闭。",
 				),
 				submit: tr("确认恢复访问"),
 			};
@@ -375,7 +375,9 @@ function PairedDevice({
 			<small>
 				{commandsKnown
 					? tr("以当前电脑用户身份运行所有已打开项目的命令。")
-					: tr("恢复访问会关闭命令权限并保留共享目录。若要断开配对，请撤销访问。")}
+					: root
+						? tr("恢复访问会关闭命令权限并保留共享目录。若要断开配对，请撤销访问。")
+						: tr("恢复访问会关闭命令权限。要让手机添加项目，请另行选择共享目录。")}
 			</small>
 			<Problem error={access.error} />
 			{confirm && dialog && (
@@ -389,15 +391,17 @@ function PairedDevice({
 					<p>{dialog.detail}</p>
 					{confirm === "restore" && (
 						<p>
-							{root && (
-								<small>
-									{tr("可打开和新建项目的目录")}
+							{root ? (
+								<>
+									<small>{tr("可打开和新建项目的目录")}</small>
 									<br />
-								</small>
+									<bdi className="deviceFolder" dir="ltr">
+										{root}
+									</bdi>
+								</>
+							) : (
+								tr("未共享目录，手机仍不能添加项目。")
 							)}
-							<bdi className="deviceFolder" dir="ltr">
-								{root || tr("未授权项目目录")}
-							</bdi>
 						</p>
 					)}
 					<footer>

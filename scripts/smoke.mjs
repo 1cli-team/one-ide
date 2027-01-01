@@ -639,8 +639,7 @@ async function pairFromCamera(exchange, lanAddress) {
       { stable: true },
     );
   }
-  async function scanInvitation(png, { allowCamera = false, cancelOnDesktop = false } = {}) {
-    if (cancelOnDesktop) await showInvitation(png, "partial");
+  async function openScanner({ allowCamera = false, partial = false } = {}) {
     tap(await control("扫码连接电脑"));
     if (allowCamera) {
       tap(await permissionButton("permission_allow_foreground_only_button"));
@@ -651,23 +650,30 @@ async function pairFromCamera(exchange, lanAddress) {
     while (Date.now() < deadline) {
       await sleep(600);
       const tree = readControls();
-      if (tree && !tree.includes(scanPrompt) && !cancelOnDesktop) return;
-      if (!stalled(tree)) continue;
-      if (cancelOnDesktop) await request("/mobile/cancel", {});
-      back();
-      const retry = await readyToRescan();
-      if (cancelOnDesktop) {
-        const { running, inviting, devices } = await request("/mobile");
-        assert.ok(running && !inviting && devices.length === 0, "Unexpected listener or device after cancellation");
-        console.log("Android returned from the viewfinder after cancellation on the desktop");
-        return;
-      }
-      await showInvitation(png, "close");
-      console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
-      tap(retry);
-      return;
+      if (tree && !tree.includes(scanPrompt) && !partial) return false;
+      if (stalled(tree)) return true;
     }
-    assert.ok(!cancelOnDesktop, "Expected to cancel the partial scan from the Android viewfinder");
+    return false;
+  }
+  async function scanInvitation(png, options) {
+    if (!(await openScanner(options))) return;
+    back();
+    const retry = await readyToRescan();
+    await showInvitation(png, "close");
+    console.log("Android emulator moved closer to the same QR after a stalled viewfinder");
+    tap(retry);
+  }
+  async function changeWhileFraming(change) {
+    // Keep the original PNG. The AVD must reopen its camera to see a new frame.
+    const original = await showInvitation(undefined, "partial");
+    assert.ok(await openScanner({ partial: true }), "Expected the phone to still be framing the QR");
+    const before = await request("/mobile");
+    assert.ok(before.running && before.inviting && before.devices.length === 0);
+    const result = await change();
+    assert.equal(focusedWindow(), "scanner", "Scanner lost focus during the desktop change");
+    back();
+    await readyToRescan();
+    return { original, result };
   }
   async function checkUnreachable(message, address) {
     const label = english.messages[message].replace("%@", address);
@@ -946,13 +952,13 @@ async function pairFromCamera(exchange, lanAddress) {
         await waitForHome("Android home after Back (initial focus: " + focusedWindow() + ")");
       }
       return true;
-    }, returningFromCamera ? 30_000 : undefined);
+    }, scanButton ? 30_000 : undefined);
     if (returningFromCamera && submitted)
       console.log("Android reached the launcher before the desktop resumed in %d ms", Date.now() - started);
     return submitted;
   }
 
-  async function scanInBackground(png, { cancelOnPhone = false } = {}) {
+  async function scanWithDelayedReply(png, { background = true, cancelOnPhone = false } = {}) {
     assert.ok(png, "Expected the current pairing image");
     const initial = await request("/mobile");
     if (cancelOnPhone) assert.ok(initial.inviting && initial.devices.length === 0);
@@ -964,7 +970,7 @@ async function pairFromCamera(exchange, lanAddress) {
       await showInvitation(png, framing);
       const submitted = await submitPairing({
         scanButton: button,
-        background: true,
+        background,
         stopWhen: framing === "normal" ? undefined : stalledViewfinder(),
       });
       if (submitted) {
@@ -1069,26 +1075,30 @@ async function pairFromCamera(exchange, lanAddress) {
     await checkUnreachable(privateUnreachable, lanAddress);
     console.log("Android showed the unreachable private address and port before pairing");
     await request("/mobile/start", { path: lanAddress });
-    await showInvitation(undefined, "close");
-    // Keep the old frame in the camera while the desktop replaces the invitation.
-    const { png: replacementImage } = await request("/mobile/invite", {});
-    await submitPairing({ scanButton: await control("扫码连接电脑") });
-    console.log("Android showed the pending request for the superseded QR before the desktop resumed");
-    await control(invalidInvitation);
-    const unused = await request("/mobile");
-    assert.ok(unused.running && unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
-    console.log("Android rejected the superseded QR with no devices and the new invitation still active");
-    await scanInvitation(replacementImage, { cancelOnDesktop: true });
-    await scanInBackground(replacementImage);
+    const { original: cancelledImage } = await changeWhileFraming(() => request("/mobile/cancel", {}));
+    const inactive = await request("/mobile");
+    assert.ok(inactive.running && !inactive.inviting && inactive.devices.length === 0);
+    console.log("Android returned from the viewfinder after cancellation on the desktop");
+    await scanWithDelayedReply(cancelledImage);
     resumeApp();
     await control(invalidInvitation);
     const cancelled = await request("/mobile");
     assert.ok(!cancelled.inviting && cancelled.devices.length === 0, "Cancelled QR paired a device");
     console.log("Android rejected the QR cancelled on the desktop during framing");
     console.log("Android returned from Back after scanning the cancelled QR with no paired device");
-    const { png: freshImage } = await request("/mobile/invite", {});
-    await scanInBackground(freshImage, { cancelOnPhone: true });
+    const { original: oldImage, result: fresh } = await changeWhileFraming(() => request("/mobile/invite", {}));
+    assert.ok(fresh.png && fresh.png !== oldImage, "Expected a different desktop QR");
+    console.log("Android kept the scanner focused while the desktop replaced the invitation");
+    await scanWithDelayedReply(oldImage, { background: false });
+    console.log("Android showed the pending request for the superseded QR before the desktop resumed");
+    await control(invalidInvitation);
+    const unused = await request("/mobile");
+    assert.ok(unused.running && unused.inviting && unused.devices.length === 0, "Old QR consumed the new invitation");
+    console.log("Android rejected the superseded QR with no devices and the new invitation still active");
+    // No reissue between rejecting the old frame and accepting the replacement.
+    await scanWithDelayedReply(fresh.png, { cancelOnPhone: true });
     const { device: preview, address } = await checkNewPairing({ background: true });
+    console.log("Android paired with the replacement issued during framing without another invitation");
     console.log("Android kept the fresh invitation on Back and paired exactly once on rescan");
     console.log("Android paired in the background after scanning and retained the same ID on resume and cold start");
     const root = join(work, "手机项目 + #1");
@@ -1838,7 +1848,7 @@ async function pairFromCamera(exchange, lanAddress) {
     }
     async function pairPreviewInBackground() {
       const { png } = await request("/mobile/invite", {});
-      await scanInBackground(png);
+      await scanWithDelayedReply(png);
       const { device } = await waitForNewDevice(replacement);
       assert.ok(!revokedRefs.has(device.pairingRef));
       return device;
@@ -2869,12 +2879,14 @@ try {
   assert.ok(afterCancel.running && !afterCancel.inviting && afterCancel.devices.length === 0);
   console.log("Desktop cancellation during pairing returned 401 and left the listener ready");
   const previousInvitation = await request("/mobile/invite", {});
-  const invitation = await request("/mobile/invite", {});
-  const superseded = await phone("/pair", null, {
-    code: previousInvitation.code.split(":").at(-1),
-    name: "Android",
-  });
+  let invitation;
+  const superseded = await phone(
+    "/pair", null, { code: previousInvitation.code.split(":").at(-1), name: "Android" },
+    async () => { invitation = await request("/mobile/invite", {}); },
+  );
   assert.equal(superseded.status, 401);
+  const afterReplacement = await request("/mobile");
+  assert.ok(afterReplacement.running && afterReplacement.inviting && afterReplacement.devices.length === 0);
   const savedRef = await exchange(invitation.png);
   const androidRequest = async (path, body) => {
     if (body instanceof FormData) {
@@ -2885,6 +2897,9 @@ try {
   };
   const code = invitation.code.split(":").at(-1);
   assert.equal((await phone("/pair", null, { code, name: "Android" })).status, 401);
+  const afterReplay = await request("/mobile");
+  assert.ok(!afterReplay.inviting && afterReplay.devices.length === 1 && afterReplay.devices[0].pairingRef === savedRef);
+  console.log("Desktop replacement during pairing returned 401 for the old code, paired Android once and rejected reuse");
   assert.equal((await phone("/state", token)).status, 401);
   assert.equal((await androidRequest("/projects/run", {})).status, 403);
   assert.equal((await androidRequest("/mobile/invite", {})).status, 403);

@@ -445,7 +445,8 @@ struct OKRBoard: View {
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: Deernova.space2) {
         Button {
-          readingAnchor = nil
+          // Follow the opened result through reflow just as for a quoted result.
+          readingAnchor = expanded ? nil : target.id
           toggle(result.key)
         } label: {
           HStack(alignment: .top, spacing: Deernova.space2) {
@@ -666,6 +667,10 @@ struct OKRBoard: View {
         }
         .buttonStyle(.plain)
         .accessibilityValue(tr(isDecisionOpen ? "已展开" : "已收起"))
+        .onAppear {
+          // A discussion opening or closing later must not move the results below.
+          if decisionExpanded == nil { decisionExpanded = isDecisionOpen }
+        }
 
         if isDecisionOpen {
           Text(target.text)
@@ -692,6 +697,7 @@ struct OKRBoard: View {
   }
 
   private func setDecisionExpanded(_ expanded: Bool) {
+    readingAnchor = nil
     let apply = { decisionExpanded = expanded }
     if reduceMotion {
       apply()

@@ -15,6 +15,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  statfsSync,
   writeFileSync,
   existsSync,
   rmSync,
@@ -236,6 +237,21 @@ function prepareAndroid() {
           try {
             Desktop.pair(previous, "Android");
             throw new AssertionError("Windows accepted a " + reason + " invitation");
+          } catch (IOException denied) {
+            if (!"expired".equals(denied.getMessage())) throw denied;
+          }
+          out.println("rejected");
+        }
+        // Hold the real Android receipt inside this process until Windows
+        // leaves Settings. Never pass its token to the UI automation driver.
+        String pending = readWindowCode(screen, in, out, port);
+        if (!rejected.add(pending)) throw new AssertionError("Windows reused a rejected code");
+        try (var pairing = Desktop.beginPairing(pending, "Android")) {
+          out.println("submitted");
+          if (!"left".equals(in.readLine())) throw new EOFException("Expected exit during confirmation");
+          try {
+            pairing.finish();
+            throw new AssertionError("Windows accepted a late phone confirmation");
           } catch (IOException denied) {
             if (!"expired".equals(denied.getMessage())) throw denied;
           }
@@ -2182,6 +2198,16 @@ async function pairFromCamera(exchange, lanAddress) {
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
 async function openPhoneSettings(device, secondRoot, port, existing, created, androidRequest) {
+  function pairedIDs() {
+    const store = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
+    try {
+      return store.prepare("SELECT id FROM mobile_devices ORDER BY id").all().map((row) => row.id);
+    } finally {
+      store.close();
+    }
+  }
+  const originalIDs = pairedIDs();
+  assert.equal(originalIDs.length, 2);
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -2517,6 +2543,24 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
         if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected leaving Settings to invalidate the code' }
         Write-Output 'Windows rejected the unused QR after leaving Settings before reopening the page'
         Open-PhoneTab "One IDE Preview $version"
+        (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        if ((Read-PairingCode $phone (Wait-PairingImage)) -ne 'submitted') { throw 'Missing Android receipt' }
+        $null = Wait-Control 'Waiting for phone confirmation. Leaving Settings cancels pairing. If disconnected, generate a new code.'
+        $null = Wait-Control 'Generate new pairing code' -button
+        $null = Wait-Control 'Cancel pairing' -button
+        $window = [AutomationElement]::FromHandle($app.MainWindowHandle)
+        foreach ($name in @('Copy pairing details', 'One-time pairing code for One IDE')) {
+          $match = [PropertyCondition]::new([AutomationElement]::NameProperty, $name)
+          if ($window.FindFirst([TreeScope]::Descendants, $match)) { throw 'Used invitation remained visible' }
+        }
+        (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control 'Settings' -button
+        $phone.StandardInput.WriteLine('left')
+        if ((Read-PhoneReply $phone) -ne 'rejected') { throw 'Expected late confirmation to fail' }
+        [Console]::WriteLine('verify-late-confirmation')
+        if ([Console]::ReadLine() -ne 'unchanged') { throw 'Late confirmation changed paired devices' }
+        Write-Output 'Windows hid the used QR and copy action, then rejected late confirmation with 401 after leaving Settings'
+        Open-PhoneTab "One IDE Preview $version"
         # Leave immediately without waiting for the QR, then request one from the reopened page.
         (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
         (Wait-Control 'Back to project').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -2694,15 +2738,23 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
   // passing the paired client's credentials to the UI automation process.
   try {
     for await (const line of createInterface({ input: desktopUI.stdout })) {
-      if (line === "verify-restoration") {
+      if (line === "verify-restoration" || line === "verify-late-confirmation") {
         const response = await androidRequest("/state");
         assert.equal(response.status, 200);
         const access = JSON.parse(response.data).mobile;
         assert.equal(access.pairingRef, device.pairingRef);
         assert.equal(access.root, device.root.split(sep).join("/"));
         assert.equal(access.commands, false);
-        console.log("Windows restored the original Android ID and folder with commands off after cancellation and confirmation");
-        desktopUI.stdin.write(port + "\n");
+        if (line === "verify-restoration") {
+          console.log("Windows restored the original Android ID and folder with commands off after cancellation and confirmation");
+          desktopUI.stdin.write(port + "\n");
+        } else {
+          const currentIDs = pairedIDs();
+          assert.ok(currentIDs.length === originalIDs.length && currentIDs.every((id, i) => id === originalIDs[i]),
+            "Late confirmation changed the original device list");
+          console.log("Windows kept exactly two original devices and the same Android ID, folder and commands off before reissue");
+          desktopUI.stdin.write("unchanged\n");
+        }
       } else if (line.startsWith("restrict ")) {
         const ref = line.slice("restrict ".length);
         assert.match(ref, /^[A-Z2-7]{8}$/);
@@ -3051,6 +3103,13 @@ try {
 
   const phoneAPI = async (path, body) => {
     const result = await androidRequest(path, body);
+    if (body instanceof FormData && result.status !== 200) {
+      // Report storage pressure without printing request data, paths or credentials.
+      const { bavail, bsize } = statfsSync(home);
+      const free = Math.floor(bavail * bsize / 1024 / 1024);
+      const failure = result.data.includes("无法保存附件") ? "storage error" : "upload failure";
+      throw Error(`Android ${failure} (HTTP ${result.status}, ${free} MiB available on desktop)`);
+    }
     assert.equal(result.status, 200);
     return JSON.parse(result.data);
   };

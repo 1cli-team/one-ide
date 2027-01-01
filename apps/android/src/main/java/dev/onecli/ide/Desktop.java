@@ -89,6 +89,38 @@ final class Desktop implements AutoCloseable {
     }
 
     static JSONObject pair(String invitation, String name) throws Exception {
+        return beginPairing(invitation, name).finish();
+    }
+
+    // Keep provisional credentials private until the same pinned client has
+    // finished the exchange. Closing an unfinished pairing never sends a write.
+    static final class Pairing implements AutoCloseable {
+        private final Desktop client;
+        private final JSONObject saved;
+        private final boolean needsConfirmation;
+
+        private Pairing(Desktop client, JSONObject saved, boolean needsConfirmation) {
+            this.client = client;
+            this.saved = saved;
+            this.needsConfirmation = needsConfirmation;
+        }
+
+        JSONObject finish() throws Exception {
+            if (client.closed) throw new IllegalStateException();
+            try {
+                if (needsConfirmation) client.confirmPairing(saved);
+                return saved;
+            } finally {
+                close();
+            }
+        }
+
+        @Override public void close() {
+            if (!client.closed) client.close();
+        }
+    }
+
+    static Pairing beginPairing(String invitation, String name) throws Exception {
         String[] parts = invitation.trim().split(":", -1);
         if (parts.length != 6 || !parts[0].equals("oneide") || !parts[1].equals("1")
                 || !privateAddress(parts[2]) || !parts[3].matches("[1-9][0-9]{3,4}")
@@ -98,46 +130,47 @@ final class Desktop implements AutoCloseable {
         String address = parts[2] + ":" + parts[3];
         JSONObject saved = new JSONObject().put("address", address).put("pin", parts[4]);
         JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim()).put("confirm", true);
-        try (Desktop candidate = new Desktop(saved)) {
-            // A timeout before sending anything is a connectivity problem. After
-            // submission the QR may already be consumed, even if no reply arrives.
-            AtomicBoolean submitted = new AtomicBoolean();
-            OkHttpClient pairing = candidate.writes.newBuilder().eventListener(new okhttp3.EventListener() {
-                @Override public void requestBodyEnd(okhttp3.Call call, long byteCount) {
-                    submitted.set(true);
-                }
-            }).build();
-            Request request = new Request.Builder().url(candidate.endpoint.newBuilder().addPathSegment("pair").build())
-                    .post(RequestBody.create(body.toString(), JSON)).build();
-            Response first;
+        Desktop candidate = new Desktop(saved);
+        try (Response response = candidate.submitPairing(body)) {
+            if (response.code() == 401) throw new IOException("expired");
+            boolean confirm = response.code() == 202;
+            if (!confirm && response.code() != 200) throw new IOException();
             try {
-                first = pairing.newCall(request).execute();
-            } catch (IOException e) {
-                if (submitted.get()) throw new PairingInterrupted(null, e);
-                throw e;
+                JSONObject receipt = new JSONObject(response.body().string());
+                String token = receipt.getString("token");
+                if (token.isEmpty()) throw new IOException();
+                saved.put("token", token);
+                // Older desktops complete pairing with 200 and may omit the display ID.
+                String ref = receipt.optString("pairingRef");
+                if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
+            } catch (IOException | org.json.JSONException e) {
+                throw new PairingInterrupted(null, e);
             }
-            boolean confirm;
-            try (Response response = first) {
-                if (response.code() == 401) throw new IOException("expired");
-                confirm = response.code() == 202;
-                if (!confirm && response.code() != 200) throw new IOException();
-                try {
-                    JSONObject receipt = new JSONObject(response.body().string());
-                    String token = receipt.getString("token");
-                    if (token.isEmpty()) throw new IOException();
-                    saved.put("token", token);
-                    // Older desktops complete pairing with 200 and may omit the display ID.
-                    String ref = receipt.optString("pairingRef");
-                    if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
-                } catch (IOException | org.json.JSONException e) {
-                    throw new PairingInterrupted(null, e);
-                }
+            return new Pairing(candidate, saved, confirm);
+        } catch (Exception e) {
+            candidate.close();
+            throw e;
+        }
+    }
+
+    private Response submitPairing(JSONObject body) throws IOException {
+        // After submission the QR may be consumed even if no reply arrives.
+        AtomicBoolean submitted = new AtomicBoolean();
+        OkHttpClient pairing = writes.newBuilder().eventListener(new okhttp3.EventListener() {
+            @Override public void requestBodyEnd(okhttp3.Call call, long byteCount) {
+                submitted.set(true);
             }
-            if (confirm) candidate.confirmPairing(saved);
-            return saved;
-        } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
+        }).build();
+        Request request = new Request.Builder().url(endpoint.newBuilder().addPathSegment("pair").build())
+                .post(RequestBody.create(body.toString(), JSON)).build();
+        try {
+            return pairing.newCall(request).execute();
+        } catch (IOException e) {
+            if (submitted.get()) throw new PairingInterrupted(null, e);
             // Only the validated endpoint is suitable for display, never the invitation.
-            throw new PairingUnavailable(address, e);
+            if (e instanceof ConnectException || e instanceof NoRouteToHostException || e instanceof SocketTimeoutException)
+                throw new PairingUnavailable(endpoint.host() + ":" + endpoint.port(), e);
+            throw e;
         }
     }
 

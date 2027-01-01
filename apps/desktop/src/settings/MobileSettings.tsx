@@ -501,7 +501,7 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 		};
 	}, [open, mutate]);
 	const pairingBusy = manage.isPending || checkingInvite;
-	const showInvite = open && active && !pairingBusy && status.isSuccess && data?.inviting;
+	const showPairing = open && active && !pairingBusy && status.isSuccess;
 	return (
 		<div>
 			<div className="mobileConfig">
@@ -565,13 +565,15 @@ export function MobileSettings({ open, active }: { open: boolean; active: boolea
 					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
 				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
-				{data?.confirming && !pairingBusy && (
+				{showPairing && data?.confirming && (
 					<div className="line">
-						<small role="status">{tr("正在等手机确认配对。若连接中断，请生成新配对码。")}</small>
+						<small role="status">
+							{tr("正在等手机确认配对。退出设置会取消本次配对。若连接中断，请生成新配对码。")}
+						</small>
 						<button onClick={() => mutate("cancel")}>{tr("取消配对")}</button>
 					</div>
 				)}
-				{showInvite && invite && (
+				{showPairing && data?.inviting && invite && (
 					<PairingInvite key={manage.submittedAt} invite={invite} cancel={() => mutate("cancel")} />
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}

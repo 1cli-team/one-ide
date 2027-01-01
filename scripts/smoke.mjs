@@ -1266,21 +1266,24 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('clickable="true"'),
         { stable: true },
       );
+    async function checkExistingProjectFiles(path, file) {
+      tap(await control("产物与目录", true));
+      // The project heading need not be a standalone accessibility node.
+      // Verify the full path and file together in the active Files panel.
+      await waitForControl(
+        "existing project's full path and file",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(path) &&
+          tree.includes('="' + english.messages["文件"] + '"') &&
+          tree.includes(file) &&
+          !tree.includes("one.manifest.toml"),
+      );
+    }
     tap(await control("展开项目列表", true));
     await projectRow(created);
     tap(await projectRow(other));
-    tap(await control("产物与目录", true));
-    // WebView can group adjacent text nodes. Match the complete path inside
-    // the files panel and verify a file that only this project contains.
-    await waitForControl(
-      "desktop project's path and file",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes(other) &&
-        tree.includes('="' + english.messages["文件"] + '"') &&
-        tree.includes("desktop-only.txt") &&
-        !tree.includes("one.manifest.toml"),
-    );
+    await checkExistingProjectFiles(other, "desktop-only.txt");
     tap(await appText(previewName, true));
     await checkPreview(other, desktopText, phoneText);
     writeFileSync(join(other, previewName), revisedText);
@@ -1766,9 +1769,8 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("选择此目录", true));
     const opened = await waitFor((s) => s.projects.some((p) => p.path === existingPath));
     assert.deepEqual(opened.projects.map((p) => p.path).sort(), [created, other, existingPath].sort());
-    await appText(existingFolder);
-    tap(await control("产物与目录", true));
-    await appText(existingPath);
+    await control("这个项目还没有目标");
+    await checkExistingProjectFiles(existingPath, previewName);
     tap(await appText(previewName, true));
     await checkPreview(existingPath, existingText, resumedText);
     assert.deepEqual(readdirSync(existingPath), [previewName]);

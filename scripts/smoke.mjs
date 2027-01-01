@@ -956,12 +956,12 @@ async function pairFromCamera(exchange, lanAddress) {
     tap(await control("打开项目"));
     // The bottom sheet slides in while the listing loads. Tap the row only
     // once its bounds agree across two consecutive accessibility snapshots.
-    const workspace = () =>
+    const workspace = (name = folder) =>
       waitForControl(
         "granted subfolder",
         (node) =>
           node.includes('package="' + pkg + '"') &&
-          node.includes('="' + folder + '"') &&
+          node.includes('="' + name + '"') &&
           node.includes('clickable="true"'),
         { stable: true },
       );
@@ -1563,11 +1563,33 @@ async function pairFromCamera(exchange, lanAddress) {
       !tree.includes(english.messages["展开项目列表"]) &&
       !tree.includes(english.messages["产物与目录"]) &&
       !tree.includes(draft);
-    for (const offline of [false, true]) {
+    async function pairPreviewInBackground() {
       await showInvitation(undefined, "close");
       await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
-      const { device: withdrawn } = await waitForNewDevice(replacement);
-      assert.ok(!revokedRefs.has(withdrawn.pairingRef));
+      const { device } = await waitForNewDevice(replacement);
+      assert.ok(!revokedRefs.has(device.pairingRef));
+      return device;
+    }
+    async function checkFirstOfflineReturn(device) {
+      await waitForHome();
+      resumeApp();
+      await waitForControl(
+        "offline first return without a workspace, grants or premature revocation",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + reconnect + '"') &&
+          tree.includes(english.messages["已配对的电脑"]) &&
+          !tree.includes(revokedNotice) &&
+          !tree.includes(root) &&
+          !tree.includes(nextRoot) &&
+          !tree.includes(english.messages["已允许运行命令和查看日志"]) &&
+          outsideWorkspace(tree),
+      );
+      await checkSavedComputer(device, address);
+      console.log("Android kept the new ID and offered reconnect without showing projects on first offline return");
+    }
+    for (const offline of [false, true]) {
+      const withdrawn = await pairPreviewInBackground();
       revokedRefs.add(withdrawn.pairingRef);
       if (offline) {
         // Stop listening before revoking so the phone cannot learn of the
@@ -1579,21 +1601,12 @@ async function pairFromCamera(exchange, lanAddress) {
       const status = await request("/mobile");
       assert.equal(status.running, !offline);
       assert.deepEqual(status.devices.map((d) => d.id), [replacement.id]);
-      await waitForHome();
-      resumeApp();
       if (offline) {
-        await waitForControl(
-          "offline first return without a workspace or premature revocation",
-          (node, tree) =>
-            node.includes('package="' + pkg + '"') &&
-            node.includes('="' + reconnect + '"') &&
-            tree.includes(english.messages["已配对的电脑"]) &&
-            !tree.includes(revokedNotice) &&
-            outsideWorkspace(tree),
-        );
-        await checkSavedComputer(withdrawn, address);
-        console.log("Android kept the new ID and offered reconnect without showing projects on first offline return");
+        await checkFirstOfflineReturn(withdrawn);
         await request("/mobile/start", { path: address });
+      } else {
+        await waitForHome();
+        resumeApp();
       }
       await waitForControl(
         "new pairing revoked before the first return to the preview",
@@ -1633,11 +1646,57 @@ async function pairFromCamera(exchange, lanAddress) {
     const refused = await request("/mobile");
     assert.deepEqual(refused.devices.map((device) => device.id), [replacement.id]);
     console.log("Android rejected the naturally expired QR with only the same-name debug app paired");
-    await scanInvitation(await showInvitation());
-    tap(await control("展开项目列表", true));
-    const { device: reader } = await waitForNewDevice(replacement);
-    assert.ok(!revokedRefs.has(reader.pairingRef));
+    const reader = await pairPreviewInBackground();
     console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
+
+    // This pairing stays valid. Change both grants while the listener is
+    // stopped, then let the phone reconnect without another scan or tap.
+    await request("/mobile/access", { id: reader.id, root: nextRoot, commands: true });
+    await waitForHome();
+    await request("/mobile/stop", {});
+    const stopped = await request("/mobile");
+    const priorGrant = stopped.devices.find((d) => d.id === reader.id);
+    assert.ok(!stopped.running && priorGrant?.root === nextRoot && priorGrant.commands === 1);
+    await checkFirstOfflineReturn(reader);
+    const latestFolder = "自动重连 + #3";
+    mkdirSync(join(root, latestFolder));
+    await request("/mobile/access", { id: reader.id, root, commands: false });
+    await request("/mobile/start", { path: address });
+    tap(await control("展开项目列表", true));
+    await openPhoneAccess(reader);
+    await waitForControl(
+      "updated share with command access disabled",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + english.messages["未授权运行命令和查看日志"] + '"') &&
+        tree.includes(root) &&
+        !tree.includes(nextRoot) &&
+        !tree.includes(reconnect),
+    );
+    const active = (await request("/mobile")).devices;
+    assert.equal(active.length, 2);
+    assert.ok(active.some((d) => d.id === reader.id && d.root === root && d.commands === 0));
+    assert.ok(active.some((d) => d.id === replacement.id && !d.root && d.commands === 0));
+    console.log("Android automatically reconnected with the same ID, updated folder and commands off");
+    back();
+    tap(await control("展开项目列表", true));
+    tap(await control("添加项目", true));
+    tap(await control("打开项目"));
+    tap(await workspace(latestFolder));
+    await control("没有子目录");
+    await appText(join(root, latestFolder));
+    await request("/mobile/access", { id: reader.id, root: "" });
+    await waitForControl(
+      "removed share without the old path or folder actions",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes(english.messages["电脑已停止共享目录，请在电脑上重新授权。"]) &&
+        !tree.includes(latestFolder) &&
+        !tree.includes('="' + english.messages["选择此目录"] + '"') &&
+        !tree.includes('="' + english.messages["新建文件夹"] + '"'),
+    );
+    back();
+    console.log("Android browsed a folder unique to the new share and detected its removal in the picker");
     tap(await projectRow(other));
     tap(await control("产物与目录", true));
     const deniedName = "desktop-only.txt";

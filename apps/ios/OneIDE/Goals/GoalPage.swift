@@ -1185,24 +1185,63 @@ private struct GoalApproval: View {
   }
 }
 
+struct GoalQuoteBounds: PreferenceKey {
+  static var defaultValue: Anchor<CGRect>? { nil }
+  static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+    value = nextValue() ?? value
+  }
+}
+
 struct GoalDetailReader<Content: View>: View {
   let title: String
-  var preserveEndOnUpdate = false
   @ViewBuilder let content: () -> Content
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  private struct Layout: Equatable {
-    let height: CGFloat
-    let jump: UnitPoint?
-  }
-  @State private var layout: Layout?
+  @State private var jump: UnitPoint?
   @State private var readingEnd = false
+
+  private struct Position: Equatable {
+    let height: CGFloat
+    let viewport: CGRect
+    let quote: CGRect
+
+    var overflow: CGFloat { height - viewport.height }
+    var atEnd: Bool { viewport.maxY >= height - 1 }
+  }
+
+  private func followQuote(_ bounds: Anchor<CGRect>, reader: ScrollViewProxy) -> some View {
+    GeometryReader { geometry in
+      if let viewport = geometry.bounds(of: .scrollView) {
+        let position = Position(height: geometry.size.height, viewport: viewport, quote: geometry[bounds])
+        Color.clear.onChange(of: position) { old, new in
+          // Remember the end across a refresh that briefly fits on one screen.
+          guard new.overflow > 1 else { return }
+          defer { readingEnd = new.atEnd }
+          guard old.quote != new.quote || old.viewport.size != new.viewport.size else { return }
+          if readingEnd {
+            if !new.atEnd { reader.scrollTo("detail", anchor: .bottom) }
+            return
+          }
+          // Preserve the point in the original quote under the middle of the viewport.
+          // Scrolling through the current measurement must never follow the quote.
+          guard old.viewport.minY > 1, old.quote.height > 0,
+            old.viewport.midY >= old.quote.minY else { return }
+          let fraction = (old.viewport.midY - old.quote.minY) / old.quote.height
+          let center = new.quote.minY + new.quote.height * fraction
+          let offset = min(new.overflow, max(0, center - new.viewport.height / 2))
+          if abs(offset - new.viewport.minY) > 1 {
+            reader.scrollTo("detail", anchor: UnitPoint(x: 0.5, y: offset / new.overflow))
+          }
+        }
+      }
+    }.allowsHitTesting(false)
+  }
 
   var body: some View {
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         HStack(spacing: Deernova.space2) {
-          if let jump = layout?.jump {
+          if let jump {
             Button {
               withAnimation(reduceMotion ? nil : .default) {
                 proxy.scrollTo("detail", anchor: jump)
@@ -1234,24 +1273,16 @@ struct GoalDetailReader<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Deernova.pageMargin).textSelection(.enabled)
             .id("detail")
-            .onGeometryChange(for: Layout?.self) { geometry in
-              guard let viewport = geometry.bounds(of: .scrollView) else { return nil }
-              let height = geometry.size.height
-              let atEnd = viewport.maxY >= height - 1
-              return Layout(
-                height: height, jump: height > viewport.height + 1 ? (atEnd ? .top : .bottom) : nil)
-            } action: { next in
-              guard let next else { return }
-              let grew = next.height > (layout?.height ?? next.height) + 1
-              layout = next
-              // The current measurement precedes the original quote. Remember the
-              // reader's edge even when a shorter measurement briefly fits on screen.
-              guard preserveEndOnUpdate, let jump = next.jump else { return }
-              if readingEnd && grew && jump == .bottom {
-                proxy.scrollTo("detail", anchor: .bottom)
-              } else {
-                readingEnd = jump == .top
-              }
+            .onGeometryChange(for: UnitPoint?.self) { geometry in
+              guard let viewport = geometry.bounds(of: .scrollView),
+                geometry.size.height > viewport.height + 1
+              else { return nil }
+              return viewport.maxY >= geometry.size.height - 1 ? .top : .bottom
+            } action: {
+              jump = $0
+            }
+            .overlayPreferenceValue(GoalQuoteBounds.self) { bounds in
+              if let bounds { followQuote(bounds, reader: proxy) }
             }
         }
       }

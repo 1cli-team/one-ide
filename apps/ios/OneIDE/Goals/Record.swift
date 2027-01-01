@@ -166,7 +166,7 @@ private struct TurnCitation: View {
     }
     .buttonStyle(.plain)
     .sheet(isPresented: $reading) {
-      GoalDetailReader(title: tr("核对评论引用"), preserveEndOnUpdate: true) {
+      GoalDetailReader(title: tr("核对评论引用")) {
         let current = board?.currentTarget(for: quoted)
         let summary = quoted.kind == "summary"
         let title = summary && board?.summaryNeedsReview == true ? tr("上次摘要") : tr("当前值")
@@ -182,6 +182,7 @@ private struct TurnCitation: View {
           Divider().padding(.vertical, Deernova.space2)
           Text(tr("评论引用")).font(.caption).foregroundStyle(.inkSecondary)
           Text(quoted.citation(in: board))
+            .anchorPreference(key: GoalQuoteBounds.self, value: .bounds) { $0 }
         }.foregroundStyle(.ink)
       }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
     }

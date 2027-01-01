@@ -308,22 +308,8 @@ export default function App() {
 			{tr("设置")}
 		</button>
 	);
-	const projectButtons = mayAdd && (
-		<>
-			<button className={!current ? "primary" : "nav"} onClick={() => show("create")}>
-				<Icon name="plus" />
-				{tr("新建项目")}
-			</button>
-			<Button
-				busy={pick.isPending}
-				className={!current ? "secondary" : "nav"}
-				onClick={openProject}
-			>
-				<Icon name="folder" />
-				{tr("打开项目")}
-			</Button>
-		</>
-	);
+	const newProjectLabel = tr("新建项目");
+	const openProjectLabel = tr("打开项目");
 	const menu = (
 		<span className="compact">
 			<Action
@@ -401,11 +387,11 @@ export default function App() {
 												<Menu.Popup className="menu goalMenu" aria-label={tr("添加项目")}>
 													<Menu.Item className="option" onClick={openProject}>
 														<Icon name="folder" />
-														{tr("打开项目")}
+														{openProjectLabel}
 													</Menu.Item>
 													<Menu.Item className="option" onClick={() => show("create")}>
 														<Icon name="plus" />
-														{tr("新建项目")}
+														{newProjectLabel}
 													</Menu.Item>
 												</Menu.Popup>
 											</Menu.Positioner>
@@ -438,7 +424,27 @@ export default function App() {
 									<p>{tr("从本地打开项目，或用 One CLI 创建新项目。")}</p>
 								</>
 							)}
-							{mayAdd && <div className="actions">{projectButtons}</div>}
+							{mayAdd && (
+								<div className="actions" role="group" aria-label={tr("添加项目")}>
+									<button
+										className="primary"
+										aria-label={newProjectLabel}
+										onClick={() => show("create")}
+									>
+										<Icon name="plus" />
+										{newProjectLabel}
+									</button>
+									<Button
+										className="secondary"
+										aria-label={openProjectLabel}
+										busy={pick.isPending}
+										onClick={openProject}
+									>
+										<Icon name="folder" />
+										{openProjectLabel}
+									</Button>
+								</div>
+							)}
 							{settingsButton}
 						</div>
 					</section>

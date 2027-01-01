@@ -549,7 +549,7 @@ async function pairFromCamera(exchange, lanAddress) {
       (node) =>
         node.includes('package="' + pkg + '"') &&
         node.includes('="' + xmlLabel + '"') &&
-        (!clickable || node.includes('clickable="true"')),
+        (!clickable || (node.includes('clickable="true"') && node.includes('enabled="true"'))),
     );
   }
   function permissionButton(id) {
@@ -723,9 +723,11 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const waitingForFolder = () => control("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。");
   async function checkWelcomeFolder(device, root) {
-    await control("打开项目");
     await checkPairingID(device);
     await appText(root);
+    await control("打开项目", true);
+    await control("新建项目", true);
+    console.log("Android confirmed enabled Open and New project buttons for the current shared folder");
   }
   async function checkGrantedFolder(root) {
     await control("已允许运行命令和查看日志");

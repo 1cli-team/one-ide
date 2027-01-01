@@ -396,6 +396,9 @@ h3 {
 	height: var(--space-12);
 }
 .welcome .actions {
+	max-width: 100%;
+	flex-wrap: wrap;
+	justify-content: center;
 	margin-block: var(--space-3);
 }
 .welcome .actions button,

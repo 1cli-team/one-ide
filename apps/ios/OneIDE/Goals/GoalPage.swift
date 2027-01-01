@@ -232,7 +232,10 @@ struct GoalPage: View {
     }
     let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     VStack(spacing: 0) {
-      if thread == nil {
+      // While editing in landscape at accessibility sizes the keyboard leaves only two rows.
+      let editing =
+        showingComments && composing && verticalSize == .compact && typeSize.isAccessibilitySize
+      if thread == nil && !editing {
         goalHeader(visibleCount: visible.count, openCommentsCount: index.open.count)
       }
       ScrollViewReader { proxy in

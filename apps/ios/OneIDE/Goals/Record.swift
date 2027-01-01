@@ -166,7 +166,7 @@ private struct TurnCitation: View {
     }
     .buttonStyle(.plain)
     .sheet(isPresented: $reading) {
-      GoalDetailReader(title: tr("核对评论引用")) {
+      GoalDetailReader(title: tr("核对评论引用"), preserveEndOnUpdate: true) {
         let current = board?.currentTarget(for: quoted)
         let summary = quoted.kind == "summary"
         let title = summary && board?.summaryNeedsReview == true ? tr("上次摘要") : tr("当前值")

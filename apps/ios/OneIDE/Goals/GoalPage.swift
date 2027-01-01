@@ -1187,16 +1187,22 @@ private struct GoalApproval: View {
 
 struct GoalDetailReader<Content: View>: View {
   let title: String
+  var preserveEndOnUpdate = false
   @ViewBuilder let content: () -> Content
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var jump: UnitPoint?
+  private struct Layout: Equatable {
+    let height: CGFloat
+    let jump: UnitPoint?
+  }
+  @State private var layout: Layout?
+  @State private var readingEnd = false
 
   var body: some View {
     ScrollViewReader { proxy in
       VStack(spacing: 0) {
         HStack(spacing: Deernova.space2) {
-          if let jump {
+          if let jump = layout?.jump {
             Button {
               withAnimation(reduceMotion ? nil : .default) {
                 proxy.scrollTo("detail", anchor: jump)
@@ -1228,13 +1234,24 @@ struct GoalDetailReader<Content: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Deernova.pageMargin).textSelection(.enabled)
             .id("detail")
-            .onGeometryChange(for: UnitPoint?.self) { geometry in
-              guard let viewport = geometry.bounds(of: .scrollView),
-                geometry.size.height > viewport.height + 1
-              else { return nil }
-              return viewport.maxY >= geometry.size.height - 1 ? .top : .bottom
-            } action: {
-              jump = $0
+            .onGeometryChange(for: Layout?.self) { geometry in
+              guard let viewport = geometry.bounds(of: .scrollView) else { return nil }
+              let height = geometry.size.height
+              let atEnd = viewport.maxY >= height - 1
+              return Layout(
+                height: height, jump: height > viewport.height + 1 ? (atEnd ? .top : .bottom) : nil)
+            } action: { next in
+              guard let next else { return }
+              let grew = next.height > (layout?.height ?? next.height) + 1
+              layout = next
+              // The current measurement precedes the original quote. Remember the
+              // reader's edge even when a shorter measurement briefly fits on screen.
+              guard preserveEndOnUpdate, let jump = next.jump else { return }
+              if readingEnd && grew && jump == .bottom {
+                proxy.scrollTo("detail", anchor: .bottom)
+              } else {
+                readingEnd = jump == .top
+              }
             }
         }
       }

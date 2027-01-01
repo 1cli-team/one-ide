@@ -1,3 +1,4 @@
+import { ApiError } from "../apiError";
 import { tr } from "../i18n";
 import { streamForm } from "../uploads";
 
@@ -127,10 +128,15 @@ export async function phoneRequest(path: string, body?: unknown, signal?: AbortS
 		signal,
 	);
 	// The native connection also signals revocation for file and attachment streams.
-	if (result.status === 401) throw Error(tr("访问已撤销，请移除此电脑并重新配对。"));
+	if (result.status === 401)
+		throw new ApiError(result.status, tr("访问已撤销，请移除此电脑并重新配对。"));
 	if (result.status === 403)
-		throw Error(tr("请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。"));
-	if (result.status === 503) throw Error(tr("电脑暂时无法核对设备授权，请稍后重试。"));
+		throw new ApiError(
+			result.status,
+			tr("请在电脑的「设置 → 手机连接」中检查授权并确认已更新桌面端。"),
+		);
+	if (result.status === 503)
+		throw new ApiError(result.status, tr("电脑暂时无法核对设备授权，请稍后重试。"));
 	return new Response(result.data, {
 		status: result.status,
 		headers: { "Content-Type": "application/json" },

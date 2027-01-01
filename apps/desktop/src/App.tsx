@@ -4,6 +4,7 @@ import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, currentForeground, subscribe, workspaceState } from "./api";
+import { ApiError } from "./apiError";
 import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
 import {
@@ -138,9 +139,12 @@ export default function App() {
 	};
 	// Resuming or switching to a cached project needs a fresh read. Regular
 	// foreground polls can keep the confirmed controls available.
+	const syncError = snapshot.error;
+	const accessUnavailable = phone && syncError instanceof ApiError && syncError.status === 503;
 	let accessIssue: string | undefined;
 	if (phone) {
-		if (snapshot.isError) accessIssue = tr("连接中断，重连后将重新核对目录和命令权限。");
+		if (accessUnavailable) accessIssue = syncError.message;
+		else if (snapshot.isError) accessIssue = tr("连接中断，重连后将重新核对目录和命令权限。");
 		else if (snapshot.data?.foreground !== foreground || !snapshot.isFetchedAfterMount)
 			accessIssue = tr("正在核对目录和命令权限…");
 	}
@@ -182,9 +186,10 @@ export default function App() {
 	// Let a tap join an automatic poll without cancelling it. Only a user
 	// request should put the reconnect control into its busy state.
 	const [retrying, startRetry] = useTransition();
+	const retryStatus = accessUnavailable ? tr("正在重试…") : tr("正在重连电脑");
 	const retryConnection = {
 		busy: retrying,
-		"aria-label": retrying && phone ? tr("正在重连电脑") : undefined,
+		"aria-label": retrying && phone ? retryStatus : undefined,
 		onClick: () =>
 			startRetry(async () => {
 				await snapshot.refetch({ cancelRefetch: false });
@@ -192,7 +197,7 @@ export default function App() {
 	};
 	const reconnect = (
 		<Button className="secondary" {...retryConnection}>
-			{tr("重试连接")}
+			{accessUnavailable ? tr("立即重试") : tr("重试连接")}
 		</Button>
 	);
 	if (!d)
@@ -589,7 +594,11 @@ export default function App() {
 				)}
 				<Reveal open={snapshot.isError && !retryInProjects} className="offlineLayer">
 					<Button className="offline" {...retryConnection}>
-						{phone ? tr("连接中断，正在重连…") : tr("本地服务连接中断，重试")}
+						{accessUnavailable
+							? tr("暂时无法核对授权，重试")
+							: phone
+								? tr("连接中断，正在重连…")
+								: tr("本地服务连接中断，重试")}
 					</Button>
 				</Reveal>
 			</main>

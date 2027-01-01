@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { QueryClient } from "@tanstack/react-query";
+import { ApiError } from "./apiError";
 import { phone, phoneProjectFile, phoneRequest } from "./phone/bridge";
 import { attachmentForm, legacySubmission, type Upload } from "./uploads";
 
@@ -206,15 +207,6 @@ async function request(path: string, body?: unknown, signal?: AbortSignal) {
 		signal,
 	});
 }
-export class ApiError extends Error {
-	readonly status: number;
-
-	constructor(status: number, message: string) {
-		super(message);
-		this.status = status;
-	}
-}
-
 export async function api<T = { id: string }>(
 	path: string,
 	body?: unknown,

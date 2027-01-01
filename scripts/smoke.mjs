@@ -1102,21 +1102,26 @@ async function pairFromCamera(exchange, lanAddress) {
     pkg = previewId;
     // Make only this temporary device's permission unreadable. The desktop
     // must withhold access without telling the preview to discard its pairing.
-    const store = new DatabaseSync(join(home, "one-ide.db"));
-    try {
-      const changed = store.prepare("UPDATE mobile_devices SET commands=2 WHERE id=? AND commands=1");
-      assert.equal(changed.run(preview.id).changes, 1);
-    } finally {
-      store.close();
+    async function withUnavailableAccess(device, restore, check) {
+      const store = new DatabaseSync(join(home, "one-ide.db"));
+      try {
+        const changed = store.prepare("UPDATE mobile_devices SET commands=2 WHERE id=? AND commands=1");
+        assert.equal(changed.run(device.id).changes, 1);
+      } finally {
+        store.close();
+      }
+      try {
+        await check();
+      } finally {
+        await request("/mobile/access", { id: device.id, ...restore });
+      }
     }
-    try {
+    await withUnavailableAccess(preview, { commands: true }, async () => {
       start();
       await control("电脑暂时无法核对设备授权，请稍后重试。");
       await checkSavedComputer(preview, address);
-      await control("重试连接");
-    } finally {
-      await request("/mobile/access", { id: preview.id, commands: true });
-    }
+      await control("立即重试");
+    });
     await checkWelcomeFolder(preview, nextRoot);
     await openPhoneAccess(preview);
     await checkGrantedFolder(nextRoot);
@@ -1244,25 +1249,38 @@ async function pairFromCamera(exchange, lanAddress) {
     const shareHint = english.messages["要添加项目，请在电脑的「设置 → 手机连接」中共享目录。"];
     const addProject = english.messages["添加项目"];
     const reconnect = english.messages["重试连接"];
+    const unavailableAccess = english.messages["电脑暂时无法核对设备授权，请稍后重试。"];
     const revokedNotice = english.messages["访问已撤销，请移除此电脑并重新配对。"];
     const projectAccessPending = (tree, device, notice) =>
       tree.includes(pairingLabel(device)) &&
       tree.includes(notice) &&
       !tree.includes(shareHint) &&
       !tree.includes('="' + addProject + '"');
-    const projectRetry = (device, busy = false) =>
-      waitForControl(
-        busy ? "manual retry waiting for the desktop" : "offline project list with pairing ID and inline retry",
+    function projectRetry(device, notice = offlineAccess, busy = false) {
+      const unavailable = notice === unavailableAccess;
+      const action = unavailable ? english.messages["立即重试"] : reconnect;
+      const pending = english.messages[unavailable ? "正在重试…" : "正在重连电脑"];
+      return waitForControl(
+        busy ? "manual retry waiting for the desktop" : action,
         (node, tree) =>
           node.includes('package="' + pkg + '"') &&
-          node.includes('="' + (busy ? english.messages["正在重连电脑"] : reconnect) + '"') &&
+          node.includes('="' + (busy ? pending : action) + '"') &&
           node.includes('enabled="' + !busy + '"') &&
           (busy || node.includes('clickable="true"')) &&
-          projectAccessPending(tree, device, offlineAccess) &&
+          projectAccessPending(tree, device, notice) &&
+          !tree.includes(unavailable ? offlineAccess : unavailableAccess) &&
           !tree.includes(english.messages["连接中断，正在重连…"]) &&
+          !tree.includes(english.messages["暂时无法核对授权，重试"]) &&
           !tree.includes(revokedNotice),
         { stable: !busy },
       );
+    }
+    async function retryFromProjects(device, point, notice) {
+      await delayDesktop(async () => {
+        tap(point);
+        await projectRetry(device, notice, true);
+      });
+    }
     const availableAddProject = () =>
       waitForControl(
         "Add project restored in place without the sharing prompt",
@@ -1272,6 +1290,8 @@ async function pairFromCamera(exchange, lanAddress) {
           node.includes('clickable="true"') &&
           !tree.includes(shareHint) &&
           !tree.includes(reconnect) &&
+          !tree.includes(unavailableAccess) &&
+          !tree.includes(english.messages["立即重试"]) &&
           !tree.includes(offlineAccess),
         { stable: true },
       );
@@ -1747,6 +1767,21 @@ async function pairFromCamera(exchange, lanAddress) {
       assert.equal(current.commands, Number(change.commands ?? true));
       assert.ok(active.some((d) => d.id === replacement.id && !d.root && d.commands === 0));
     }
+    async function checkChangedAccess(device, currentRoot, previousRoot) {
+      await openPhoneAccess(device);
+      await waitForControl(
+        "updated share with command access disabled",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + english.messages["未授权运行命令和查看日志"] + '"') &&
+          tree.includes(currentRoot) &&
+          !tree.includes(previousRoot) &&
+          !tree.includes(unavailableAccess) &&
+          !tree.includes(reconnect),
+      );
+      back();
+      tap(await control("展开项目列表", true));
+    }
 
     // Removing just the share preserves the pairing, open projects and command access.
     const unshared = await pairPreviewInBackground();
@@ -1804,11 +1839,23 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(readFileSync(join(existingPath, previewName), "utf8"), existingText);
     console.log("Android automatically restored Add project, opened the existing folder and verified its file and path");
 
-    // Revoke the active phone while the expanded list is offline. Hold the
-    // response so an automatic poll alone cannot satisfy the manual check.
+    // Keep the drawer open through a failed manual retry. Once the desktop
+    // can check access again, the same pairing must see the changed grants.
     back();
     tap(await control("展开项目列表", true));
     await availableAddProject();
+    await withUnavailableAccess(unshared, { root: nextRoot, commands: false }, async () => {
+      const point = await projectRetry(unshared, unavailableAccess);
+      await retryFromProjects(unshared, point, unavailableAccess);
+      await projectRetry(unshared, unavailableAccess);
+      console.log("Android kept the same ID and re-enabled Retry now after a manual project list retry returned 503");
+    });
+    await availableAddProject();
+    await checkChangedAccess(unshared, nextRoot, restoredShare);
+    console.log("Android automatically restored Add project with the updated share and commands off after 503");
+    await availableAddProject();
+
+    // Revoke the active phone while the expanded list is offline.
     await request("/mobile/stop", {});
     const retryPoint = await projectRetry(unshared);
     await request("/mobile/revoke", { id: unshared.id });
@@ -1817,10 +1864,7 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.ok(!stopped.running);
     assert.deepEqual(stopped.devices.map((d) => d.id), [replacement.id]);
     await request("/mobile/start", { path: address });
-    await delayDesktop(async () => {
-      tap(retryPoint);
-      await projectRetry(unshared, true);
-    });
+    await retryFromProjects(unshared, retryPoint, offlineAccess);
     console.log("Android manual retry kept the pairing ID and hid Add project while waiting for the desktop");
     await checkRevokedPreview(unshared);
     console.log("Android left the project list after offline revocation and kept the same-name debug pairing unprivileged");
@@ -1850,19 +1894,8 @@ async function pairFromCamera(exchange, lanAddress) {
     const latestFolder = "自动重连 + #3";
     mkdirSync(join(root, latestFolder));
     await reconnectWithAccess(reader, { root, commands: false });
-    await openPhoneAccess(reader);
-    await waitForControl(
-      "updated share with command access disabled",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + english.messages["未授权运行命令和查看日志"] + '"') &&
-        tree.includes(root) &&
-        !tree.includes(nextRoot) &&
-        !tree.includes(reconnect),
-    );
+    await checkChangedAccess(reader, root, nextRoot);
     console.log("Android automatically reconnected with the same ID, updated folder and commands off");
-    back();
-    tap(await control("展开项目列表", true));
     tap(await control("添加项目", true));
     tap(await control("打开项目"));
     tap(await workspace(latestFolder));

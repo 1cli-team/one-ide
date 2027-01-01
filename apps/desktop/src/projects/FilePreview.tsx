@@ -4,13 +4,13 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
 	api,
-	ApiError,
 	fetchProjectFileBlob,
 	projectFileMediaUrl,
 	type GoalArtifact,
 	type Project,
 	type ProjectFileMeta,
 } from "../api";
+import { ApiError } from "../apiError";
 import { tr } from "../i18n";
 import { phone, send } from "../phone/bridge";
 import { PhoneAccessIssue } from "../phone/Session";

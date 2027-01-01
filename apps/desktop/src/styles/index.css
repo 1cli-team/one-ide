@@ -1470,6 +1470,12 @@ header small {
 	width: var(--hit-min);
 	padding: 0;
 }
+.okrDecisionCount {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+}
+.okrDecisionCount,
 .okrDiscuss.linked {
 	padding: 0 var(--gap-inline);
 	gap: var(--space-1);

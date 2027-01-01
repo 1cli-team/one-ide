@@ -610,6 +610,8 @@ struct OKRBoard: View {
   @ViewBuilder private func decisionRow(_ target: OKRTarget, count: Int) -> some View {
     let draft = !goal.isArchived && hasDraft(target)
     let isDecisionOpen = decisionExpanded ?? (count > 0 || draft)
+    let showCount = count > 0 && !goal.isArchived && !isDecisionOpen
+    let compact = showCount && typeSize.isAccessibilitySize
     if target.text.isEmpty {
       let layout =
         typeSize.isAccessibilitySize
@@ -625,23 +627,41 @@ struct OKRBoard: View {
         Button {
           setDecisionExpanded(!isDecisionOpen)
         } label: {
-          HStack(spacing: 6) {
+          let heading = HStack(spacing: 6) {
             Image(systemName: isDecisionOpen ? "chevron.down" : "chevron.right")
               .font(.caption2)
             Text(tr("取舍")).font(.caption)
-            if !isDecisionOpen {
-              Text(target.text)
-                .font(.caption)
-                .lineLimit(1)
-                .layoutPriority(-1)
-            }
-            Spacer(minLength: 0)
-            if count > 0 && !goal.isArchived && !isDecisionOpen {
-              threadCountBadge(count)
+              .accessibilityLabel(compact ? tr("取舍") + " " + target.text : tr("取舍"))
+          }
+          Group {
+            if compact {
+              ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                  heading
+                  Spacer(minLength: 0)
+                  threadCountBadge(count)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                  heading
+                  threadCountBadge(count)
+                }
+              }
+            } else {
+              HStack(spacing: 6) {
+                heading
+                if !isDecisionOpen {
+                  Text(target.text)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+                }
+                Spacer(minLength: 0)
+                if showCount { threadCountBadge(count) }
+              }
             }
           }
           .foregroundStyle(.inkTertiary)
-          .frame(minHeight: 28, alignment: .leading)
+          .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
           .contentShape(.rect)
         }
         .buttonStyle(.plain)

@@ -14,6 +14,9 @@ export function anchorId(target: OkrTarget) {
 function measurement(result: KeyResult) {
 	return result.target ? result.progress + " / " + result.target : result.progress;
 }
+function openThreadCount(count: number) {
+	return count === 1 ? tr("1 条未解决讨论") : tr("%@ 条未解决讨论", count);
+}
 function hasDuplicateName(results: KeyResult[], row: KeyResult) {
 	return results.some((r) => r.key !== row.key && r.description === row.description);
 }
@@ -172,13 +175,12 @@ export function OkrBoard({
 			needsResultKey(board, target) ? target.key + " · " + target.text : target.text,
 		);
 		if (count > 0) {
-			const threads = count === 1 ? tr("1 条未解决讨论") : tr("%@ 条未解决讨论", count);
 			return (
 				<Button
 					type="button"
 					className="okrDiscuss linked"
 					tip={label}
-					aria-label={label + " · " + threads}
+					aria-label={label + " · " + openThreadCount(count)}
 					onClick={open}
 				>
 					<Icon name="comment" />
@@ -210,10 +212,9 @@ export function OkrBoard({
 	const showProgress =
 		!!progressTarget && (keepSlot(progressTarget) || (!showNextFocus && !showDecision));
 	const decisionId = decisionTarget ? anchorId(decisionTarget) : "";
+	const decisionCount = commentCounts.get(decisionId) ?? 0;
 	const isDecisionExpanded =
-		decisionOpen ??
-		((commentCounts.get(decisionId) ?? 0) > 0 ||
-			(goal.status !== "archived" && hasDraft(decisionId)));
+		decisionOpen ?? (decisionCount > 0 || (goal.status !== "archived" && hasDraft(decisionId)));
 
 	return (
 		<section className="okrBoard" aria-label={tr("当前现状")}>
@@ -311,6 +312,16 @@ export function OkrBoard({
 											<span className="okrInlineLabel">{tr(conclusions.decision)}</span>
 											{!isDecisionExpanded && (
 												<span className="okrDecisionPreview">{summary.decision}</span>
+											)}
+											{!isDecisionExpanded && decisionCount > 0 && goal.status !== "archived" && (
+												<span
+													className="okrDecisionCount"
+													role="img"
+													aria-label={openThreadCount(decisionCount)}
+												>
+													<Icon name="comment" />
+													{decisionCount}
+												</span>
 											)}
 										</button>
 									) : (

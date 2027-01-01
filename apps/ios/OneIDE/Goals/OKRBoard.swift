@@ -40,6 +40,7 @@ struct OKRBoard: View {
   let openSource: (String, String?) -> Void
   let comment: (OKRTarget) -> Void
 
+  @State private var openingResult: String?
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.verticalSizeClass) private var verticalSize
   private var compactLargeText: Bool { typeSize.isAccessibilitySize && verticalSize == .compact }
@@ -334,18 +335,24 @@ struct OKRBoard: View {
         let shown = row.intersection(viewport).height
         let height = min(row.height, viewport.height)
         let position = Position(width: viewport.width, visible: shown >= height / 2, row: row)
-        Color.clear.onChange(of: position) { old, new in
-          guard readingAnchor == id else { return }
-          let moved = abs(old.row.minY - new.row.minY) > 1 || abs(old.row.height - new.row.height) > 1
-          if !old.visible {
-            // A later refresh can bring a scrolled-away row back into view.
-            if moved { readingAnchor = nil }
-          } else if old.width != new.width || (moved && shown + 1 < height) {
-            restore(id)
-          } else if !new.visible {
-            readingAnchor = nil
+        Color.clear
+          .onChange(of: openingResult) { previous, current in
+            // The status anchor is only laid out after the disclosure opens.
+            guard previous == id, current == nil, readingAnchor == id else { return }
+            if shown + 1 < height { restore(id) }
           }
-        }
+          .onChange(of: position) { old, new in
+            guard readingAnchor == id else { return }
+            let moved = abs(old.row.minY - new.row.minY) > 1 || abs(old.row.height - new.row.height) > 1
+            if !old.visible {
+              // A later refresh can bring a scrolled-away row back into view.
+              if moved { readingAnchor = nil }
+            } else if old.width != new.width || (moved && shown + 1 < height) {
+              restore(id)
+            } else if !new.visible {
+              readingAnchor = nil
+            }
+          }
       }
     }.allowsHitTesting(false)
   }
@@ -445,9 +452,7 @@ struct OKRBoard: View {
     return VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: Deernova.space2) {
         Button {
-          // Follow the opened result through reflow just as for a quoted result.
-          readingAnchor = expanded ? nil : target.id
-          toggle(result.key)
+          toggle(result)
         } label: {
           HStack(alignment: .top, spacing: Deernova.space2) {
             resultGlyph(result.status)
@@ -593,18 +598,19 @@ struct OKRBoard: View {
     }
   }
 
-  private func toggle(_ key: String) {
-    let apply = {
-      if expandedKeys.contains(key) {
-        expandedKeys.remove(key)
+  private func toggle(_ result: GoalOKR.Result) {
+    let id = result.commentTarget.id
+    let opening = !expandedKeys.contains(result.key)
+    readingAnchor = opening ? id : nil
+    openingResult = readingAnchor
+    withAnimation(reduceMotion ? nil : .easeOut(duration: Deernova.durationBase)) {
+      if opening {
+        expandedKeys.insert(result.key)
       } else {
-        expandedKeys.insert(key)
+        expandedKeys.remove(result.key)
       }
-    }
-    if reduceMotion {
-      apply()
-    } else {
-      withAnimation(.easeOut(duration: Deernova.durationBase), apply)
+    } completion: {
+      if openingResult == id { openingResult = nil }
     }
   }
 

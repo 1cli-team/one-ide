@@ -238,6 +238,33 @@ function ConnectionForm({
 	);
 }
 
+type DeviceConfirmation = "enable" | "restore" | "revoke";
+
+function deviceConfirmation(action: DeviceConfirmation) {
+	switch (action) {
+		case "enable":
+			return {
+				title: tr("允许运行命令和查看日志？"),
+				detail: tr("以当前电脑用户身份运行所有已打开项目的命令。"),
+				submit: tr("允许命令访问"),
+			};
+		case "restore":
+			return {
+				title: tr("恢复这台手机的工作区访问？"),
+				detail: tr(
+					"这台手机将能再次查看全部项目、执行目标和批准 Agent 请求。命令和日志访问将关闭。",
+				),
+				submit: tr("确认恢复访问"),
+			};
+		case "revoke":
+			return {
+				title: tr("撤销这台手机的访问权限？"),
+				detail: tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。"),
+				submit: tr("确认撤销"),
+			};
+	}
+}
+
 function PairedDevice({
 	device,
 	refresh,
@@ -251,10 +278,12 @@ function PairedDevice({
 	const commandsKnown = commands === 0 || commands === 1;
 	const identity = "device-" + id;
 	const label = pairingRef ? name + " (" + tr("配对编号 %@", pairingRef) + ")" : name;
-	const [confirm, setConfirm] = useState<"enable" | "revoke">();
+	const [confirm, setConfirm] = useState<DeviceConfirmation>();
+	const stale =
+		(confirm === "enable" && commands !== 0) || (confirm === "restore" && commandsKnown);
 	useEffect(() => {
-		if (confirm === "enable" && commands !== 0) setConfirm(undefined);
-	}, [commands, confirm]);
+		if (stale) setConfirm(undefined);
+	}, [stale]);
 	const access = useMutation({
 		mutationFn: async (action: "folder" | "clear" | "enable" | "disable" | "revoke") => {
 			if (action === "revoke") return api("/mobile/revoke", { id });
@@ -273,7 +302,7 @@ function PairedDevice({
 		onSuccess: refresh,
 	});
 	const busy = access.isPending;
-	const revoke = confirm === "revoke";
+	const dialog = confirm && !stale ? deviceConfirmation(confirm) : undefined;
 	return (
 		<div className="pairedDevice" role="group" aria-labelledby={identity}>
 			<div className="line">
@@ -335,47 +364,53 @@ function PairedDevice({
 					<button
 						type="button"
 						className="secondary"
-						aria-label={tr("关闭 %@ 的命令权限", label)}
+						aria-label={tr("恢复 %@ 的工作区访问", label)}
 						disabled={busy}
-						onClick={() => access.mutate("disable")}
+						onClick={() => setConfirm("restore")}
 					>
-						{tr("关闭命令权限")}
+						{tr("恢复工作区访问")}
 					</button>
 				)}
 			</div>
 			<small>
 				{commandsKnown
 					? tr("以当前电脑用户身份运行所有已打开项目的命令。")
-					: tr("关闭命令权限可保留配对和共享目录。若要停止此设备访问，请撤销访问。")}
+					: tr("恢复访问会关闭命令权限并保留共享目录。若要断开配对，请撤销访问。")}
 			</small>
 			<Problem error={access.error} />
-			{confirm && (revoke || commands === 0) && (
-				<Sheet
-					title={revoke ? tr("撤销这台手机的访问权限？") : tr("允许运行命令和查看日志？")}
-					close={() => setConfirm(undefined)}
-				>
+			{confirm && dialog && (
+				<Sheet title={dialog.title} close={() => setConfirm(undefined)}>
 					<p>
 						<strong>
 							<bdi>{name}</bdi>
 						</strong>
 					</p>
 					{pairingRef && <p>{tr("请核对手机上的配对编号 %@", pairingRef)}</p>}
-					<p>
-						{revoke
-							? tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。")
-							: tr("以当前电脑用户身份运行所有已打开项目的命令。")}
-					</p>
+					<p>{dialog.detail}</p>
+					{confirm === "restore" && (
+						<p>
+							{root && (
+								<small>
+									{tr("可打开和新建项目的目录")}
+									<br />
+								</small>
+							)}
+							<bdi className="deviceFolder" dir="ltr">
+								{root || tr("未授权项目目录")}
+							</bdi>
+						</p>
+					)}
 					<footer>
 						<button onClick={() => setConfirm(undefined)}>{tr("取消")}</button>
 						<Button
-							className={revoke ? "danger" : "primary"}
+							className={confirm === "revoke" ? "danger" : "primary"}
 							busy={busy}
 							onClick={() => {
-								access.mutate(confirm);
+								access.mutate(confirm === "restore" ? "disable" : confirm);
 								setConfirm(undefined);
 							}}
 						>
-							{revoke ? tr("确认撤销") : tr("允许命令访问")}
+							{dialog.submit}
 						</Button>
 					</footer>
 				</Sheet>

@@ -196,13 +196,18 @@ function prepareAndroid() {
         out.println("decoded");
         if (!"away".equals(in.readLine())) throw new EOFException("Expected another settings tab");
         var saved = Desktop.pair(code, "Android");
-        try (var phone = new Desktop(saved)) {
+        var notifications = new java.util.concurrent.atomic.AtomicInteger();
+        try (var phone = new Desktop(saved, source -> notifications.incrementAndGet())) {
           out.println(newPhoneID(phone, saved));
+          if (!"cancelled".equals(in.readLine())) throw new EOFException("Expected Windows cancellation");
+          if (phone.request("/state", null).getInt("status") != 503 || notifications.get() != 0)
+            throw new AssertionError("Cancellation changed the restricted phone's pairing");
+          out.println("restricted");
           if (!"revoke".equals(in.readLine())) throw new EOFException("Expected Windows revocation");
           for (int i = 0; i < 40; i++) {
             int status = phone.request("/state", null).getInt("status");
-            if (status == 401) return;
-            if (status != 200) throw new AssertionError("Unexpected phone status " + status);
+            if (status == 401 && notifications.get() == 1) return;
+            if (status != 503) throw new AssertionError("Unexpected phone status " + status);
             Thread.sleep(250);
           }
           throw new AssertionError("Phone paired on another tab still had access");
@@ -1983,7 +1988,7 @@ async function pairFromCamera(exchange, lanAddress) {
 
 // Reopen the paired workspace in the actual NSIS app. Use Windows UI Automation
 // so WebView2 doesn't need a debug port or access to the service's startup pipe.
-async function openPhoneSettings(device, secondRoot, port, existing, created) {
+async function openPhoneSettings(device, secondRoot, port, existing, created, androidRequest) {
   const script = `
     using namespace System.Windows.Automation
     $ErrorActionPreference = 'Stop'
@@ -2096,9 +2101,7 @@ async function openPhoneSettings(device, secondRoot, port, existing, created) {
       }
       $null = Wait-Control "Check pairing ID $first on the phone"
       (Wait-Control 'Allow commands').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      (Wait-Control "Revoke access for Android (Pairing ID $first)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
-      $null = Wait-Control "Check pairing ID $first on the phone"
-      (Wait-Control 'Cancel').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      Revoke-Phone $first -cancel
     }
     function Open-Preview {
       $script:app = Start-Process -FilePath (Join-Path $env:ONE_IDE_SMOKE_INSTALL_DIR 'one-ide-preview.exe') -PassThru
@@ -2239,10 +2242,11 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       } while ($reply -eq 'recapture')
       return $reply
     }
-    function Revoke-Phone([string]$id) {
+    function Revoke-Phone([string]$id, [switch]$cancel) {
       (Wait-Control "Revoke access for Android (Pairing ID $id)").GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control "Check pairing ID $id on the phone"
-      (Wait-Control 'Confirm revocation').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      $action = if ($cancel) { 'Cancel' } else { 'Confirm revocation' }
+      (Wait-Control $action -button).GetCurrentPattern([InvokePattern]::Pattern).Invoke()
     }
     function Pair-WhileAway($phone, [string]$previous) {
       (Wait-Control 'Pair phone').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -2258,6 +2262,15 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $null = Wait-Control "Choose folder for Android (Pairing ID $id)"
       $null = Wait-Control $firstRoot
       Write-Output 'Windows returned from Local agents with the new Android ID, no inherited grants and no copy action for the used code'
+      [Console]::WriteLine("restrict $id")
+      if ([Console]::ReadLine() -ne 'restricted') { throw 'Missing temporary permission change' }
+      $restore = "Restore workspace access for Android (Pairing ID $id)"
+      $null = Wait-Control $restore -button
+      Revoke-Phone $id -cancel
+      $null = Wait-Control $restore -button
+      $phone.StandardInput.WriteLine('cancelled')
+      if ((Read-PhoneReply $phone) -ne 'restricted') { throw 'Cancellation changed phone access' }
+      Write-Output 'Windows cancelled revocation for the restricted phone and Android still received 503 without a revocation notification'
       Revoke-Phone $id
       $phone.StandardInput.WriteLine('revoke')
       if ((Read-PhoneReply $phone) -ne 'retained') { throw 'Expected independent revocation' }
@@ -2397,12 +2410,20 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       $null = Wait-Control "Pairing ID $first"
       $null = Wait-Control $firstRoot
       $label = "Android (Pairing ID $first)"
-      $reset = Wait-Control "Turn off command access for $label" -button
+      $restore = "Restore workspace access for $label"
+      $null = Wait-Control $restore -button
       if (Wait-Control "Command access for $label" -probe) { throw 'Unreadable permission exposed a switch' }
-      $reset.GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      foreach ($choice in @('Cancel', 'Confirm restoration')) {
+        (Wait-Control $restore -button).GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+        $null = Wait-Control "Check pairing ID $first on the phone"
+        $null = Wait-Control $firstRoot
+        (Wait-Control $choice -button).GetCurrentPattern([InvokePattern]::Pattern).Invoke()
+      }
       $null = Wait-Control "Command access for $label"
       $null = Wait-Control $firstRoot
-      Write-Output 'Windows replaced an unreadable command grant with an explicit reset and preserved the paired folder'
+      [Console]::WriteLine('verify-restoration')
+      $port = [Console]::ReadLine()
+      if (!$port) { throw 'Missing restoration check' }
       $loopback = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
         Where-Object { $_.NetworkInterfaceType -eq 'Loopback' } | Select-Object -First 1
       if (!$loopback.Name) { throw 'Missing Windows loopback adapter name' }
@@ -2414,7 +2435,7 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       Set-Clipboard -Value ' '
       (Wait-Control 'Generate new pairing code').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Scan with One IDE on your phone'
-      Scan-Invitation ([Console]::ReadLine())
+      Scan-Invitation $port
       (Wait-Control 'Turn off').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
       $null = Wait-Control 'Turn on'
       (Wait-Control 'Connection options').GetCurrentPattern([InvokePattern]::Pattern).Invoke()
@@ -2454,13 +2475,44 @@ public static extern bool PostMessageW(IntPtr dialog, uint message, IntPtr comma
       ...desktopEnv,
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--force-renderer-accessibility --lang=en-US",
     },
-    stdio: ["pipe", "inherit", "inherit"],
+    stdio: ["pipe", "pipe", "inherit"],
     timeout: 150_000 + 120_000, // Include the real two-minute pairing countdown.
   });
   const exited = once(desktopUI, "close");
-  desktopUI.stdin.end(
-    [hostedVersion(), device.pairingRef, device.root, port, secondRoot, existing, created, ""].join("\n"),
-  );
+  desktopUI.stdin.write([hostedVersion(), device.pairingRef, device.root, ""].join("\n"));
+  // Synchronize with the actual dialogs, without reading WebView2 state or
+  // passing the paired client's credentials to the UI automation process.
+  try {
+    for await (const line of createInterface({ input: desktopUI.stdout })) {
+      if (line === "verify-restoration") {
+        const response = await androidRequest("/state");
+        assert.equal(response.status, 200);
+        const access = JSON.parse(response.data).mobile;
+        assert.equal(access.pairingRef, device.pairingRef);
+        assert.equal(access.root, device.root.split(sep).join("/"));
+        assert.equal(access.commands, false);
+        console.log("Windows restored the original Android ID and folder with commands off after cancellation and confirmation");
+        desktopUI.stdin.write(port + "\n");
+      } else if (line.startsWith("restrict ")) {
+        const ref = line.slice("restrict ".length);
+        assert.match(ref, /^[A-Z2-7]{8}$/);
+        assert.notEqual(ref, device.pairingRef);
+        const store = new DatabaseSync(join(home, "one-ide.db"), { readOnly: true });
+        try {
+          const rows = store.prepare("SELECT id FROM mobile_devices WHERE substr(id,1,8)=?").all(ref);
+          assert.equal(rows.length, 1);
+          makeCommandAccessUnreadable(rows[0].id, 0);
+        } finally {
+          store.close();
+        }
+        desktopUI.stdin.end(["restricted", secondRoot, existing, created, ""].join("\n"));
+      } else {
+        console.log(line);
+      }
+    }
+  } finally {
+    if (!desktopUI.stdin.writableEnded) desktopUI.stdin.end();
+  }
   assert.equal((await exited)[0], 0, "Windows phone settings failed");
   console.log(
     "Windows WebView2 showed the pairing countdown, copied, replaced and cancelled an invitation",
@@ -2738,7 +2790,7 @@ try {
     await stopServer();
     const secondRoot = prepareFolder("B");
     const created = join(secondRoot, "Project B", "Phone files", "phoneDraft");
-    await openPhoneSettings(first, secondRoot, port, existing, created);
+    await openPhoneSettings(first, secondRoot, port, existing, created, androidRequest);
     await boot();
     await checkPhoneProject(created, existing);
     assert.equal((await request("/mobile")).devices.length, 2);

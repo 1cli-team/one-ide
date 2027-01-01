@@ -46,8 +46,10 @@ private enum TurnSection: Hashable { case body, tools, comments }
 
 private struct DayGroup: Identifiable {
   let id: String
+  // A manual choice belongs to the displayed date, even when local midnight shifts.
+  let localDate: DateComponents
   let label: String
-  let turns: [ExecutionTurn]
+  var turns: [ExecutionTurn]
 
   static func key(for date: Date, in calendar: Calendar) -> String {
     String(Int(calendar.startOfDay(for: date).timeIntervalSince1970))
@@ -72,7 +74,7 @@ struct GoalPage: View {
   @Environment(\.verticalSizeClass) private var verticalSize
   @State private var turnSection: TurnSection
   @State private var showCommentTurns = false
-  @State private var dayExpansion: [String: Bool] = [:]
+  @State private var dayExpansion: [DateComponents: Bool] = [:]
   @State private var readingDays: Set<String> = []
   @State private var decisionExpanded: Bool?
   @State private var infoOverride: Bool?
@@ -209,18 +211,19 @@ struct GoalPage: View {
       $0.timestamp != $1.timestamp ? $0.timestamp > $1.timestamp : $0.turn > $1.turn
     }
     var order: [String] = []
-    var labels: [String: String] = [:]
-    var buckets: [String: [ExecutionTurn]] = [:]
+    var groups: [String: DayGroup] = [:]
     for turn in sorted {
       let date = Date(timeIntervalSince1970: turn.timestamp)
       let key = DayGroup.key(for: date, in: calendar)
-      if buckets[key] == nil {
+      if groups[key] == nil {
         order.append(key)
-        labels[key] = formatDayHeading(date, today: today)
+        groups[key] = DayGroup(
+          id: key, localDate: calendar.dateComponents([.era, .year, .month, .day], from: date),
+          label: formatDayHeading(date, today: today), turns: [])
       }
-      buckets[key, default: []].append(turn)
+      groups[key]?.turns.append(turn)
     }
-    return order.map { DayGroup(id: $0, label: labels[$0] ?? "", turns: buckets[$0] ?? []) }
+    return order.compactMap { groups[$0] }
   }
 
   var body: some View {
@@ -886,10 +889,10 @@ struct GoalPage: View {
       ForEach(groups) { group in
         let latest = groups.first?.id == group.id
         // Revealing a moved turn must not overwrite the reader's saved choice.
-        let expanded = readingDays.contains(group.id) || (dayExpansion[group.id] ?? latest)
+        let expanded = readingDays.contains(group.id) || (dayExpansion[group.localDate] ?? latest)
         Button {
           readingDays.remove(group.id)
-          dayExpansion[group.id] = !expanded
+          dayExpansion[group.localDate] = !expanded
         } label: {
           HStack(spacing: Deernova.space2) {
             Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption2)

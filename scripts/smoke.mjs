@@ -1221,6 +1221,20 @@ async function pairFromCamera(exchange, lanAddress) {
       );
     }
     await request("/projects/open", { path: other });
+    const shareHint = english.messages["要添加项目，请在电脑的「设置 → 手机连接」中共享目录。"];
+    const addProject = english.messages["添加项目"];
+    async function checkUnsharedProjects(device) {
+      const id = pairingLabel(device);
+      await waitForControl(
+        "folder sharing guidance for the paired phone without Add project",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes(shareHint) &&
+          tree.includes(id) &&
+          !tree.includes('="' + addProject + '"'),
+        { stable: true },
+      );
+    }
     const projectRow = (path) =>
       waitForControl(
         "project with matching name and path",
@@ -1286,7 +1300,14 @@ async function pairFromCamera(exchange, lanAddress) {
     await delayDesktop(async () => {
       tap(original);
       tap(await control("展开项目列表", true));
-      tap(await control("设置"));
+      tap(await waitForControl(
+        "project list without a cached grant or a premature sharing prompt",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + english.messages["设置"] + '"') &&
+          !tree.includes(shareHint) &&
+          !tree.includes('="' + addProject + '"'),
+      ));
       await checkPendingAccess(root, { checking: true });
     });
     await checkPairingID(preview);
@@ -1647,6 +1668,62 @@ async function pairFromCamera(exchange, lanAddress) {
       console.log("Android retained the withdrawn pairing ID offline and returned to scanning after removal");
     }
 
+    // The phone is already paired but has never fetched a workspace. Apply
+    // the change before restarting the listener, then wait for automatic recovery.
+    async function reconnectWithAccess(device, change) {
+      await request("/mobile/access", { id: device.id, root: nextRoot, commands: true });
+      await waitForHome();
+      await request("/mobile/stop", {});
+      const stopped = await request("/mobile");
+      const priorGrant = stopped.devices.find((d) => d.id === device.id);
+      assert.ok(!stopped.running && priorGrant?.root === nextRoot && priorGrant.commands === 1);
+      await checkFirstOfflineReturn(device);
+      await request("/mobile/access", { id: device.id, ...change });
+      await request("/mobile/start", { path: address });
+      tap(await control("展开项目列表", true));
+      const active = (await request("/mobile")).devices;
+      const current = active.find((d) => d.id === device.id);
+      assert.equal(active.length, 2);
+      assert.equal(current?.root, change.root);
+      assert.equal(current.commands, Number(change.commands ?? true));
+      assert.ok(active.some((d) => d.id === replacement.id && !d.root && d.commands === 0));
+    }
+
+    // Removing just the share preserves the pairing, open projects and command access.
+    const unshared = await pairPreviewInBackground();
+    await reconnectWithAccess(unshared, { root: "" });
+    await checkUnsharedProjects(unshared);
+    await projectRow(other);
+    await openPhoneAccess(unshared);
+    await waitForControl(
+      "no shared folder with command access retained",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + english.messages["未授权项目目录"] + '"') &&
+        tree.includes(english.messages["已允许运行命令和查看日志"]) &&
+        !tree.includes(nextRoot),
+    );
+    console.log("Android kept the same ID, open projects and commands after folder removal before first reconnect");
+    back();
+    tap(await control("展开项目列表", true));
+    await checkUnsharedProjects(unshared);
+    await request("/mobile/access", { id: unshared.id, root });
+    await waitForControl(
+      "Add project restored in place without the sharing prompt",
+      (node, tree) =>
+        node.includes('package="' + pkg + '"') &&
+        node.includes('="' + addProject + '"') &&
+        node.includes('clickable="true"') &&
+        !tree.includes(shareHint),
+    );
+    console.log("Android replaced the pairing ID and folder guidance with Add project after sharing resumed");
+    await request("/mobile/revoke", { id: unshared.id });
+    revokedRefs.add(unshared.pairingRef);
+    await control("访问已撤销，请移除此电脑并重新配对。");
+    await checkSavedComputer(unshared, address);
+    assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+    await removeRevokedComputer();
+
     const issued = Math.floor(Date.now() / 1000);
     const expiring = await request("/mobile/invite", {});
     assert.ok(expiring.expires >= issued + 120 && expiring.expires <= Math.floor(Date.now() / 1000) + 120);
@@ -1668,20 +1745,9 @@ async function pairFromCamera(exchange, lanAddress) {
     const reader = await pairPreviewInBackground();
     console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
 
-    // This pairing stays valid. Change both grants while the listener is
-    // stopped, then let the phone reconnect without another scan or tap.
-    await request("/mobile/access", { id: reader.id, root: nextRoot, commands: true });
-    await waitForHome();
-    await request("/mobile/stop", {});
-    const stopped = await request("/mobile");
-    const priorGrant = stopped.devices.find((d) => d.id === reader.id);
-    assert.ok(!stopped.running && priorGrant?.root === nextRoot && priorGrant.commands === 1);
-    await checkFirstOfflineReturn(reader);
     const latestFolder = "自动重连 + #3";
     mkdirSync(join(root, latestFolder));
-    await request("/mobile/access", { id: reader.id, root, commands: false });
-    await request("/mobile/start", { path: address });
-    tap(await control("展开项目列表", true));
+    await reconnectWithAccess(reader, { root, commands: false });
     await openPhoneAccess(reader);
     await waitForControl(
       "updated share with command access disabled",
@@ -1692,10 +1758,6 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(nextRoot) &&
         !tree.includes(reconnect),
     );
-    const active = (await request("/mobile")).devices;
-    assert.equal(active.length, 2);
-    assert.ok(active.some((d) => d.id === reader.id && d.root === root && d.commands === 0));
-    assert.ok(active.some((d) => d.id === replacement.id && !d.root && d.commands === 0));
     console.log("Android automatically reconnected with the same ID, updated folder and commands off");
     back();
     tap(await control("展开项目列表", true));
@@ -1716,6 +1778,7 @@ async function pairFromCamera(exchange, lanAddress) {
     );
     back();
     console.log("Android browsed a folder unique to the new share and detected its removal in the picker");
+    await checkUnsharedProjects(reader);
     tap(await projectRow(other));
     tap(await control("产物与目录", true));
     const deniedName = "desktop-only.txt";

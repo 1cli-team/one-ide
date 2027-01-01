@@ -392,7 +392,15 @@ export default function App() {
 							</span>
 						</div>
 						<ProjectList projects={d.projects} current={current.id} select={selectProject} />
-						<div className="padded settingsLink">{settingsButton}</div>
+						<div className="padded settingsLink">
+							{phone && !accessIssue && d.mobile?.root === "" && (
+								<div className="phoneAccess">
+									{d.mobile.pairingRef && <bdi>{tr("配对编号 %@", d.mobile.pairingRef)}</bdi>}
+									<p>{tr("要添加项目，请在电脑的「设置 → 手机连接」中共享目录。")}</p>
+								</div>
+							)}
+							{settingsButton}
+						</div>
 					</aside>
 				)}
 				{!current ? (

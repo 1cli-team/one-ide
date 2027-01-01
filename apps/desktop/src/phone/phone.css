@@ -60,6 +60,11 @@
 	max-width: 100%;
 	overflow-wrap: anywhere;
 }
+.settingsLink .phoneAccess {
+	padding: var(--space-2);
+	color: var(--ink-secondary);
+	font: var(--type-footnote);
+}
 .fileTree .phonePath {
 	display: block;
 	padding: 0 var(--space-2) var(--space-2);

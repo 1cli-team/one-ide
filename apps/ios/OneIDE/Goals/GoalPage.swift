@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 extension EnvironmentValues {
@@ -1252,6 +1253,7 @@ private struct CommentComposer: View {
   let recipient: String
   @FocusState.Binding var composing: Bool
   @State private var inputReady = false
+  @State private var hasMarkedText = false
   @State private var dismissedMentionAt: Int?
   @State private var readingCitation = false
   @State private var contextHeight: CGFloat = 0
@@ -1460,7 +1462,7 @@ private struct CommentComposer: View {
           thumbnailSize: compact ? 40 : 52
         )
         if composing || hasDraftContent {
-          Text(recipient).font(.caption).foregroundStyle(.inkTertiary)
+          Text(hasMarkedText ? tr("请先完成选词") : recipient).font(.caption).foregroundStyle(.inkTertiary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Deernova.space2)
         }
       }
@@ -1476,7 +1478,7 @@ private struct CommentComposer: View {
   var body: some View {
     let current = okrTarget.flatMap { goal.okr?.currentTarget(for: $0) }
     let changed = okrTarget?.text != current?.text || okrTarget?.status != current?.status
-    let mention = composing ? mentionAtCursor : nil
+    let mention = composing && !hasMarkedText ? mentionAtCursor : nil
     let compact = verticalSize == .compact
     let controlSize = typeSize.isAccessibilitySize ? Deernova.hitMin : 36
     VStack(spacing: compact ? Deernova.space1 : Deernova.space2) {
@@ -1534,6 +1536,19 @@ private struct CommentComposer: View {
         input
           .font(.callout)
           .lineLimit(1...(compact ? 1 : typeSize.isAccessibilitySize ? 2 : 5)).focused($composing)
+          // SwiftUI's binding includes provisional IME text before the candidate is committed.
+          .onReceive(
+            NotificationCenter.default.publisher(for: UITextView.textDidChangeNotification)
+              .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidChangeNotification))
+          ) { notification in
+            guard composing, let editor = notification.object as? (UIView & UITextInput),
+              editor.isFirstResponder
+            else { return }
+            hasMarkedText = editor.markedTextRange != nil
+          }
+          .onChange(of: composing) { _, focused in
+            if !focused { hasMarkedText = false }
+          }
           .padding(.vertical, compact ? 0 : Deernova.space2)
           .padding(.leading, Deernova.space1).frame(minHeight: 36)
 
@@ -1562,10 +1577,10 @@ private struct CommentComposer: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(board.working)
+        .disabled(board.working || hasMarkedText)
         .accessibilityLabel(tr("引用文件"))
 
-        let allowed = !board.working && hasDraftContent && !changed
+        let allowed = !board.working && hasDraftContent && !changed && !hasMarkedText
         Button {
           comment(citation: current)
         } label: {

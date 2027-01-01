@@ -226,6 +226,9 @@ struct GoalPage: View {
     let activeReply = activeReplying(in: index.open)
     let currentTurn = thread.flatMap { id in goalTurns.first { $0.id == id } }
     let approval = thread == nil || currentTurn?.status == "in_progress" ? goal.approval : nil
+    let request = approval.map {
+      GoalApproval(board: board, goalID: goal.id, approval: $0, readerID: $readingApprovalID)
+    }
     let visible = showCommentTurns ? goalTurns : goalTurns.filter { $0.source != "comment" }
     VStack(spacing: 0) {
       if thread == nil {
@@ -236,10 +239,9 @@ struct GoalPage: View {
           // Keep source anchors mounted across size and rank changes.
           VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 0).id("goal-top")
-            if let approval {
-              GoalApproval(
-                board: board, goalID: goal.id, approval: approval, readerID: $readingApprovalID
-              )
+            // Inserting a request above a lazy list moves the discussion or turn being read.
+            if let approval, let request, thread != nil || section == .overview {
+              request
                 .accessibilityHidden(offscreenApprovalID == approval.id)
                 .onGeometryChange(for: Bool.self) { geometry in
                   guard thread == nil, let viewport = geometry.bounds(of: .scrollView) else { return false }
@@ -352,7 +354,13 @@ struct GoalPage: View {
     }
     .background(.surface)
     .environment(\.goalDay, today)
-    .onChange(of: goal.approval?.id) { readingApprovalID = nil }
+    .onChange(of: approval?.id) { readingApprovalID = nil }
+    .sheet(isPresented: Binding(
+      get: { readingApprovalID != nil && readingApprovalID == approval?.id },
+      set: { if !$0 && readingApprovalID == approval?.id { readingApprovalID = nil } }
+    )) {
+      request?.details
+    }
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
     ) { _ in
@@ -546,7 +554,7 @@ struct GoalPage: View {
         scrollTarget = "goal-top"
       }
     )
-    return HStack(spacing: Deernova.space2) {
+    return HStack(spacing: 0) {
       let items: [UnderlineTab<GoalSection>] = [
         UnderlineTab(.overview, title: tr("概览")),
         UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
@@ -578,20 +586,24 @@ struct GoalPage: View {
           .contentShape(.rect)
         }
       }
-      .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .bottomLeading)
-      if let approval = goal.approval, offscreenApprovalID == approval.id {
+      // Let the request switch to its icon before the title wraps and moves the list.
+      .frame(minHeight: Deernova.hitMin, alignment: .bottomLeading)
+      .layoutPriority(1)
+      Spacer(minLength: 0)
+      if let approval = goal.approval, section != .overview || offscreenApprovalID == approval.id {
         // Open the same request without leaving the result or discussion being read.
         Button {
           readingApprovalID = approval.id
         } label: {
           ViewThatFits(in: .horizontal) {
             Text(tr("等待授权")).font(.caption.weight(.medium)).fixedSize()
-            Image(systemName: "hand.raised").font(.body)
+            Image(systemName: "hand.raised").font(.caption)
           }
           .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin)
           .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .padding(.leading, Deernova.space2)
         .accessibilityLabel(tr("等待授权"))
         .accessibilityValue(approval.preview)
       }
@@ -1089,15 +1101,13 @@ private struct GoalApproval: View {
     .padding(Deernova.space3)
     .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .padding(.top, Deernova.space2)
-    .sheet(isPresented: Binding(
-      get: { readerID == approval.id },
-      set: { if !$0 && readerID == approval.id { readerID = nil } }
-    )) {
-      GoalDetailReader(title: tr("授权请求内容")) {
-        VStack(alignment: .leading, spacing: Deernova.space3) {
-          request
-          VStack(spacing: Deernova.space2) { options }
-        }
+  }
+
+  var details: some View {
+    GoalDetailReader(title: tr("授权请求内容")) {
+      VStack(alignment: .leading, spacing: Deernova.space3) {
+        request
+        VStack(spacing: Deernova.space2) { options }
       }
     }
   }

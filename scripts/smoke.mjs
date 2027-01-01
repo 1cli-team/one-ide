@@ -702,7 +702,7 @@ async function pairFromCamera(exchange, lanAddress) {
     return online;
   }
   // Pause only the disposable desktop while observing the phone before a reply.
-  async function delayDesktop(check) {
+  async function delayDesktop(check, safetyMs = 12_000) {
     const desktop = server;
     assert.ok(desktop.kill("SIGSTOP"));
     let resumed = false;
@@ -710,7 +710,7 @@ async function pairFromCamera(exchange, lanAddress) {
       if (!resumed) desktop.kill("SIGCONT");
       resumed = true;
     };
-    const safety = setTimeout(resume, 12_000);
+    const safety = setTimeout(resume, safetyMs);
     try {
       await check();
       assert.ok(!resumed, "Desktop resumed before the pending action was observed");
@@ -793,13 +793,16 @@ async function pairFromCamera(exchange, lanAddress) {
   }
 
   async function submitPairing({ scanButton, background = false }) {
+    const returningFromCamera = background && !!scanButton;
+    // Camera startup, two stable WebView observations and the launcher can
+    // exceed the snapshot timeout. Pairing is a write with a 120s read timeout.
+    const started = Date.now();
     await delayDesktop(async () => {
       if (scanButton) tap(scanButton);
       else shell("input", "keyevent", "KEYCODE_ENTER");
       const otherMethod = english.messages[scanButton ? "粘贴配对信息" : "返回扫码"];
       // The scanner and the WebView belong to the same package. Wait until
       // the main window owns input before sending a single Back after a scan.
-      const returningFromCamera = background && !!scanButton;
       const mainFocused = () => shell("dumpsys window | grep -F mCurrentFocus= || true")
         .split("\n").some((line) => line.includes(pkg + "/") && line.includes(".MainActivity"));
       await waitForControl(
@@ -816,7 +819,8 @@ async function pairFromCamera(exchange, lanAddress) {
       );
       if (returningFromCamera) console.log("Android confirmed main window focus and stable pairing controls before Back");
       if (background) await backgroundApp("KEYCODE_BACK");
-    });
+    }, returningFromCamera ? 30_000 : undefined);
+    if (returningFromCamera) console.log("Android reached the launcher before the desktop resumed in %d ms", Date.now() - started);
   }
 
   adb("start-server");

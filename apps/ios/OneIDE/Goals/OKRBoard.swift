@@ -280,14 +280,12 @@ struct OKRBoard: View {
           }
         }
         .background { rowAnchor(nextFocusTarget.id) }
-        .background { readingPosition(nextFocusTarget.id) }
       }
 
       if showDecision {
         Divider()
         decisionRow(decisionTarget, count: decisionComments)
         .background { rowAnchor(decisionTarget.id) }
-        .background { readingPosition(decisionTarget.id) }
       }
     }
     .padding(.horizontal, 16)
@@ -342,7 +340,8 @@ struct OKRBoard: View {
             if shown + 1 < height { restore(id) }
           }
           .onChange(of: position) { old, new in
-            guard readingAnchor == id else { return }
+            // The opening animation passes through clipped frames before the anchor settles.
+            guard readingAnchor == id, openingResult != id else { return }
             let moved = abs(old.row.minY - new.row.minY) > 1 || abs(old.row.height - new.row.height) > 1
             if !old.visible {
               // A later refresh can bring a scrolled-away row back into view.
@@ -369,7 +368,10 @@ struct OKRBoard: View {
       let start = showHeading ? row.minY : min(0, row.maxY - height)
       // Keep the offset outside the identified area so centering a citation uses its full height.
       VStack(spacing: 0) {
-        Color.clear.frame(height: height).id(id)
+        // Track the same screenful we scroll to. A long title alone can fill the viewport.
+        Color.clear.frame(height: height)
+          .background { readingPosition(id) }
+          .id(id)
       }.padding(.top, start)
         .allowsHitTesting(false)
     }
@@ -577,7 +579,6 @@ struct OKRBoard: View {
       }
     }
     .coordinateSpace(name: target.id)
-    .background { if expanded { readingPosition(target.id) } }
   }
 
   @ViewBuilder private func resultGlyph(_ status: String) -> some View {

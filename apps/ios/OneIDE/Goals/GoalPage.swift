@@ -79,6 +79,8 @@ struct GoalPage: View {
   @State private var scrollTarget: String?
   @State private var sourceAnchor: String?
   @State private var readingAnchor: String?
+  @State private var offscreenApprovalID: String?
+  @State private var readingApprovalID: String?
   @State private var historyPosition: String?
   @State private var historyOrigin: (turnID: String, dayID: String)?
   @State private var discussionOrigin: (rootID: String, runID: String)?
@@ -235,7 +237,17 @@ struct GoalPage: View {
           VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 0).id("goal-top")
             if let approval {
-              GoalApproval(board: board, goalID: goal.id, approval: approval).id(approval.id)
+              GoalApproval(
+                board: board, goalID: goal.id, approval: approval, readerID: $readingApprovalID
+              )
+                .accessibilityHidden(offscreenApprovalID == approval.id)
+                .onGeometryChange(for: Bool.self) { geometry in
+                  guard thread == nil, let viewport = geometry.bounds(of: .scrollView) else { return false }
+                  return viewport.minY >= geometry.size.height
+                } action: { above in
+                  offscreenApprovalID = above ? approval.id : nil
+                }
+                .id(approval.id)
             }
             if thread != nil {
               if let entry = currentTurn {
@@ -253,6 +265,7 @@ struct GoalPage: View {
           }
           .padding(.horizontal, Deernova.pageMargin)
           .padding(.bottom, Deernova.space6)
+          .coordinateSpace(name: OKRBoard.overviewAnchor)
           .id(OKRBoard.overviewAnchor)
         }
         .scrollPosition(id: $historyPosition, anchor: .top)
@@ -339,6 +352,7 @@ struct GoalPage: View {
     }
     .background(.surface)
     .environment(\.goalDay, today)
+    .onChange(of: goal.approval?.id) { readingApprovalID = nil }
     .onReceive(
       NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
     ) { _ in
@@ -532,7 +546,7 @@ struct GoalPage: View {
         scrollTarget = "goal-top"
       }
     )
-    return VStack(alignment: .leading, spacing: 0) {
+    return HStack(spacing: Deernova.space2) {
       let items: [UnderlineTab<GoalSection>] = [
         UnderlineTab(.overview, title: tr("概览")),
         UnderlineTab(.turns, title: tr("执行历史"), count: visibleCount),
@@ -564,10 +578,27 @@ struct GoalPage: View {
           .contentShape(.rect)
         }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, Deernova.pageMargin)
-      .overlay(alignment: .bottom) { Divider() }
-    }.background(.surface)
+      .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .bottomLeading)
+      if let approval = goal.approval, offscreenApprovalID == approval.id {
+        // Open the same request without leaving the result or discussion being read.
+        Button {
+          readingApprovalID = approval.id
+        } label: {
+          ViewThatFits(in: .horizontal) {
+            Text(tr("等待授权")).font(.caption.weight(.medium)).fixedSize()
+            Image(systemName: "hand.raised").font(.body)
+          }
+          .frame(minWidth: Deernova.hitMin, minHeight: Deernova.hitMin)
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("等待授权"))
+        .accessibilityValue(approval.preview)
+      }
+    }
+    .padding(.horizontal, Deernova.pageMargin)
+    .overlay(alignment: .bottom) { Divider() }
+    .background(.surface)
   }
 
   private var overviewStatusStrip: some View {
@@ -1014,12 +1045,16 @@ struct GoalPage: View {
   }
 }
 
+private extension Approval {
+  var preview: String { String(title.prefix { !$0.isNewline }.prefix(60)) }
+}
+
 private struct GoalApproval: View {
   let board: Board
   let goalID: String
   let approval: Approval
 
-  @State private var reading = false
+  @Binding var readerID: String?
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
@@ -1033,7 +1068,7 @@ private struct GoalApproval: View {
         }
       }
       Button {
-        reading = true
+        readerID = approval.id
       } label: {
         HStack(spacing: Deernova.space2) {
           VStack(alignment: .leading, spacing: Deernova.space1) {
@@ -1048,13 +1083,16 @@ private struct GoalApproval: View {
       }
       .buttonStyle(.plain)
       .accessibilityLabel(tr("请求授权"))
-      .accessibilityValue(String(approval.title.prefix { !$0.isNewline }.prefix(60)))
+      .accessibilityValue(approval.preview)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(Deernova.space3)
     .background(.canvas, in: RoundedRectangle(cornerRadius: Deernova.cardRadius))
     .padding(.top, Deernova.space2)
-    .sheet(isPresented: $reading) {
+    .sheet(isPresented: Binding(
+      get: { readerID == approval.id },
+      set: { if !$0 && readerID == approval.id { readerID = nil } }
+    )) {
       GoalDetailReader(title: tr("授权请求内容")) {
         VStack(alignment: .leading, spacing: Deernova.space3) {
           request
@@ -1087,7 +1125,7 @@ private struct GoalApproval: View {
     ForEach(approval.options, id: \.optionId) { opt in
       let primary = opt.kind == "allow_once"
       Button {
-        reading = false
+        readerID = nil
         board.action(
           "/permission", ["id": goalID, "request": approval.id, "option": opt.optionId])
       } label: {

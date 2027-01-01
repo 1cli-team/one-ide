@@ -314,11 +314,15 @@ struct OKRBoard: View {
   }
 
   private static let readingSpan = "okr-reading-span"
+  private static let readingEnd = "okr-reading-end"
 
   @ViewBuilder private func readingPosition(_ id: String) -> some View {
     if readingAnchor == id {
       Color.clear.anchorPreference(key: ReadingBounds.self, value: .bounds) { $0 }
         .id(Self.readingSpan)
+        .overlay(alignment: .bottom) {
+          Color.clear.frame(height: 1).id(Self.readingEnd)
+        }
     }
   }
 
@@ -344,8 +348,11 @@ struct OKRBoard: View {
   private func trackReadingPosition(_ id: String, bounds: Anchor<CGRect>) -> some View {
     GeometryReader { geometry in
       if let viewport = geometry.bounds(of: .scrollView) {
-        // In board coordinates, reflow moves the row but scrolling only moves the viewport.
-        let position = Position(viewport: viewport, row: geometry[bounds])
+        // Include requests and errors above the board. Only scrolling moves
+        // the viewport relative to the full page content.
+        let top = geometry.frame(in: .named(Self.overviewAnchor)).minY
+        let position = Position(
+          viewport: viewport.offsetBy(dx: 0, dy: top), row: geometry[bounds].offsetBy(dx: 0, dy: top))
         Color.clear
           .onChange(of: openingResult) { previous, current in
             // The status anchor is only laid out after the disclosure opens.
@@ -360,7 +367,15 @@ struct OKRBoard: View {
               // A later refresh can bring a scrolled-away row back into view.
               if moved { readingAnchor = nil }
             } else if old.viewport.width != new.viewport.width || moved {
-              if old.fraction > 0, new.row.height > new.viewport.height {
+              // After the reader scrolls past the last line, aligning the whole
+              // span would pull a screen-sized result back to its beginning.
+              if old.viewport.height > 1, old.viewport.size == new.viewport.size,
+                old.row.minY < old.viewport.minY - 1, old.row.maxY < old.viewport.maxY - 1,
+                abs(old.row.height - new.row.height) <= 1
+              {
+                let end = (old.row.maxY - old.viewport.minY - 1) / (old.viewport.height - 1)
+                reader.scrollTo(Self.readingEnd, anchor: UnitPoint(x: 0.5, y: end))
+              } else if old.fraction > 0, new.row.height > new.viewport.height {
                 reader.scrollTo(Self.readingSpan, anchor: UnitPoint(x: 0.5, y: old.fraction))
               } else if !new.firstScreenVisible || old.viewport.width != new.viewport.width {
                 reader.scrollTo(id, anchor: id == Self.summaryAnchor ? .top : .center)

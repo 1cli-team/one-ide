@@ -1555,31 +1555,65 @@ async function pairFromCamera(exchange, lanAddress) {
 
     // Leave the same-name debug pairing intact while the preview re-pairs.
     await removeRevokedComputer();
-    await showInvitation(undefined, "close");
-    await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
-    const { device: withdrawn } = await waitForNewDevice(replacement);
-    assert.notEqual(withdrawn.pairingRef, preview.pairingRef);
-    await request("/mobile/revoke", { id: withdrawn.id });
-    assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
-    await waitForHome();
-    resumeApp();
-    await waitForControl(
-      "new pairing revoked before the first return to the preview",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + english.messages["访问已撤销，请移除此电脑并重新配对。"] + '"') &&
-        !tree.includes(pairingPending) &&
-        !tree.includes(english.messages["展开项目列表"]) &&
-        !tree.includes(english.messages["产物与目录"]) &&
-        !tree.includes(draft),
-      { stable: true },
-    );
-    await checkSavedComputer(withdrawn, address);
-    console.log("Android showed revocation on first return from background pairing with only the debug device left");
-    await restartRevokedOffline(withdrawn, address);
-    await removeRevokedComputer();
-    await request("/mobile/start", { path: address });
-    console.log("Android retained the withdrawn pairing ID offline and returned to scanning after removal");
+    const revokedRefs = new Set([preview.pairingRef]);
+    const revokedNotice = english.messages["访问已撤销，请移除此电脑并重新配对。"];
+    const reconnect = english.messages["重试连接"];
+    const outsideWorkspace = (tree) =>
+      !tree.includes(pairingPending) &&
+      !tree.includes(english.messages["展开项目列表"]) &&
+      !tree.includes(english.messages["产物与目录"]) &&
+      !tree.includes(draft);
+    for (const offline of [false, true]) {
+      await showInvitation(undefined, "close");
+      await submitPairing({ scanButton: await control("扫码连接电脑"), background: true });
+      const { device: withdrawn } = await waitForNewDevice(replacement);
+      assert.ok(!revokedRefs.has(withdrawn.pairingRef));
+      revokedRefs.add(withdrawn.pairingRef);
+      if (offline) {
+        // Stop listening before revoking so the phone cannot learn of the
+        // revocation until the desktop returns, even if it polls early.
+        await waitForHome();
+        await request("/mobile/stop", {});
+      }
+      await request("/mobile/revoke", { id: withdrawn.id });
+      const status = await request("/mobile");
+      assert.equal(status.running, !offline);
+      assert.deepEqual(status.devices.map((d) => d.id), [replacement.id]);
+      await waitForHome();
+      resumeApp();
+      if (offline) {
+        await waitForControl(
+          "offline first return without a workspace or premature revocation",
+          (node, tree) =>
+            node.includes('package="' + pkg + '"') &&
+            node.includes('="' + reconnect + '"') &&
+            tree.includes(english.messages["已配对的电脑"]) &&
+            !tree.includes(revokedNotice) &&
+            outsideWorkspace(tree),
+        );
+        await checkSavedComputer(withdrawn, address);
+        console.log("Android kept the new ID and offered reconnect without showing projects on first offline return");
+        await request("/mobile/start", { path: address });
+      }
+      await waitForControl(
+        "new pairing revoked before the first return to the preview",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') &&
+          node.includes('="' + revokedNotice + '"') &&
+          !tree.includes(reconnect) &&
+          outsideWorkspace(tree),
+        { stable: true },
+      );
+      await checkSavedComputer(withdrawn, address);
+      assert.deepEqual((await request("/mobile")).devices.map((d) => d.id), [replacement.id]);
+      console.log(offline
+        ? "Android confirmed revocation for the same ID on automatic reconnect with only the debug device left"
+        : "Android showed revocation on first return from background pairing with only the debug device left");
+      await restartRevokedOffline(withdrawn, address);
+      await removeRevokedComputer();
+      await request("/mobile/start", { path: address });
+      console.log("Android retained the withdrawn pairing ID offline and returned to scanning after removal");
+    }
 
     const issued = Math.floor(Date.now() / 1000);
     const expiring = await request("/mobile/invite", {});
@@ -1602,8 +1636,7 @@ async function pairFromCamera(exchange, lanAddress) {
     await scanInvitation(await showInvitation());
     tap(await control("展开项目列表", true));
     const { device: reader } = await waitForNewDevice(replacement);
-    assert.notEqual(reader.pairingRef, preview.pairingRef);
-    assert.notEqual(reader.pairingRef, withdrawn.pairingRef);
+    assert.ok(!revokedRefs.has(reader.pairingRef));
     console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
     tap(await projectRow(other));
     tap(await control("产物与目录", true));

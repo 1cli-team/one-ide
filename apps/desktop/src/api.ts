@@ -299,7 +299,7 @@ export async function submitWithAttachments(
 // A reply started before Android resumed cannot confirm the current grants.
 // Keep this local to the view, independent of the desktop's snapshot revision.
 let foreground = 0;
-export const currentForeground = () => foreground;
+export const currentForeground = () => (phone && document.hidden ? null : foreground);
 type WorkspaceSnapshot = { state: State; foreground: number };
 
 export async function workspaceState(

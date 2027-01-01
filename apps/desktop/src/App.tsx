@@ -52,12 +52,15 @@ export default function App() {
 	const [collapsed, setCollapsed] = useState(false);
 	const [side, setSide] = useState(false);
 	const [narrowList, setList] = useState(true);
+	const foreground = useSyncExternalStore(subscribe, currentForeground);
 	const snapshot = useQuery({
 		queryKey: ["state", project],
 		queryFn: ({ signal }) => workspaceState(project, signal),
+		// Pairing can finish in the background. Wait for the phone to return
+		// before loading projects, even on the very first workspace request.
+		enabled: foreground !== null,
 	});
 	const d = snapshot.data?.state;
-	const foreground = useSyncExternalStore(subscribe, currentForeground);
 	// Empty projects have no goal list, leaving more room for a docked sidebar.
 	const overlay = useSyncExternalStore(subscribeLayout, () =>
 		d?.goals.length ? compactWindow.matches : narrowWindow.matches,

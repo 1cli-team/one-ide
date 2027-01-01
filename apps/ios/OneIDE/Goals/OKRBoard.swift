@@ -36,7 +36,7 @@ struct OKRBoard: View {
   @Binding var decisionExpanded: Bool?
   let hasDraft: (OKRTarget) -> Bool
   @Binding var readingAnchor: String?
-  let restore: (String) -> Void
+  let reader: ScrollViewProxy
   let openSource: (String, String?) -> Void
   let comment: (OKRTarget) -> Void
 
@@ -313,31 +313,44 @@ struct OKRBoard: View {
     }
   }
 
+  private static let readingSpan = "okr-reading-span"
+
   @ViewBuilder private func readingPosition(_ id: String) -> some View {
     if readingAnchor == id {
       Color.clear.anchorPreference(key: ReadingBounds.self, value: .bounds) { $0 }
+        .id(Self.readingSpan)
     }
   }
 
   private struct Position: Equatable {
-    let width: CGFloat
-    let visible: Bool
+    let viewport: CGRect
     let row: CGRect
+
+    var height: CGFloat { min(row.height, viewport.height) }
+    var visible: Bool { row.intersection(viewport).height >= height / 2 }
+    var firstScreenVisible: Bool {
+      let first = CGRect(origin: row.origin, size: CGSize(width: row.width, height: height))
+      return first.intersection(viewport).height + 1 >= height
+    }
+
+    // scrollTo aligns the same fraction of the content and viewport.
+    var fraction: CGFloat {
+      let overflow = row.height - viewport.height
+      guard overflow > 1 else { return 0 }
+      return min(1, max(0, (viewport.minY - row.minY) / overflow))
+    }
   }
 
   private func trackReadingPosition(_ id: String, bounds: Anchor<CGRect>) -> some View {
     GeometryReader { geometry in
       if let viewport = geometry.bounds(of: .scrollView) {
         // In board coordinates, reflow moves the row but scrolling only moves the viewport.
-        let row = geometry[bounds]
-        let shown = row.intersection(viewport).height
-        let height = min(row.height, viewport.height)
-        let position = Position(width: viewport.width, visible: shown >= height / 2, row: row)
+        let position = Position(viewport: viewport, row: geometry[bounds])
         Color.clear
           .onChange(of: openingResult) { previous, current in
             // The status anchor is only laid out after the disclosure opens.
             guard previous == id, current == nil, readingAnchor == id else { return }
-            if shown + 1 < height { restore(id) }
+            if !position.firstScreenVisible { reader.scrollTo(id, anchor: .center) }
           }
           .onChange(of: position) { old, new in
             // The opening animation passes through clipped frames before the anchor settles.
@@ -346,8 +359,12 @@ struct OKRBoard: View {
             if !old.visible {
               // A later refresh can bring a scrolled-away row back into view.
               if moved { readingAnchor = nil }
-            } else if old.width != new.width || (moved && shown + 1 < height) {
-              restore(id)
+            } else if old.viewport.width != new.viewport.width || moved {
+              if old.fraction > 0, new.row.height > new.viewport.height {
+                reader.scrollTo(Self.readingSpan, anchor: UnitPoint(x: 0.5, y: old.fraction))
+              } else if !new.firstScreenVisible || old.viewport.width != new.viewport.width {
+                reader.scrollTo(id, anchor: id == Self.summaryAnchor ? .top : .center)
+              }
             } else if !new.visible {
               readingAnchor = nil
             }
@@ -368,11 +385,12 @@ struct OKRBoard: View {
       let start = showHeading ? row.minY : min(0, row.maxY - height)
       // Keep the offset outside the identified area so centering a citation uses its full height.
       VStack(spacing: 0) {
-        // Track the same screenful we scroll to. A long title alone can fill the viewport.
-        Color.clear.frame(height: height)
-          .background { readingPosition(id) }
-          .id(id)
-      }.padding(.top, start)
+        // Citations open at the first screen. Refreshes can follow the reader past it.
+        Color.clear.frame(height: height).id(id)
+      }
+        .frame(height: row.maxY - start, alignment: .top)
+        .background { readingPosition(id) }
+        .padding(.top, start)
         .allowsHitTesting(false)
     }
   }

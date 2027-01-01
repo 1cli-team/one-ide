@@ -248,7 +248,7 @@ struct GoalPage: View {
                   .padding(.vertical, Deernova.space6)
               }
             } else {
-              goalRoot(goalTurns: goalTurns, visible: visible, index: index)
+              goalRoot(goalTurns: goalTurns, visible: visible, index: index, reader: proxy)
             }
           }
           .padding(.horizontal, Deernova.pageMargin)
@@ -587,7 +587,7 @@ struct GoalPage: View {
   }
 
   @ViewBuilder private func goalRoot(
-    goalTurns: [ExecutionTurn], visible: [ExecutionTurn], index: DiscussionIndex
+    goalTurns: [ExecutionTurn], visible: [ExecutionTurn], index: DiscussionIndex, reader: ScrollViewProxy
   )
     -> some View
   {
@@ -645,7 +645,7 @@ struct GoalPage: View {
         expandedKeys: $expandedOKRKeys,
         decisionExpanded: $decisionExpanded,
         hasDraft: commentDrafts.hasDraft,
-        readingAnchor: $readingAnchor, restore: { scrollTarget = $0 },
+        readingAnchor: $readingAnchor, reader: reader,
         openSource: { turnID, anchor in
           readingAnchor = nil
           sourceAnchor = anchor

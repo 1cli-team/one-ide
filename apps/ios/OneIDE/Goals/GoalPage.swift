@@ -1251,6 +1251,7 @@ private struct CommentComposer: View {
   let commentHint: String
   let recipient: String
   @FocusState.Binding var composing: Bool
+  @State private var inputReady = false
   @State private var dismissedMentionAt: Int?
   @State private var readingCitation = false
   @State private var contextHeight: CGFloat = 0
@@ -1273,11 +1274,13 @@ private struct CommentComposer: View {
     if #available(iOS 18, *) {
       let cursor = Binding<TextSelection?>(
         get: {
-          guard let selection else { return nil }
+          guard inputReady, let selection else { return nil }
           return selection.isEmpty
             ? TextSelection(insertionPoint: selection.lowerBound) : TextSelection(range: selection)
         },
         set: { value in
+          // Initial focus can report a temporary caret before the draft is displayed.
+          guard inputReady else { return }
           if case let .selection(range) = value?.indices {
             selection = range
           } else {
@@ -1285,6 +1288,8 @@ private struct CommentComposer: View {
           }
         })
       TextField(commentHint, text: $text, selection: cursor, axis: .vertical)
+        .onAppear { inputReady = true }
+        .onDisappear { inputReady = false }
     } else {
       TextField(commentHint, text: $text, axis: .vertical)
     }

@@ -237,10 +237,9 @@ function prepareAndroid() {
           try {
             Desktop.pair(previous, "Android");
             throw new AssertionError("Windows accepted a " + reason + " invitation");
-          } catch (IOException denied) {
-            if (!"expired".equals(denied.getMessage())) throw denied;
+          } catch (Desktop.PairingRejected denied) {
+            out.println("rejected");
           }
-          out.println("rejected");
         }
         // Keep each receipt in the Android client until exit or natural expiry.
         for (String reason : java.util.List.of("left", "timed-out")) {
@@ -252,10 +251,9 @@ function prepareAndroid() {
             try {
               pairing.finish();
               throw new AssertionError("Windows accepted a late phone confirmation");
-            } catch (IOException denied) {
-              if (!"expired".equals(denied.getMessage())) throw denied;
+            } catch (Desktop.PairingRejected denied) {
+              out.println("rejected");
             }
-            out.println("rejected");
           }
         }
         String code = readWindowCode(screen, in, out, port);
@@ -643,6 +641,7 @@ async function pairFromCamera(exchange, lanAddress) {
   }
   const cameraDenied = "未获相机权限。请粘贴配对信息，或在系统设置中允许相机访问。";
   const invalidInvitation = "配对信息已失效，请使用电脑上的最新配对码或重新生成。";
+  const provisionalID = "ABCDEFG2";
   const pairingPending = english.messages["正在等待电脑回复。按返回键后，配对会在后台继续。"];
   // The virtual camera only loads its static frame when the scanner opens.
   // Don't send Back during a window transition or once pairing has started.
@@ -713,6 +712,70 @@ async function pairFromCamera(exchange, lanAddress) {
       node.includes('package="' + pkg + '"') && node.includes('="' + label + '"'),
     );
     assert.equal((await request("/mobile")).devices.length, 0);
+  }
+  async function checkPairingReplies(expiredImage) {
+    // Only the disposable emulator uses this peer. Leave the expired QR unchanged
+    // and discard request bodies. The actual desktop handles the next fresh scan.
+    await request("/mobile/stop", {});
+    const [cert, key] = smokeIdentity();
+    const calls = [];
+    let outcome = "drop-reply";
+    const peer = httpsServer({
+      cert: new X509Certificate(Buffer.from(cert, "base64")).toString(),
+      key: createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "sec1" })
+        .export({ format: "pem", type: "sec1" }),
+      minVersion: "TLSv1.3",
+    }, (req, res) => {
+      req.once("end", () => {
+        calls.push(req.method + " " + req.url);
+        if (outcome !== "drop-reply" && req.url === "/pair") {
+          res.writeHead(202, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ token: randomBytes(32).toString("hex"), pairingRef: provisionalID }));
+        } else if (outcome === "reject-confirmation" && req.url === "/pair/confirm") {
+          res.writeHead(401).end();
+        } else {
+          res.destroy();
+        }
+      });
+      req.resume();
+    });
+    peer.listen(Number(lanAddress.split(":")[1]), phoneHost);
+    await once(peer, "listening");
+    try {
+      await scanInvitation(await showInvitation(expiredImage));
+      await control("未收到配对结果。请检查网络，在电脑上生成新码后重试。");
+      await control("扫码连接电脑", true);
+      assert.deepEqual(calls, ["POST /pair"]);
+      outcome = "drop-confirmation";
+      await scanInvitation(await showInvitation(expiredImage));
+      await appText(english.messages["手机未完成配对。若电脑上出现配对编号 %@，请先撤销该编号，再用新码重试。"].replace("%@", provisionalID));
+      await control("扫码连接电脑", true);
+      const handshake = ["POST /pair", "POST /pair/confirm"];
+      assert.deepEqual(calls, ["POST /pair", ...handshake]);
+      console.log("Android prompted for a new QR on lost reply and showed the receipt ID on lost confirmation without replay");
+
+      outcome = "reject-confirmation";
+      await scanInvitation(await showInvitation(expiredImage));
+      const scan = appLabel(english.messages["扫码连接电脑"], true);
+      await waitForControl(
+        "expired receipt with Scan enabled and no provisional ID",
+        (node, tree) =>
+          scan(node) &&
+          tree.includes(english.messages[invalidInvitation]) &&
+          !tree.includes(provisionalID) &&
+          !tree.includes(pairingPending) &&
+          !tree.includes(english.messages["访问已撤销，请移除此电脑并重新配对。"]),
+        { stable: true },
+      );
+      assert.deepEqual(calls, ["POST /pair", ...handshake, ...handshake]);
+      console.log("Android handled confirmation 401 with a fresh-code prompt, no provisional ID and no automatic retry");
+    } finally {
+      const closed = once(peer, "close");
+      peer.close();
+      peer.closeAllConnections();
+      await closed;
+    }
+    await request("/mobile/start", { path: lanAddress });
   }
   const appName = () => (pkg === previewId ? "One IDE Preview" : "One IDE");
   async function checkPairingID(device) {
@@ -1106,47 +1169,6 @@ async function pairFromCamera(exchange, lanAddress) {
     await scanInvitation(stoppedImage);
     await checkUnreachable(privateUnreachable, lanAddress);
     console.log("Android showed the unreachable private address and port before pairing");
-    // The listener is stopped and this QR is void. Only the disposable emulator
-    // network uses this peer. Drop each reply in turn without reading phone data.
-    const [cert, key] = smokeIdentity();
-    const calls = [];
-    let sendReceipt = false;
-    const peer = httpsServer({
-      cert: new X509Certificate(Buffer.from(cert, "base64")).toString(),
-      key: createPrivateKey({ key: Buffer.from(key, "base64"), format: "der", type: "sec1" })
-        .export({ format: "pem", type: "sec1" }),
-      minVersion: "TLSv1.3",
-    }, (req, res) => {
-      req.once("end", () => {
-        calls.push(req.method + " " + req.url);
-        if (sendReceipt && req.url === "/pair") {
-          res.writeHead(202, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ token: randomBytes(32).toString("hex"), pairingRef: "ABCDEFG2" }));
-        } else {
-          res.destroy();
-        }
-      });
-      req.resume();
-    });
-    peer.listen(Number(lanAddress.split(":")[1]), phoneHost);
-    await once(peer, "listening");
-    try {
-      await scanInvitation(await showInvitation(stoppedImage));
-      await control("未收到配对结果。请检查网络，在电脑上生成新码后重试。");
-      await control("扫码连接电脑", true);
-      assert.deepEqual(calls, ["POST /pair"]);
-      sendReceipt = true;
-      await scanInvitation(await showInvitation(stoppedImage));
-      await appText(english.messages["手机未完成配对。若电脑上出现配对编号 %@，请先撤销该编号，再用新码重试。"].replace("%@", "ABCDEFG2"));
-      await control("扫码连接电脑", true);
-      assert.deepEqual(calls, ["POST /pair", "POST /pair", "POST /pair/confirm"]);
-      console.log("Android prompted for a new QR on lost reply and showed the receipt ID on lost confirmation without replay");
-    } finally {
-      const closed = once(peer, "close");
-      peer.close();
-      peer.closeAllConnections();
-      await closed;
-    }
     await request("/mobile/start", { path: lanAddress });
     const { original: cancelledImage } = await changeWhileFraming(() => request("/mobile/cancel", {}));
     const inactive = await request("/mobile");
@@ -2136,7 +2158,14 @@ async function pairFromCamera(exchange, lanAddress) {
     const refused = await request("/mobile");
     assert.deepEqual(refused.devices.map((device) => device.id), [replacement.id]);
     console.log("Android rejected the naturally expired QR with only the same-name debug app paired");
+    await checkPairingReplies(expiring.png);
+    const resumed = await request("/mobile");
+    assert.ok(resumed.running && !resumed.inviting && !resumed.confirming);
+    assert.deepEqual(resumed.devices.map((d) => d.id), [replacement.id]);
+    assert.ok(!resumed.devices[0].root && resumed.devices[0].commands === 0);
     const reader = await pairPreviewInBackground();
+    assert.notEqual(reader.pairingRef, provisionalID);
+    console.log("Android rescanned after confirmation 401 and added only the fresh desktop ID alongside the original debug pairing");
     console.log("Android accepted one fresh scan after expiry with a new pairing ID and no inherited grants");
 
     const latestFolder = "自动重连 + #3";

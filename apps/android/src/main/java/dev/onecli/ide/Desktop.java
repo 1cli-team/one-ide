@@ -79,6 +79,9 @@ final class Desktop implements AutoCloseable {
         }
     }
 
+    // A rejected code or receipt is final. An interrupted reply may still require an ID check.
+    static final class PairingRejected extends IOException {}
+
     static final class PairingInterrupted extends IOException {
         final String pairingRef;
 
@@ -132,7 +135,7 @@ final class Desktop implements AutoCloseable {
         JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim()).put("confirm", true);
         Desktop candidate = new Desktop(saved);
         try (Response response = candidate.submitPairing(body)) {
-            if (response.code() == 401) throw new IOException("expired");
+            if (response.code() == 401) throw new PairingRejected();
             boolean confirm = response.code() == 202;
             if (!confirm && response.code() != 200) throw new IOException();
             try {
@@ -185,7 +188,7 @@ final class Desktop implements AutoCloseable {
             // The desktop might already have recorded this ID. Never retry a write.
             throw new PairingInterrupted(saved.optString("pairingRef", null), e);
         }
-        if (status == 401) throw new IOException("expired");
+        if (status == 401) throw new PairingRejected();
         if (status != 204) throw new IOException();
     }
 

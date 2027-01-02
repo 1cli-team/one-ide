@@ -369,6 +369,8 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "certificate");
             } catch (Desktop.PairingUnavailable e) {
                 reply.send(e.address, "unreachable");
+            } catch (Desktop.PairingRejected e) {
+                reply.send(null, "expired");
             } catch (Desktop.PairingInterrupted e) {
                 reply.send(e.pairingRef, "pairingInterrupted");
             } catch (ConnectException | NoRouteToHostException e) {
@@ -376,8 +378,7 @@ public final class MainActivity extends ComponentActivity {
             } catch (IllegalArgumentException e) {
                 reply.send(null, "invalid");
             } catch (Exception e) {
-                reply.send(null, "expired".equals(e.getMessage()) ? "expired"
-                        : "restore".equals(action) || "forget".equals(action) ? "storage" : "network");
+                reply.send(null, "restore".equals(action) || "forget".equals(action) ? "storage" : "network");
             }
         });
     }

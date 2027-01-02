@@ -271,7 +271,6 @@ export function GoalForm({
 					</div>
 				</Reveal>
 			</div>
-			<Problem error={attachments.error || save.error} />
 		</div>
 	);
 	const form = (
@@ -300,6 +299,7 @@ export function GoalForm({
 			}}
 		>
 			{fields}
+			<Problem error={attachments.error || save.error} />
 			<footer>
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}

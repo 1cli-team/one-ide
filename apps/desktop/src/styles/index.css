@@ -3499,7 +3499,7 @@ footer {
 		transform: translateY(100%);
 		opacity: 1;
 	}
-	/* Keep actions outside the scrolling fields when the keyboard changes the viewport. */
+	/* Keep errors and actions visible when the keyboard changes the viewport. */
 	.sheet:has(.goalForm),
 	.sheet > div:has(> .goalForm) {
 		display: flex;
@@ -3517,6 +3517,12 @@ footer {
 	}
 	.goalFields .mentionEditor[data-multiline="true"] {
 		min-height: calc(3 * var(--type-callout-line));
+	}
+	.goalForm > .problem {
+		flex: none;
+		max-height: 20dvh;
+		overflow: auto;
+		overflow-wrap: anywhere;
 	}
 	.goalForm > footer {
 		flex: none;

@@ -67,6 +67,20 @@ const desktopEnv = {
 };
 let service, server, url, token, db, android;
 
+const storageFull = "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。";
+async function withLimitedAttachmentStorage(check) {
+  assert.ok(camera, "Attachment limit requires the hosted Android runner");
+  const dir = join(home, "attachments");
+  mkdirSync(dir, { recursive: true });
+  const options = "size=64k,mode=0700,nodev,nosuid,noexec,uid=" + process.getuid();
+  execFileSync("sudo", ["-n", "mount", "-t", "tmpfs", "-o", options, "tmpfs", dir]);
+  try {
+    await check(dir);
+  } finally {
+    execFileSync("sudo", ["-n", "umount", dir]);
+  }
+}
+
 // Use the app's real QR decoder and HTTP client even without an Android SDK.
 // Only the PNG and workspace requests pass through stdin. The token stays in the JVM.
 function prepareAndroid() {
@@ -1899,8 +1913,50 @@ async function pairFromCamera(exchange, lanAddress) {
     await draftWorkspace(selected, revised);
     assert.deepEqual(await request("/usage"), [], "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
-    // The long goal sheet should keep Save reachable without scrolling.
-    tap(await control("保存目标", true));
+    // Pick the original download once. A retry must reuse the selected document.
+    tap(await control("添加文件", true));
+    const downloaded = (node) => documents.test(node) && node.includes('="' + previewName + '"');
+    const pickerOpened = Date.now();
+    let file = await waitForControl("original download", downloaded, {
+      stable: true,
+      stopWhen: (tree) =>
+        Date.now() - pickerOpened > 5000 && documents.test(tree) && !tree.includes(previewName),
+    });
+    if (!file) {
+      // Recents may omit text documents. Use the Downloads root in that case.
+      tap(await waitForControl("file picker navigation", (node) =>
+        documents.test(node) && /content-desc="(?:show roots|(?:show|open) navigation drawer)"/i.test(node)));
+      tap(await waitForControl("Downloads root", (node) =>
+        documents.test(node) && node.includes('text="Downloads"'), { stable: true }));
+      file = await waitForControl("original file in Downloads", downloaded, { stable: true });
+    }
+    tap(file);
+    const removeFile = english.messages["移除 %@"].replace("%@", previewName);
+    const confirmFile = await waitForControl(
+      "file picker selection",
+      (node) => documents.test(node) && /(?:text|content-desc)="(?:select|open|done)"/i.test(node) &&
+        node.includes('enabled="true"') && node.includes('clickable="true"'),
+      { stable: true, stopWhen: (tree) => tree.includes(removeFile) },
+    );
+    if (confirmFile) tap(confirmFile);
+    const saveGoal = appLabel(english.messages["保存目标"], true);
+    const saveWithFile = () => waitForControl(
+      "enabled Save with the original attachment",
+      (node, tree) => saveGoal(node) && controlEnabled(tree, removeFile, true),
+      { stable: true },
+    );
+    await withLimitedAttachmentStorage(async (dir) => {
+      writeFileSync(join(dir, "reserve"), Buffer.alloc(64 * 1024, 1));
+      tap(await saveWithFile());
+      await control(storageFull);
+      assert.deepEqual(readdirSync(dir), ["reserve"]);
+      assert.deepEqual(await request("/usage"), [], "Failed upload created a goal");
+    });
+    await sleep(4500); // Let a foreground sync complete after space becomes available.
+    const retrySave = await saveWithFile();
+    assert.deepEqual(await request("/usage"), [], "Freeing space submitted the draft");
+    console.log("Android showed the storage warning, kept the attachment and did not auto-save after 507");
+    tap(retrySave);
     tap(await control("返回列表", true));
     const usage = await request("/usage");
     assert.deepEqual(usage.map((g) => g.project), [createdID]);
@@ -1911,6 +1967,12 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(goal.title, revised.title);
     assert.equal(goal.prompt, revised.prompt);
     assert.equal(goal.execution.cwd, selected);
+    assert.equal(goal.attachments.length, 1);
+    const [attachment] = goal.attachments;
+    assert.equal(attachment.name, previewName);
+    assert.equal(readFileSync(join(home, "attachments", attachment.id), "utf8"), phoneText);
+    assert.deepEqual(copies(), savedFiles);
+    console.log("Android manually retried once and verified the original attachment name and bytes");
     assert.equal(goal.status, "resting");
     assert.equal(goal.next, 0);
     assert.deepEqual(saved.turns, []);
@@ -4421,27 +4483,22 @@ createInterface({input:process.stdin}).on('line',line=>{
   if (camera) {
     // Limit only this disposable Linux runner's upload directory. Keep the
     // saved brief available while the second of two replacements runs out of space.
-    const dir = join(home, "attachments");
     const brief = readFileSync(briefPath);
-    const options = "size=64k,mode=0700,nodev,nosuid,noexec,uid=" + process.getuid();
-    execFileSync("sudo", ["-n", "mount", "-t", "tmpfs", "-o", options, "tmpfs", dir]);
-    try {
+    await withLimitedAttachmentStorage(async (dir) => {
       writeFileSync(briefPath, brief);
       const smallFiles = ["first.txt", "second.txt"].map((name) =>
         upload(name, "text/plain", Buffer.alloc(32 * 1024, "x")),
       );
       const failed = await androidRequest("/goals/edit", attachmentForm(replaceBrief, smallFiles));
       assert.equal(failed.status, 507);
-      assert.equal(JSON.parse(failed.data).error, "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。");
+      assert.equal(JSON.parse(failed.data).error, storageFull);
       assert.deepEqual(readdirSync(dir), [savedWithAtt.attachments[0].id]);
       assert.deepEqual(readFileSync(briefPath), brief);
       const unchanged = (await request(mobileState)).goals[0];
       assert.equal(unchanged.title, savedWithAtt.title);
       assert.deepEqual(unchanged.attachments, savedWithAtt.attachments);
       console.log("Android received 507 on the second attachment, kept the original brief and left no staged files");
-    } finally {
-      execFileSync("sudo", ["-n", "umount", dir]);
-    }
+    });
   }
   // Replace the legacy JSON attachment with a full set on the phone. The
   // original base64 request exceeded the service limit at six 20 MiB files.

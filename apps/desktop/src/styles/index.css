@@ -1535,11 +1535,7 @@ header small {
 	color: var(--ink-secondary);
 	margin-right: auto;
 }
-@container (max-width: 560px) {
-	.okrBrief {
-		padding: 14px 16px;
-		gap: var(--space-2);
-	}
+@container (max-width: 340px) {
 	.okrLead,
 	.okrDecisionBody {
 		grid-template-columns: minmax(0, 1fr);
@@ -1552,11 +1548,29 @@ header small {
 	.okrNext .okrRowActions {
 		grid-column: 2;
 	}
+}
+@container (max-width: 560px) {
+	.okrBrief {
+		padding: 14px 16px;
+		gap: var(--space-2);
+	}
 	.okrResult {
 		grid-template-columns: var(--task-glyph-size) minmax(0, 1fr);
 		padding: 12px 14px;
 		column-gap: var(--space-2);
 		row-gap: var(--space-1);
+	}
+	.okrResultBody {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: var(--space-3);
+	}
+	.okrDescription {
+		flex-basis: 100%;
+	}
+	.okrTarget {
+		margin-top: 0;
 	}
 	.okrResult .okrRowActions {
 		grid-column: 2;

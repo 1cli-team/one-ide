@@ -2,13 +2,7 @@ import { tr } from "../i18n";
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ApiError } from "../apiError";
-import {
-	submitWithAttachments,
-	type Agent,
-	type Attachment,
-	type Goal,
-	type Project,
-} from "../api";
+import { submitWithAttachments, type Agent, type Goal, type Project } from "../api";
 import { SessionControls, useSessionOptions } from "./SessionControls";
 import {
 	DraftAttachmentList,
@@ -38,7 +32,12 @@ export function GoalForm({
 }) {
 	const [title, setTitle] = useState(goal?.title ?? "");
 	const [prompt, setPrompt] = useState(goal?.prompt ?? "");
-	const [existingFiles, setExistingFiles] = useState<Attachment[]>(goal?.attachments ?? []);
+	const [removedIds, setRemovedIds] = useState<string[]>([]);
+	const existingFiles = useMemo(
+		() => goal?.attachments?.filter((item) => !removedIds.includes(item.id)) ?? [],
+		[goal?.attachments, removedIds],
+	);
+	const removedFiles = goal?.attachments?.filter((item) => removedIds.includes(item.id)) ?? [];
 	const attachments = useDraftAttachments(existingFiles.length);
 	const picker = useRef<HTMLInputElement>(null);
 	const promptEditor = useRef<MentionInputHandle>(null);
@@ -81,7 +80,12 @@ export function GoalForm({
 		mutationFn: (values: Record<string, unknown> & { send: boolean }) =>
 			submitWithAttachments(
 				goal ? "/goals/edit" : "/goals",
-				{ ...values, keepAttachments: goal ? existingFiles.map((a) => a.id) : undefined },
+				{
+					...values,
+					removeAttachments: removedFiles.length ? removedFiles.map((a) => a.id) : undefined,
+					// Older desktops only understand the keep list. Omit it for edits without removals.
+					keepAttachments: removedFiles.length ? existingFiles.map((a) => a.id) : undefined,
+				},
 				attachments.draftsRef.current,
 			),
 	});
@@ -160,11 +164,25 @@ export function GoalForm({
 						existing={existingFiles}
 						drafts={attachments.drafts}
 						disabled={save.isPending}
-						onRemoveExisting={(id) =>
-							setExistingFiles((prev) => prev.filter((item) => item.id !== id))
-						}
+						onRemoveExisting={(id) => setRemovedIds((ids) => [...ids, id])}
 						onRemoveDraft={removeDraft}
 					/>
+					{removedFiles.map(({ id, name }) => (
+						<div className="actions setup pendingRemoval" key={id}>
+							<small>{tr("保存时移除 %@", name || id)}</small>
+							<button
+								type="button"
+								aria-label={tr("撤销移除 %@", name || id)}
+								disabled={save.isPending || totalFiles >= maxAttachments}
+								onClick={() => setRemovedIds((ids) => ids.filter((item) => item !== id))}
+							>
+								{tr("撤销移除")}
+							</button>
+						</div>
+					))}
+					{removedFiles.length > 0 && totalFiles >= maxAttachments && (
+						<small>{tr("附件已满，请先移除一个待上传的文件。")}</small>
+					)}
 					<MentionInput
 						ref={promptEditor}
 						draftKey={goal?.id ?? "new-goal"}

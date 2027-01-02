@@ -647,6 +647,7 @@ type input struct {
 	Execution                                                                                        *execution
 	Attachments                                                                                      []fileUpload
 	KeepAttachments                                                                                  *[]string
+	RemoveAttachments                                                                                []string
 	ID, Project, Path, Name, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
 	Minutes                                                                                          int
 	Send                                                                                             bool
@@ -859,7 +860,7 @@ func (a *app) editGoal(p input) (any, error) {
 	}
 	var existingAtts []attachment
 	_ = json.Unmarshal([]byte(rawAtts), &existingAtts)
-	kept, dropped := partitionAttachments(existingAtts, p.KeepAttachments)
+	kept, dropped := p.partitionAttachments(existingAtts)
 	if len(kept)+len(p.Attachments) > maxAttachments {
 		return nil, errors.New("最多上传 6 个附件")
 	}
@@ -904,7 +905,7 @@ func (a *app) editGoal(p input) (any, error) {
 	previous.Cwd = filepath.FromSlash(previous.Cwd)
 	existingAtts = nil
 	_ = json.Unmarshal([]byte(rawAtts), &existingAtts)
-	kept, dropped = partitionAttachments(existingAtts, p.KeepAttachments)
+	kept, dropped = p.partitionAttachments(existingAtts)
 	if len(kept)+len(newAtts) > maxAttachments {
 		a.mu.Unlock()
 		a.removeAttachments(attachmentIDs(newAtts))
@@ -948,19 +949,18 @@ func (a *app) editGoal(p input) (any, error) {
 	return object{"id": p.ID}, nil
 }
 
-func partitionAttachments(existing []attachment, keep *[]string) (kept []attachment, dropped []string) {
-	if keep == nil {
-		return existing, nil
-	}
-	keepSet := make(map[string]bool, len(*keep))
-	for _, id := range *keep {
-		keepSet[id] = true
-	}
+// An editor cannot know which files another device added during its upload.
+// Only older clients express removal by omission from a keep list.
+func (p *input) partitionAttachments(existing []attachment) (kept []attachment, dropped []string) {
 	for _, att := range existing {
-		if keepSet[att.ID] {
-			kept = append(kept, att)
-		} else {
+		remove := slices.Contains(p.RemoveAttachments, att.ID)
+		if p.RemoveAttachments == nil && p.KeepAttachments != nil {
+			remove = !slices.Contains(*p.KeepAttachments, att.ID)
+		}
+		if remove {
 			dropped = append(dropped, att.ID)
+		} else {
+			kept = append(kept, att)
 		}
 	}
 	return kept, dropped

@@ -2748,6 +2748,9 @@ footer {
 .promptComposer .draftAttachments {
 	margin-bottom: 0;
 }
+.pendingRemoval small {
+	overflow-wrap: anywhere;
+}
 .promptComposerBar {
 	display: flex;
 	align-items: center;

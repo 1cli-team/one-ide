@@ -1784,6 +1784,7 @@ async function pairFromCamera(exchange, lanAddress) {
       const added = addedCopies(before);
       assert.equal(added.length, 1);
       assert.equal(added[0].split(/\s+/)[0], digest(text));
+      return added[0].split("/").at(-1);
     }
     // A provider can create an empty document before the app receives its URI.
     // Never delete it: another provider may have returned an existing destination.
@@ -1886,7 +1887,7 @@ async function pairFromCamera(exchange, lanAddress) {
     const beforeRetry = copies();
     tap(await saveDialog(movedName));
     await previewVisible(editedText, recoveredText, "saved");
-    checkSavedCopy(beforeRetry, editedText);
+    const replacementName = checkSavedCopy(beforeRetry, editedText);
     const savedFiles = copies();
     console.log("Android saved the offline edit once on manual retry and preserved every earlier copy");
     back();
@@ -1971,24 +1972,26 @@ async function pairFromCamera(exchange, lanAddress) {
     await draftWorkspace(selected, revised);
     assert.deepEqual(await request("/usage"), [], "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
-    const removeFile = english.messages["移除 %@"].replace("%@", previewName);
+    const removeLabel = (name) => english.messages["移除 %@"].replace("%@", name);
+    const removeFile = removeLabel(previewName);
     const saveGoal = appLabel(english.messages["保存目标"], true);
-    const saveWithFile = () => waitForControl(
-      "enabled Save with the original attachment",
-      (node, tree) => saveGoal(node) && controlEnabled(tree, removeFile, true),
+    const saveEdit = appLabel(english.messages["保存更改"], true);
+    const saveWithFile = (name = previewName, save = saveGoal) => waitForControl(
+      "enabled Save with the selected attachment",
+      (node, tree) => save(node) && controlEnabled(tree, removeLabel(name), true),
       { stable: true },
     );
-    async function attachDownload() {
+    async function attachDownload(name = previewName, save = saveGoal) {
       tap(await control("添加文件", true));
       // DocumentsUI can group the filename and metadata in one accessible row.
       // This name is unique in the disposable Downloads folder. Check the exact
       // name again on the app's attachment chip before attempting to save.
-      const downloaded = (node) => documents.test(node) && node.includes(previewName);
+      const downloaded = (node) => documents.test(node) && node.includes(name);
       const pickerOpened = Date.now();
       let file = await waitForControl("original download", downloaded, {
         stable: true,
         stopWhen: (tree) =>
-          Date.now() - pickerOpened > 5000 && documents.test(tree) && !tree.includes(previewName),
+          Date.now() - pickerOpened > 5000 && documents.test(tree) && !tree.includes(name),
       });
       if (!file) {
         // Recents may omit text documents. Use the Downloads root in that case.
@@ -2022,13 +2025,16 @@ async function pairFromCamera(exchange, lanAddress) {
         tap(confirmFile);
         console.log("Android confirmed the document selection in the system picker");
       }
-      return saveWithFile();
+      return saveWithFile(name, save);
     }
     async function failUpload(dir, button, before) {
-      writeFileSync(join(dir, "reserve"), Buffer.alloc(64 * 1024, 1));
+      const { bavail, bsize } = statfsSync(dir);
+      assert.ok(bavail * bsize > 0 && bavail * bsize <= 64 * 1024);
+      writeFileSync(join(dir, "reserve"), Buffer.alloc(bavail * bsize, 1));
+      const originals = readdirSync(dir).sort();
       tap(button);
       await control(storageFull);
-      assert.deepEqual(readdirSync(dir), ["reserve"]);
+      assert.deepEqual(readdirSync(dir).sort(), originals);
       assert.deepEqual(await request("/usage"), before, "Failed upload changed the goal list");
     }
     async function savedDraft(before, draft, workspace) {
@@ -2056,8 +2062,8 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(await request("/usage"), [], "Freeing space submitted the draft");
     console.log("Android showed the storage warning, kept the attachment and did not auto-save after 507");
     tap(retrySave);
-    tap(await control("返回列表", true));
-    const { usage, goal } = await savedDraft([], revised, selected);
+    await control("返回列表", true);
+    const { usage: beforeEdit, goal } = await savedDraft([], revised, selected);
     assert.equal(goal.attachments.length, 1);
     const [attachment] = goal.attachments;
     assert.equal(attachment.name, previewName);
@@ -2065,6 +2071,54 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(copies(), savedFiles);
     console.log("Android manually retried once and verified the original attachment name and bytes");
     console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
+
+    // Replace the saved file from the editor, then recover the original in the
+    // same draft without losing the title edit or uploading the original again.
+    tap(await control("目标操作", true));
+    tap(await waitForControl("edit saved goal", appLabel(english.messages["编辑目标"]), { stable: true }));
+    await saveWithFile(previewName, saveEdit);
+    tap(await waitForControl("saved goal title", (node) => textInput(node) && node.includes(revised.title)));
+    shell("input", "keyevent", "KEYCODE_MOVE_END");
+    shell("input", "text", "kept");
+    shell("input", "keyevent", "KEYCODE_TAB");
+    const changedTitle = revised.title + "kept";
+    const undoFile = english.messages["撤销移除 %@"].replace("%@", previewName);
+    tap(await appText(removeFile, true));
+    await appText(undoFile, true);
+    const replace = await attachDownload(replacementName, saveEdit);
+    const originalPath = join(home, "attachments", attachment.id);
+    const originalBytes = readFileSync(originalPath);
+    await withLimitedAttachmentStorage(async (dir) => {
+      // The temporary mount covers the original directory during this edit.
+      writeFileSync(originalPath, originalBytes);
+      await failUpload(dir, replace, beforeEdit);
+      const beforeUndo = (await request("/state?project=" + createdID)).goals[0];
+      assert.equal(beforeUndo.title, revised.title);
+      assert.deepEqual(beforeUndo.attachments, goal.attachments);
+      assert.deepEqual(readFileSync(originalPath), originalBytes);
+      console.log("Android replacement returned 507 without changing the saved title or the original attachment");
+      tap(await appText(removeLabel(replacementName), true));
+      tap(await appText(undoFile, true));
+      const keep = await waitForControl(
+        "unsaved title edit with the original file restored",
+        (node, tree) =>
+          saveEdit(node) && tree.includes(changedTitle) && controlEnabled(tree, removeFile, true) &&
+          !tree.includes(undoFile) && !tree.includes(removeLabel(replacementName)) &&
+          !tree.includes(english.messages[storageFull]),
+        { stable: true },
+      );
+      assert.deepEqual(await request("/usage"), beforeEdit, "Undo submitted the edit");
+      tap(keep);
+      tap(await control("返回列表", true));
+      assert.deepEqual(readFileSync(originalPath), originalBytes);
+      assert.deepEqual(readdirSync(dir).sort(), [attachment.id, "reserve"].sort());
+    });
+    const { usage, goal: edited } = await savedDraft([], { ...revised, title: changedTitle }, selected);
+    assert.equal(edited.id, goal.id);
+    assert.deepEqual(edited.attachments, goal.attachments);
+    assert.deepEqual(readFileSync(originalPath), originalBytes);
+    assert.deepEqual(copies(), savedFiles);
+    console.log("Android undid removal after 507 and saved the edited title with the same goal and attachment IDs");
     tap(await control("产物与目录", true));
     await appText(notes, true);
     back();
@@ -4600,7 +4654,21 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(savedWithAtt.attachments.length, 1);
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
-  const replaceBrief = { ...draft, id: first, execution: { cwd: remoteCwd }, keepAttachments: [] };
+  const editDraft = { ...draft, id: first, execution: { cwd: remoteCwd } };
+  const replaceBrief = {
+    ...editDraft,
+    keepAttachments: [],
+    removeAttachments: [savedWithAtt.attachments[0].id],
+  };
+  async function editDuringUpload(form, change) {
+    const { type, chunks } = streamForm(form);
+    async function* stream() {
+      yield (await chunks.next()).value;
+      await change();
+      yield* chunks;
+    }
+    return JSON.parse(await exchange(JSON.stringify({ path: "/goals/edit", type }), stream()));
+  }
   if (camera || showDesktop) {
     // Keep the saved brief available while replacing it on a small volume.
     const brief = readFileSync(briefPath);
@@ -4624,7 +4692,27 @@ createInterface({input:process.stdin}).on('line',line=>{
     assert.deepEqual(readFileSync(briefPath), brief);
     if (showDesktop) console.log("Windows restored the original attachment directory after the 64 MiB NTFS volume filled");
   }
-  // Replace the legacy JSON attachment with a full set on the phone. The
+  // The phone replaces the brief while the desktop adds a file with the same name.
+  const phoneBrief = attachmentForm(replaceBrief, [upload("brief.txt", "text/plain", "phone")]);
+  let desktopBrief;
+  const replaced = await editDuringUpload(phoneBrief, async () => {
+    await request("/goals/edit", {
+      ...editDraft,
+      attachments: [{ name: "brief.txt", mime: "text/plain", data: Buffer.from("desktop").toString("base64") }],
+    });
+    const current = (await request(mobileState)).goals[0].attachments;
+    assert.equal(current.length, 2);
+    desktopBrief = current[1];
+  });
+  assert.equal(replaced.status, 200);
+  const merged = (await phoneAPI(mobileState)).goals[0].attachments;
+  assert.equal(merged.length, 2, "Replacing the brief discarded the other device's attachment");
+  assert.equal(merged[0].id, desktopBrief.id);
+  assert.ok(!existsSync(briefPath));
+  assert.deepEqual(merged.map((file) => readFileSync(join(home, "attachments", file.id), "utf8")), ["desktop", "phone"]);
+  console.log("Android replaced only the selected attachment and kept the same-name desktop upload");
+
+  // Replace both attachments with a full set on the phone. The
   // original base64 request exceeded the service limit at six 20 MiB files.
   const sample = new File([Buffer.alloc(20 * 1024 * 1024, "design")], "sample.bin");
   const files = Array.from({ length: 6 }, (_, i) => ({
@@ -4632,8 +4720,8 @@ createInterface({input:process.stdin}).on('line',line=>{
     mime: "application/octet-stream",
     file: sample,
   }));
-  await phoneAPI("/goals/edit", attachmentForm(replaceBrief, files));
-  assert.ok(!existsSync(briefPath));
+  await phoneAPI("/goals/edit", attachmentForm({ ...editDraft, keepAttachments: [] }, files));
+  assert.ok(merged.every((file) => !existsSync(join(home, "attachments", file.id))));
   const uploaded = (await request("/state?project=" + local)).goals[0].attachments;
   assert.deepEqual(
     uploaded.map((a) => a.name),
@@ -4670,14 +4758,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   const replacement = attachmentForm({ ...draft, id: first }, [
     upload("new.txt", "text/plain", spec),
   ]);
-  const { type, chunks } = streamForm(replacement);
-  async function* revokeDuringUpload() {
-    yield (await chunks.next()).value;
-    await request("/mobile/revoke", { id: deviceID });
-    yield* chunks;
-  }
-  const edit = JSON.stringify({ path: "/goals/edit", type });
-  assert.equal(JSON.parse(await exchange(edit, revokeDuringUpload())).status, 401);
+  const revokedUpload = await editDuringUpload(replacement, () => request("/mobile/revoke", { id: deviceID }));
+  assert.equal(revokedUpload.status, 401);
   assert.deepEqual((await request(mobileState)).goals[0], saved);
   assert.deepEqual(attachmentFiles(), beforeRevoke);
   assert.equal((await androidRequest("/state")).status, 401);

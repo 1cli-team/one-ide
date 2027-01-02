@@ -30,13 +30,10 @@ private struct TraceStep: Decodable, Identifiable, Equatable {
   }
 }
 
-private struct ForcedOpen: Equatable {
-  let open: Bool
-  let seq: Int
-}
+private let groupPageSize = 40
 
 private enum ActionCategory {
-  case run, read, edit, delete, search, fetch, record, memory, other
+  case goalQuery, run, read, edit, delete, search, fetch, record, memory, other
 }
 
 private struct ToolMeta {
@@ -96,18 +93,19 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
 }
 
 @MainActor private func classifyBuiltinText(_ low: String, rawName: String) -> ToolMeta? {
-  if low.contains("record_event") || low.contains("add_comment")
-    || low.contains("upsert_key_result") || low.contains("set_goal_summary")
-  {
+  if low.contains("upsert_key_result") {
+    return ToolMeta(category: .record, verb: tr("更新结果"), rawName: rawName)
+  }
+  if low.contains("set_goal_summary") {
+    return ToolMeta(category: .record, verb: tr("刷新摘要"), rawName: rawName)
+  }
+  if low.contains("record_event") || low.contains("add_comment") {
     return ToolMeta(category: .record, verb: tr("记录"), rawName: rawName)
   }
   if low.contains("memory_recall") || low.contains("memory_remember")
     || low.contains("memory_forget") || low.contains("memoryh")
   {
     return ToolMeta(category: .memory, verb: tr("记忆"), rawName: rawName)
-  }
-  if low.contains("get_goal") {
-    return ToolMeta(category: .read, verb: tr("查询"), rawName: rawName)
   }
   return nil
 }
@@ -156,6 +154,11 @@ private func normalizeRawToolName(_ name: String, _ title: String, _ toolKind: S
 
 @MainActor private func classifyTool(_ step: TraceStep) -> ToolMeta {
   let rawName = normalizeRawToolName(step.name, step.title, step.toolKind)
+  if rawName.trimmingCharacters(in: .whitespaces).lowercased()
+    .wholeMatch(of: #/(?:one[-_]ide/)?(?:get_goal|list_goals)/#) != nil
+  {
+    return ToolMeta(category: .goalQuery, verb: tr("查询目标"), rawName: rawName)
+  }
   let nameLow = step.name.trimmingCharacters(in: .whitespaces).lowercased()
   let titleLow = step.title.trimmingCharacters(in: .whitespaces).lowercased()
   let kind = step.toolKind.lowercased()
@@ -221,7 +224,16 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
   return blocks
 }
 
+@MainActor func formatCallCount(_ count: Int) -> String {
+  count == 1 ? tr("1 次调用") : tr("%@ 次调用", count)
+}
+
 @MainActor private func summarizeToolGroup(_ steps: [TraceStep]) -> String {
+  // A failed or pending write is an attempt, not a recorded update.
+  if steps.contains(where: { $0.status != "completed" }) {
+    return steps.count == 1 ? classifyTool(steps[0]).verb : formatCallCount(steps.count)
+  }
+  var goalQuery = 0
   var run = 0
   var read = 0
   var edit = 0
@@ -232,6 +244,7 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
   var other = 0
   for s in steps {
     switch classifyTool(s).category {
+    case .goalQuery: goalQuery += 1
     case .run: run += 1
     case .read: read += 1
     case .edit, .delete: edit += 1
@@ -243,14 +256,18 @@ private func groupSteps(_ steps: [TraceStep], onlyFailed: Bool) -> [ProcessBlock
     }
   }
   var parts: [String] = []
-  if run > 0 { parts.append(tr("已运行 %@ 个命令", run)) }
-  if read > 0 { parts.append(tr("已读取 %@ 个文件", read)) }
-  if edit > 0 { parts.append(tr("已修改 %@ 个文件", edit)) }
-  if search > 0 { parts.append(tr("已搜索 %@ 次", search)) }
-  if fetch > 0 { parts.append(tr("已获取 %@ 个网页", fetch)) }
-  if memory > 0 { parts.append(tr("已访问记忆 %@ 次", memory)) }
-  if record > 0 { parts.append(tr("已记录 %@ 条进展", record)) }
-  if other > 0 { parts.append(tr("已调用 %@ 个工具", other)) }
+  func add(_ count: Int, _ single: String, _ plural: String) {
+    if count > 0 { parts.append(count == 1 ? tr(single) : tr(plural, count)) }
+  }
+  add(goalQuery, "已查询目标 1 次", "已查询目标 %@ 次")
+  add(run, "已运行 1 个命令", "已运行 %@ 个命令")
+  add(read, "已读取 1 个文件", "已读取 %@ 个文件")
+  add(edit, "已修改 1 个文件", "已修改 %@ 个文件")
+  add(search, "已搜索 1 次", "已搜索 %@ 次")
+  add(fetch, "已获取 1 个网页", "已获取 %@ 个网页")
+  add(memory, "已访问记忆 1 次", "已访问记忆 %@ 次")
+  add(record, "已记录 1 条进展", "已记录 %@ 条进展")
+  add(other, "已调用 1 个工具", "已调用 %@ 个工具")
   let sep = Preferences.shared.language == .english ? ", " : "，"
   if parts.isEmpty { return tr("已调用 %@ 个工具", steps.count) }
   if parts.count <= 2 { return parts.joined(separator: sep) }
@@ -620,6 +637,39 @@ private func nonEmptyString(_ value: Any?) -> String? {
   return trimmed.isEmpty ? nil : trimmed
 }
 
+// Let the counts move together below the label before splitting a number from its unit.
+private struct ToolCounts: View {
+  let label: String
+  let failed: Int
+  let interrupted: Int
+
+  @ViewBuilder private var outcomes: some View {
+    if failed > 0 { Text(tr("%@ 次失败", failed)).foregroundStyle(.danger) }
+    if interrupted > 0 { Text(tr("%@ 次中断", interrupted)).foregroundStyle(.inkTertiary) }
+  }
+
+  var body: some View {
+    if failed == 0 && interrupted == 0 {
+      Text(label)
+    } else {
+      let counts = HStack(spacing: Deernova.space2) { outcomes }.font(.caption).monospacedDigit()
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Deernova.space2) {
+          Text(label)
+          counts
+        }.fixedSize()
+        VStack(alignment: .leading, spacing: 0) {
+          Text(label)
+          ViewThatFits(in: .horizontal) {
+            counts.fixedSize()
+            VStack(alignment: .leading, spacing: 0) { outcomes }.font(.caption).monospacedDigit()
+          }
+        }
+      }
+    }
+  }
+}
+
 // MARK: - Main Execution Process View
 
 struct ToolTimeline: View {
@@ -631,8 +681,12 @@ struct ToolTimeline: View {
   @State private var receivedAt: Date = .now
   @State private var issue: String?
   @State private var retry = 0
-  @State private var onlyFailed = false
-  @State private var expandAll: ForcedOpen? = nil
+  // The failure filter removes whole groups. Keep the original disclosure and page state per turn.
+  @State private var defaultOpen = false
+  @State private var openBlocks: [String: Bool] = [:]
+  @State private var limits: [String: Int] = [:]
+  @State private var failureBlocks: [String: Bool]?
+  private var onlyFailed: Bool { failureBlocks != nil }
 
   private var pollTaskID: String {
     "\(phase == .active)|\(entry.id)|\(entry.status)|\(entry.callCount)|\(retry)"
@@ -646,7 +700,18 @@ struct ToolTimeline: View {
   }
   private var toolSteps: [TraceStep] { steps.filter { $0.kind == "tool" } }
   private var failedCount: Int { toolSteps.filter { $0.status == "failed" }.count }
-  private var hasExpandable: Bool { steps.contains { $0.kind == "thought" || $0.kind == "tool" } }
+  private var interruptedCount: Int { toolSteps.filter { $0.status == "interrupted" }.count }
+
+  private func disclosure(_ id: String) -> Binding<Bool> {
+    if onlyFailed {
+      return Binding(
+        get: { failureBlocks?[id] ?? true },
+        set: { failureBlocks?[id] = $0 })
+    }
+    return Binding(
+      get: { openBlocks[id] ?? defaultOpen },
+      set: { openBlocks[id] = $0 })
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space4) {
@@ -661,20 +726,24 @@ struct ToolTimeline: View {
             Text(tr("尚无执行过程")).font(.subheadline).foregroundStyle(.inkTertiary)
           }
         } else {
-          if !toolSteps.isEmpty || hasExpandable {
-            HStack(spacing: Deernova.space3) {
+          let blocks = groupSteps(steps, onlyFailed: onlyFailed)
+          let expandable = blocks.filter { block in
+            if case .message = block { return false }
+            return true
+          }
+          if !toolSteps.isEmpty || !expandable.isEmpty {
+            let counts = Group {
               if !toolSteps.isEmpty {
-                Text(tr("%@ 次调用", toolSteps.count))
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+                ToolCounts(
+                  label: formatCallCount(toolSteps.count), failed: failedCount,
+                  interrupted: interruptedCount
+                ).font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
               }
-              if failedCount > 0 {
-                Text(tr("%@ 次失败", failedCount))
-                  .font(.caption).monospacedDigit().foregroundStyle(.danger)
-              }
-              Spacer(minLength: 0)
+            }
+            let controls = HStack(spacing: Deernova.space3) {
               if failedCount > 0 {
                 Button {
-                  onlyFailed.toggle()
+                  failureBlocks = onlyFailed ? nil : [:]
                 } label: {
                   Text(tr("只看失败 (%@)", failedCount))
                     .font(.caption.weight(onlyFailed ? .medium : .regular))
@@ -686,31 +755,44 @@ struct ToolTimeline: View {
                       in: RoundedRectangle(cornerRadius: Deernova.radiusXs))
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(onlyFailed ? .isSelected : [])
               }
-              if hasExpandable && !onlyFailed {
+              if !expandable.isEmpty && !onlyFailed {
+                let allOpen = expandable.allSatisfy { openBlocks[$0.id] ?? defaultOpen }
                 Button {
-                  expandAll = ForcedOpen(
-                    open: !(expandAll?.open ?? false), seq: (expandAll?.seq ?? 0) + 1)
+                  defaultOpen = !allOpen
+                  openBlocks.removeAll()
                 } label: {
-                  Text(tr((expandAll?.open ?? false) ? "全部收起" : "全部展开"))
+                  Text(tr(allOpen ? "全部收起" : "全部展开"))
                     .font(.caption).foregroundStyle(.inkTertiary)
                 }
                 .buttonStyle(.plain)
               }
             }
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: Deernova.space3) {
+                counts.fixedSize()
+                Spacer(minLength: 0)
+                controls.fixedSize()
+              }
+              VStack(alignment: .leading, spacing: Deernova.space1) {
+                counts
+                controls
+              }
+            }
           }
 
-          let blocks = groupSteps(steps, onlyFailed: onlyFailed)
           ForEach(blocks) { block in
             switch block {
             case .thought(let step):
               ThinkingBlockView(
-                step: step, liveNow: step.isLive ? now : nil, forcedOpen: expandAll)
+                step: step, liveNow: step.isLive ? now : nil, open: disclosure(block.id))
             case .tools(_, let group):
               ToolGroupView(
                 steps: group, liveNow: group.contains(where: \.isLive) ? now : nil,
-                forcedOpen: expandAll, onlyFailed: onlyFailed,
-                detailView: $detailView)
+                onlyFailed: onlyFailed, detailView: $detailView, open: disclosure(block.id),
+                visibleCount: limits[block.id] ?? groupPageSize,
+                showMore: { limits[block.id, default: groupPageSize] += groupPageSize })
             case .message(let step):
               ReportText(bodyText: step.output)
                 .font(.deernovaBody)
@@ -730,7 +812,7 @@ struct ToolTimeline: View {
       }
     }
     .onChange(of: failedCount) { _, newValue in
-      if newValue == 0 && onlyFailed { onlyFailed = false }
+      if newValue == 0 { failureBlocks = nil }
     }
     .task(id: pollTaskID) {
       guard phase == .active else { return }
@@ -766,15 +848,7 @@ struct ToolTimeline: View {
 private struct ThinkingBlockView: View {
   let step: TraceStep
   let liveNow: Int?
-  let forcedOpen: ForcedOpen?
-  @State private var open: Bool
-
-  init(step: TraceStep, liveNow: Int?, forcedOpen: ForcedOpen?) {
-    self.step = step
-    self.liveNow = liveNow
-    self.forcedOpen = forcedOpen
-    _open = State(initialValue: forcedOpen?.open ?? false)
-  }
+  @Binding var open: Bool
 
   private var label: String {
     if step.isLive { return tr("正在思考") }
@@ -802,6 +876,7 @@ private struct ThinkingBlockView: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityValue(open ? tr("已展开") : tr("已收起"))
 
       if open {
         let content = step.output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -821,34 +896,21 @@ private struct ThinkingBlockView: View {
         .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
     }
-    .onChange(of: forcedOpen) { _, next in
-      if let next { open = next.open }
-    }
   }
 }
 
 private struct ToolGroupView: View {
   let steps: [TraceStep]
   let liveNow: Int?
-  let forcedOpen: ForcedOpen?
   let onlyFailed: Bool
   @Binding var detailView: String
-  @State private var open: Bool
-  @State private var visibleCount = 40
-
-  init(
-    steps: [TraceStep], liveNow: Int?, forcedOpen: ForcedOpen?, onlyFailed: Bool,
-    detailView: Binding<String>
-  ) {
-    self.steps = steps
-    self.liveNow = liveNow
-    self.forcedOpen = forcedOpen
-    self.onlyFailed = onlyFailed
-    self._detailView = detailView
-    _open = State(initialValue: onlyFailed || forcedOpen?.open == true)
-  }
+  @Binding var open: Bool
+  let visibleCount: Int
+  let showMore: () -> Void
 
   private var failedCount: Int { steps.filter { $0.status == "failed" }.count }
+
+  private var interruptedCount: Int { steps.filter { $0.status == "interrupted" }.count }
 
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space2) {
@@ -859,15 +921,13 @@ private struct ToolGroupView: View {
           Image(systemName: "wrench.adjustable")
             .font(.footnote)
             .foregroundStyle(.inkTertiary)
-          Text(summarizeToolGroup(steps))
-            .font(.deernovaBody)
-            .foregroundStyle(.inkSecondary)
-            .multilineTextAlignment(.leading)
-          if failedCount > 0 && !onlyFailed {
-            Text(tr("%@ 次失败", failedCount))
-              .font(.caption).monospacedDigit().foregroundStyle(.danger)
-              .fixedSize()
-          }
+          ToolCounts(
+            label: summarizeToolGroup(steps), failed: onlyFailed ? 0 : failedCount,
+            interrupted: interruptedCount
+          )
+          .font(.deernovaBody)
+          .foregroundStyle(.inkSecondary)
+          .multilineTextAlignment(.leading)
           Image(systemName: "chevron.right")
             .font(.caption.weight(.semibold))
             .foregroundStyle(.inkTertiary)
@@ -878,6 +938,7 @@ private struct ToolGroupView: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      .accessibilityValue(open ? tr("已展开") : tr("已收起"))
 
       if open {
         let shown = onlyFailed ? steps : Array(steps.prefix(visibleCount))
@@ -888,9 +949,7 @@ private struct ToolGroupView: View {
               step: step, liveNow: step.isLive ? liveNow : nil, detailView: $detailView)
           }
           if remaining > 0 {
-            Button {
-              visibleCount += 40
-            } label: {
+            Button(action: showMore) {
               Text(tr("显示其余 %@ 步", remaining))
                 .font(.caption).foregroundStyle(.inkSecondary)
                 .padding(.vertical, 6).padding(.horizontal, 6)
@@ -905,12 +964,6 @@ private struct ToolGroupView: View {
         .padding(.leading, (Deernova.iconSizeMd - Deernova.strokeLine) / 2)
       }
     }
-    .onChange(of: onlyFailed) { _, flag in
-      open = flag ? true : (forcedOpen?.open == true)
-    }
-    .onChange(of: forcedOpen) { _, next in
-      if let next, !onlyFailed { open = next.open }
-    }
   }
 }
 
@@ -922,9 +975,8 @@ private struct StepRowView: View {
 
   private var meta: ToolMeta { classifyTool(step) }
   private var summaryLine: String {
-    let base =
-      !step.summary.isEmpty
-      ? step.summary : (step.title != step.name ? step.title : "")
+    let redundant = step.title == step.name || meta.rawName.hasSuffix("/" + step.title)
+    let base = step.summary.isEmpty && !redundant ? step.title : step.summary
     if step.status == "failed", let err = extractErrorReason(step) {
       if base.isEmpty { return err }
       if base.contains(err) { return base }
@@ -933,9 +985,19 @@ private struct StepRowView: View {
     return base
   }
   private var durationText: String {
-    if step.status == "interrupted" && step.ended == nil { return tr("已中断") }
-    guard let ms = step.durationMs(now: liveNow), ms > 0 || step.ended == nil else { return "" }
-    return formatElapsed(ms)
+    let state = step.status == "interrupted" ? tr("已中断") : ""
+    guard let ms = step.durationMs(now: liveNow), ms > 0 || step.ended == nil else { return state }
+    return [state, formatElapsed(ms)].filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  private var spokenStatus: String {
+    switch step.status {
+    case "completed": tr("已完成")
+    case "failed": tr("失败")
+    case "pending": tr("等待中")
+    case "in_progress": tr("执行中")
+    default: ""  // Interrupted is already part of the duration.
+    }
   }
 
   var body: some View {
@@ -943,24 +1005,38 @@ private struct StepRowView: View {
       Button {
         if step.hasDetail { expanded.toggle() }
       } label: {
-        HStack(spacing: Deernova.space2) {
-          statusGlyph
+        let action = HStack(spacing: Deernova.space2) {
+          statusGlyph.accessibilityHidden(true)
           Text(meta.verb)
             .font(.deernovaCallout.weight(.semibold))
             .foregroundStyle(step.status == "interrupted" ? .inkTertiary : .ink)
-            .fixedSize()
-          if !summaryLine.isEmpty {
-            Text(summaryLine)
-              .font(.caption.monospaced())
-              .foregroundStyle(step.status == "failed" ? .danger : .inkSecondary)
-              .lineLimit(1)
+        }
+        let duration = Text(durationText)
+          .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+        let summary = summaryLine
+        let failed = step.status == "failed"
+        let message = Text(summary)
+          .font(.caption.monospaced())
+          .foregroundStyle(failed ? .danger : .inkSecondary)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            action.fixedSize()
+            if !summary.isEmpty {
+              message.lineLimit(1).fixedSize(horizontal: failed, vertical: false)
+            }
+            Spacer(minLength: 0)
+            if !durationText.isEmpty { duration.fixedSize() }
           }
-          Spacer(minLength: 0)
-          if !durationText.isEmpty {
-            Text(durationText)
-              .font(.caption).monospacedDigit()
-              .foregroundStyle(.inkTertiary)
-              .fixedSize()
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            if step.status == "interrupted" {
+              action
+              duration
+            } else if durationText.isEmpty {
+              action
+            } else {
+              GoalInfoRow(leading: action, trailing: duration)
+            }
+            if !summary.isEmpty { message.lineLimit(failed ? 3 : 1) }
           }
         }
         .padding(.horizontal, 6)
@@ -969,6 +1045,9 @@ private struct StepRowView: View {
       }
       .buttonStyle(.plain)
       .disabled(!step.hasDetail)
+      .accessibilityValue(
+        [spokenStatus, step.hasDetail ? (expanded ? tr("已展开") : tr("已收起")) : ""]
+          .filter { !$0.isEmpty }.joined(separator: " "))
 
       if expanded && step.hasDetail {
         ToolDetailView(step: step, meta: meta, detailView: $detailView)
@@ -1012,7 +1091,8 @@ private struct ToolDetailModel {
   var hasPreview: Bool { !inputFields.isEmpty || !outputFields.isEmpty || !diffs.isEmpty }
   var hasRaw: Bool { parsedInput != nil || parsedOutput != nil }
 
-  @MainActor init(step: TraceStep, category: ActionCategory) {
+  @MainActor init(step: TraceStep, category action: ActionCategory) {
+    let category: ActionCategory = action == .goalQuery ? .read : action
     let input = parsePayload(step.input)
     let output = parsePayload(step.output)
     self.parsedInput = input
@@ -1421,6 +1501,7 @@ private struct RunningFooterView: View {
     if step.kind == "thought" { return tr("正在思考") }
     if step.kind == "message" { return tr("正在生成回复") }
     switch classifyTool(step).category {
+    case .goalQuery: return tr("正在查询目标")
     case .run: return tr("正在运行命令")
     case .read: return tr("正在读取文件")
     case .edit, .delete: return tr("正在修改文件")

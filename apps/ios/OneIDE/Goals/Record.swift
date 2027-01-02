@@ -1,11 +1,32 @@
 import SwiftUI
 
+/// Keep related items together when the two columns no longer fit.
+struct GoalInfoRow<Leading: View, Trailing: View>: View {
+  let leading: Leading
+  let trailing: Trailing
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        leading
+        Spacer(minLength: Deernova.space2)
+        trailing
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        leading
+        trailing
+      }
+    }
+  }
+}
+
 struct EntryTime: View {
+  @Environment(\.goalDay) private var today
   let created: TimeInterval
   var body: some View {
-    Text(formatTimestamp(Date(timeIntervalSince1970: created)))
+    Text(formatTimestamp(Date(timeIntervalSince1970: created), today: today))
       .monospacedDigit()
-      .lineLimit(1)
+      .fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -106,7 +127,8 @@ struct AuthorMark: View {
     Group {
       if isPerson {
         Image(systemName: "person")
-          .font(.caption2.weight(.medium))
+          .resizable().scaledToFit().fontWeight(.medium)
+          .frame(width: 14, height: 14)
           .foregroundStyle(.ink)
           .frame(width: Deernova.iconSizeLg, height: Deernova.iconSizeLg)
           .background(.fillSelected, in: Circle())
@@ -125,21 +147,65 @@ struct AuthorMark: View {
   }
 }
 
+private struct TurnCitation: View {
+  let quoted: OKRTarget
+  let board: GoalOKR?
+  @State private var reading = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    Button {
+      reading = true
+    } label: {
+      HStack(spacing: Deernova.space1) {
+        Text(tr("核对评论引用"))
+        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+      }
+      .font(.footnote).foregroundStyle(.ink)
+      .frame(minHeight: Deernova.hitMin).contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .sheet(isPresented: $reading) {
+      GoalDetailReader(title: tr("核对评论引用")) {
+        let current = board?.currentTarget(for: quoted)
+        let summary = quoted.kind == "summary"
+        let title = quoted.pointsToPreviousSummary(in: board) ? tr("上次摘要") : tr("当前值")
+        let turn =
+          summary ? board?.summary?.turn : board?.keyResults.first { $0.key == quoted.key }?.turn
+        VStack(alignment: .leading, spacing: Deernova.space2) {
+          if let turn {
+            Text(title + " · " + tr("第 %@ 轮", turn)).font(.caption).foregroundStyle(.inkSecondary)
+          } else {
+            Text(title).font(.caption).foregroundStyle(.inkSecondary)
+          }
+          Text(current?.citation(in: board) ?? (turn == nil ? "—" : tr("此项已清空")))
+          Divider().padding(.vertical, Deernova.space2)
+          Text(tr("评论引用")).font(.caption).foregroundStyle(.inkSecondary)
+          Text(quoted.citation(in: board))
+            .anchorPreference(key: GoalQuoteBounds.self, value: .bounds) { $0 }
+        }.foregroundStyle(.ink)
+      }.presentationDetents(typeSize.isAccessibilitySize ? [.large] : [.medium, .large])
+    }
+  }
+}
+
 struct TurnBody: View {
+  @Environment(\.goalDay) private var today
   let item: ExecutionTurn
+  let quoted: OKRTarget?
+  let board: GoalOKR?
+  let waiting: Bool
   var onOpenTools: (() -> Void)? = nil
   var onRetry: (() -> Void)? = nil
   var retrying = false
   private var isCommentTurn: Bool { item.source == "comment" }
   var body: some View {
     VStack(alignment: .leading, spacing: Deernova.space4) {
-      if !item.prompt.isEmpty {
+      if !item.prompt.isEmpty || quoted != nil {
         VStack(alignment: .leading, spacing: Deernova.space1) {
-          HStack(spacing: 6) {
-            Text(tr("本轮输入")).font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
-            Text(item.sourceLabel).font(.caption).foregroundStyle(.inkTertiary)
-          }
-          CollapsibleText(text: item.prompt, lineLimit: 3)
+          Text(tr("本轮输入")).font(.caption.weight(.medium)).foregroundStyle(.inkTertiary)
+          if !item.prompt.isEmpty { CollapsibleText(text: item.prompt, lineLimit: 3) }
+          if let quoted { TurnCitation(quoted: quoted, board: board) }
         }
         .padding(.leading, Deernova.space3)
         .overlay(alignment: .leading) {
@@ -174,37 +240,11 @@ struct TurnBody: View {
         if hasEvents {
           VStack(alignment: .leading, spacing: 0) {
             ForEach(events) { ev in
-              HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
-                Text(ev.clockText)
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-                  .fixedSize()
-                Text(ev.kindLabel)
-                  .font(.caption.weight(ev.isSummary ? .medium : .regular))
-                  .foregroundStyle(ev.isSummary ? .ink : .inkTertiary)
-                  .fixedSize()
-                Text(ev.text)
-                  .font(.callout.weight(ev.isSummary ? .medium : .regular))
-                  .foregroundStyle(.ink)
-                  .textSelection(.enabled)
-                  .frame(maxWidth: .infinity, alignment: .leading)
-              }
-              .padding(.vertical, 7)
+              eventRow(ev).padding(.vertical, 7)
               if ev.id != events.last?.id { Divider() }
             }
             if item.status == "in_progress" {
-              HStack(spacing: Deernova.space2) {
-                WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-                Text(tr("正在继续推进…")).font(.footnote).foregroundStyle(.brand)
-                if let onOpenTools {
-                  Button(
-                    item.callCount > 0
-                      ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
-                    action: onOpenTools
-                  )
-                  .font(.footnote).foregroundStyle(Color.link)
-                }
-              }
-              .padding(.top, Deernova.space2)
+              activity(tr("正在继续推进…"), tools: onOpenTools).padding(.top, Deernova.space2)
             }
             if item.error.isEmpty, let onRetry {
               Button(action: onRetry) {
@@ -222,29 +262,12 @@ struct TurnBody: View {
           if !item.body.isEmpty {
             ReportText(bodyText: item.body).font(.callout).textSelection(.enabled)
           } else if item.error.isEmpty && item.status == "in_progress" {
-            HStack(spacing: Deernova.space2) {
-              WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-              Text(tr("等待回复…")).font(.footnote).foregroundStyle(.brand)
-            }
+            activity(tr("等待回复…"))
           } else if item.error.isEmpty {
             Text(tr("本轮无文字回复")).font(.footnote).foregroundStyle(.inkTertiary)
           }
         } else if item.status == "in_progress" {
-          VStack(alignment: .leading, spacing: Deernova.space2) {
-            HStack(spacing: Deernova.space2) {
-              WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
-              Text(tr("正在推进，关键记录将实时同步"))
-                .font(.footnote).foregroundStyle(.brand)
-            }
-            if let onOpenTools {
-              Button(
-                item.callCount > 0
-                  ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
-                action: onOpenTools
-              )
-              .font(.footnote).foregroundStyle(Color.link)
-            }
-          }
+          activity(tr("正在推进，关键记录将实时同步"), tools: onOpenTools)
         } else {
           VStack(alignment: .leading, spacing: Deernova.space2) {
             if item.error.isEmpty {
@@ -283,27 +306,94 @@ struct TurnBody: View {
       }
     }
   }
+
+  @ViewBuilder private func activity(_ running: String, tools open: (() -> Void)? = nil)
+    -> some View
+  {
+    let status = HStack(spacing: Deernova.space2) {
+      if waiting {
+        Text(tr("等待授权")).foregroundStyle(.warning)
+      } else {
+        WorkingLoader(size: Deernova.iconSizeMd).foregroundStyle(.brand)
+        Text(running).foregroundStyle(.brand)
+      }
+    }.font(.footnote)
+    if let open {
+      let tools = Button(
+        item.callCount > 0 ? tr("查看执行过程 (%@)", item.callCount) : tr("查看执行过程"),
+        action: open
+      ).font(.footnote).foregroundStyle(Color.link)
+      GoalInfoRow(leading: status, trailing: tools)
+    } else {
+      status
+    }
+  }
+
+  private func eventRow(_ event: TurnEvent) -> some View {
+    let clock = Text(event.clockText(today: today))
+      .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+    let kind = Text(event.kindLabel)
+      .font(.caption.weight(event.isSummary ? .medium : .regular))
+      .foregroundStyle(event.isSummary ? .ink : .inkTertiary)
+    let content = Text(event.text)
+      .font(.callout.weight(event.isSummary ? .medium : .regular))
+      .foregroundStyle(.ink).textSelection(.enabled)
+      .fixedSize(horizontal: false, vertical: true)
+    return ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+        clock
+        kind
+        content
+      }
+      VStack(alignment: .leading, spacing: Deernova.space1) {
+        Text("\(clock)  \(kind)").font(.caption)
+        content
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
 }
 
 struct TurnRow: View {
+  @Environment(\.goalDay) private var today
   let item: ExecutionTurn
   let goal: Goal
   let count: Int
+  let open: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  @ViewBuilder private var indicators: some View {
+    if item.status != "completed" {
+      let waiting = item.status == "in_progress" && goal.approval != nil
+      Text(waiting ? tr("等待授权") : item.outcome).foregroundStyle(.ink)
+    }
+    if item.source == "comment" || count > 0 {
+      Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
+      if count > 0 { Text(count.formatted()) }
+    }
+  }
+
   var body: some View {
-    let waiting = item.status == "in_progress" && goal.approval != nil
-    NavigationLink(value: Screen.goal(goal.id, project: goal.project, turnId: item.id)) {
-      HStack(spacing: Deernova.space2) {
-        Text("#\(item.turn)").monospacedDigit().fixedSize()
-        Text(item.preview).font(.subheadline).foregroundStyle(.ink).lineLimit(1)
-        Spacer(minLength: 0)
-        if item.status != "completed" {
-          Text(waiting ? tr("等待授权") : item.outcome).foregroundStyle(.ink).fixedSize()
+    let number = Text(verbatim: "#\(item.turn)").monospacedDigit()
+    let preview = Text(item.preview).font(.subheadline).foregroundStyle(.ink)
+    let time = Text(item.clockText(calendar: today.calendar)).monospacedDigit()
+    Button(action: open) {
+      Group {
+        if typeSize.isAccessibilitySize {
+          VStack(alignment: .leading, spacing: Deernova.space1) {
+            GoalInfoRow(leading: number, trailing: time)
+            HStack(spacing: Deernova.space2) { indicators }
+            preview.lineLimit(2)
+          }.padding(.vertical, Deernova.space2)
+        } else {
+          HStack(spacing: Deernova.space2) {
+            number.fixedSize()
+            preview.lineLimit(1)
+            Spacer(minLength: 0)
+            indicators.fixedSize()
+            time.fixedSize()
+          }
         }
-        if item.source == "comment" || count > 0 {
-          Image(systemName: "text.bubble").accessibilityLabel(tr("评论"))
-          if count > 0 { Text(count.formatted()) }
-        }
-        Text(item.clockText).monospacedDigit().fixedSize()
       }
       .font(.caption).foregroundStyle(.inkTertiary)
       .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
@@ -322,29 +412,112 @@ struct CommentThread: View {
   let root: Entry
   let context: String?
   let replies: [Entry]
-  let turnsByComment: [String: ExecutionTurn]
+  let turnsByComment: [String: [ExecutionTurn]]
+  let openRun: (ExecutionTurn) -> Void
   let reveal: (OKRTarget) -> Void
   let reply: () -> Void
+  static func runAnchor(_ id: String) -> String { "comment-run-" + id }
+
+  private func runButton(_ run: ExecutionTurn) -> some View {
+    let counts = [run.callCount > 0 ? formatCallCount(run.callCount) : nil, run.elapsedText]
+      .compactMap { $0 }
+    let number = tr("第 %@ 轮", run.turn)
+    let repeated = (turnsByComment[run.commentId ?? ""]?.count ?? 0) > 1
+    let details = repeated ? [number, run.outcome] : counts
+    let title = tr("查看执行")
+    let metrics = HStack(spacing: Deernova.space2) {
+      ForEach(details, id: \.self) { Text($0) }
+    }
+    return Button {
+      openRun(run)
+    } label: {
+      HStack(alignment: .firstTextBaseline, spacing: Deernova.space2) {
+        Image(systemName: "wrench.adjustable").font(.caption2)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: Deernova.space2) {
+            if !details.isEmpty { metrics }
+            Text(title)
+          }.fixedSize()
+          if details.count > 1 {
+            VStack(alignment: .leading, spacing: 0) {
+              metrics
+              Text(title)
+            }.fixedSize()
+          }
+          VStack(alignment: .leading, spacing: 0) {
+            ForEach(details, id: \.self) { Text($0) }
+            Text(title)
+          }.fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
+      .padding(.top, 2)
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(([number, run.outcome] + counts + [title]).joined(separator: " "))
+    .id(Self.runAnchor(run.id))
+  }
+
   private var closed: Bool { root.resolved == 1 }
   private func change(_ action: String, _ item: Entry) {
     board.action("/comments/" + action, ["id": goal.id, "comment": item.id])
   }
-  private func attachedRuns(for messages: [Entry]) -> [String: ExecutionTurn] {
-    var result: [String: ExecutionTurn] = [:]
+
+  private func messageHeader(_ item: Entry) -> some View {
+    let author = Text(agentDisplayName(item.author))
+      .font(.footnote.weight(.medium)).foregroundStyle(.ink)
+    let time = EntryTime(created: item.created).font(.caption).foregroundStyle(.inkTertiary)
+    let action = Group {
+      if item.id == root.id && !goal.isArchived {
+        Button {
+          change(closed ? "reopen" : "resolve", root)
+        } label: {
+          Image(systemName: closed ? "arrow.uturn.backward" : "checkmark")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.inkTertiary)
+            .frame(minWidth: 32, minHeight: 22)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel(closed ? tr("重新打开讨论") : tr("解决讨论"))
+        .disabled(board.working)
+      }
+    }
+    return ViewThatFits(in: .horizontal) {
+      HStack(spacing: 6) {
+        author
+        time
+        Spacer(minLength: 0)
+        action
+      }
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 6) {
+          author
+          Spacer(minLength: 0)
+          action
+        }
+        time
+      }
+    }
+    .frame(minHeight: 22)
+  }
+
+  private func attachedRuns(for messages: [Entry]) -> [String: [ExecutionTurn]] {
+    var result: [String: [ExecutionTurn]] = [:]
     for i in messages.indices {
       let msg = messages[i]
-      guard let triggered = turnsByComment[msg.id] else { continue }
+      guard let runs = turnsByComment[msg.id] else { continue }
       let next = i + 1 < messages.count ? messages[i + 1] : nil
-      let withinEnd = triggered.ended.map { next?.created ?? 0 <= Double($0) / 1000 + 5 } ?? true
-      let hostId: String
-      if let next, next.author != "我", result[next.id] == nil,
-        next.created >= triggered.timestamp - 2, withinEnd
-      {
-        hostId = next.id
-      } else {
-        hostId = msg.id
+      for run in runs {
+        if let next, next.author != "我", result[next.id] == nil,
+          next.created >= run.timestamp - 2,
+          run.ended.map({ next.created <= Double($0) / 1000 + 5 }) ?? true
+        {
+          result[next.id] = [run]
+        } else {
+          result[msg.id, default: []].append(run)
+        }
       }
-      result[hostId] = triggered
     }
     return result
   }
@@ -357,7 +530,7 @@ struct CommentThread: View {
           reveal(target)
         } label: {
           HStack(alignment: .top) {
-            Text(target.citation).multilineTextAlignment(.leading).fixedSize(
+            Text(target.commentCitation(in: goal.okr)).multilineTextAlignment(.leading).fixedSize(
               horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: "arrow.up")
@@ -366,7 +539,8 @@ struct CommentThread: View {
               Rectangle().fill(.lineControl).frame(width: 1)
             }
             .frame(minHeight: Deernova.hitMin)
-        }.buttonStyle(.plain).accessibilityHint(tr("查看当前值"))
+        }.buttonStyle(.plain).accessibilityHint(
+          target.pointsToPreviousSummary(in: goal.okr) ? tr("查看上次摘要") : tr("查看当前值"))
       } else if let quote = root.quote ?? context {
         Text(quote).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)
           .padding(.leading, Deernova.space2).overlay(alignment: .leading) {
@@ -380,26 +554,7 @@ struct CommentThread: View {
             AuthorMark(name: item.author)
               .padding(.top, 1)
             VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 6) {
-                Text(agentDisplayName(item.author))
-                  .font(.footnote.weight(.medium)).foregroundStyle(.ink)
-                EntryTime(created: item.created).font(.caption).foregroundStyle(.inkTertiary)
-                Spacer(minLength: 0)
-                if item.id == root.id && !goal.isArchived {
-                  Button {
-                    change(closed ? "reopen" : "resolve", root)
-                  } label: {
-                    Image(systemName: closed ? "arrow.uturn.backward" : "checkmark")
-                      .font(.caption.weight(.medium))
-                      .foregroundStyle(.inkTertiary)
-                      .frame(width: 32, height: 22)
-                      .contentShape(.rect)
-                  }
-                  .accessibilityLabel(closed ? tr("重新打开讨论") : tr("解决讨论"))
-                  .disabled(board.working)
-                }
-              }
-              .frame(minHeight: 22)
+              messageHeader(item)
               if !item.body.isEmpty {
                 CollapsibleContent(lineLimit: 5) {
                   ReportText(bodyText: item.body).font(.callout).textSelection(.enabled)
@@ -408,27 +563,8 @@ struct CommentThread: View {
               if let attachments = item.attachments, !attachments.isEmpty {
                 SavedAttachmentStrip(api: board.api, items: attachments)
               }
-              if let run = runs[item.id] {
-                let parts: [String] = {
-                  var list: [String] = []
-                  if run.callCount > 0 { list.append(tr("%@ 次调用", run.callCount)) }
-                  if let elapsed = run.elapsedText { list.append(elapsed) }
-                  list.append(tr("查看执行"))
-                  return list
-                }()
-                NavigationLink(
-                  value: Screen.goal(
-                    goal.id, project: goal.project, turnId: run.id, showTools: run.callCount > 0)
-                ) {
-                  HStack(spacing: Deernova.space2) {
-                    Image(systemName: "wrench.adjustable").font(.caption2)
-                    ForEach(parts, id: \.self) { part in
-                      Text(part)
-                    }
-                  }
-                  .font(.caption).monospacedDigit().foregroundStyle(.inkTertiary)
-                  .padding(.top, 2)
-                }
+              ForEach(runs[item.id] ?? []) { run in
+                runButton(run)
               }
               Group {
                 if item.delivery == "failed" {

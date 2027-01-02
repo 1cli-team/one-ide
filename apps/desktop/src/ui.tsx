@@ -318,6 +318,7 @@ export function Action({
 }
 export function Sheet({
 	title,
+	focusTitle = false,
 	size = "md",
 	children,
 	close,
@@ -326,6 +327,7 @@ export function Sheet({
 	suspended = false,
 }: {
 	title: string;
+	focusTitle?: boolean;
 	size?: "md" | "lg";
 	children: ReactNode;
 	close: () => void;
@@ -335,6 +337,7 @@ export function Sheet({
 }) {
 	// Base UI skips the entry transition if the dialog mounts already open.
 	const [open, setOpen] = useState(false);
+	const heading = useRef<HTMLHeadingElement>(null);
 	useEffect(() => setOpen(true), []);
 	return (
 		<Dialog.Root
@@ -354,9 +357,15 @@ export function Sheet({
 		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="shade" />
-				<Dialog.Popup className="sheet" data-size={size}>
+				<Dialog.Popup
+					className="sheet"
+					data-size={size}
+					initialFocus={focusTitle ? heading : undefined}
+				>
 					<div className="line">
-						<Dialog.Title>{title}</Dialog.Title>
+						<Dialog.Title ref={heading} tabIndex={focusTitle ? -1 : undefined}>
+							{title}
+						</Dialog.Title>
 						<Tip label={tr("关闭")}>
 							<Dialog.Close aria-label={tr("关闭")} className="icon">
 								<Icon name="close" />

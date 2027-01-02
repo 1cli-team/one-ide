@@ -9,6 +9,7 @@ import {
 	classifyTool,
 	computeDiffRows,
 	extractErrorReason,
+	formatCallCount,
 	formatRawCopyPayload,
 	groupSteps,
 	summarizeToolGroup,
@@ -27,7 +28,7 @@ export const turnSources = {
 } as const;
 
 type ToolViewMode = "preview" | "json";
-type ForcedOpen = { open: boolean; seq: number };
+type Disclosure = { open: boolean; setOpen: (open: boolean) => void };
 const TOOL_VIEW_KEY = "one-ide.tool-view";
 const GROUP_PAGE_SIZE = 40;
 const JSON_STRING_LIMIT = 200;
@@ -52,11 +53,12 @@ function stepDurationMs(step: TraceStep, now: number): number | null {
 }
 
 function formatStepMeta(step: TraceStep, now: number): string {
-	if (step.status === "interrupted" && step.ended == null) return tr("已中断");
 	const ms = stepDurationMs(step, now);
-	if (ms == null) return "";
-	if (ms === 0 && step.ended != null) return "";
-	return formatDuration(ms);
+	const elapsed = ms == null || (ms === 0 && step.ended != null) ? "" : formatDuration(ms);
+	// Recovery stamps interrupted calls with an end time too.
+	return step.status === "interrupted"
+		? [tr("已中断"), elapsed].filter(Boolean).join(" ")
+		: elapsed;
 }
 
 function liveActionLabel(step: TraceStep | undefined): {
@@ -69,6 +71,9 @@ function liveActionLabel(step: TraceStep | undefined): {
 	const meta = classifyTool(step);
 	let label: string;
 	switch (meta.category) {
+		case "goalQuery":
+			label = tr("正在查询目标");
+			break;
 		case "run":
 			label = tr("正在运行命令");
 			break;
@@ -488,14 +493,15 @@ function StepRow({
 	}, [step, lang]);
 	const hasDetail = !!(step.input.trim() || step.output.trim());
 	const summaryText = useMemo(() => {
-		const base = step.summary || (step.title && step.title !== step.name ? step.title : "");
+		const redundant = step.title === step.name || meta.rawName.endsWith("/" + step.title);
+		const base = step.summary || (redundant ? "" : step.title);
 		if (step.status === "failed" && errorReason) {
 			if (!base) return errorReason;
 			if (base.includes(errorReason)) return base;
 			return `${base}：${errorReason}`;
 		}
 		return base;
-	}, [step.summary, step.title, step.name, step.status, errorReason]);
+	}, [step.summary, step.title, step.name, meta.rawName, step.status, errorReason]);
 	const stateClass =
 		step.status === "completed"
 			? "is-success"
@@ -506,21 +512,29 @@ function StepRow({
 					: "is-running";
 	const metaText = formatStepMeta(step, now);
 
-	const glyph = isStepLive(step) ? (
-		<span className="dn-step-glyph">
-			<Loader name="spinner" />
-		</span>
-	) : step.status === "completed" ? (
-		<span className="dn-step-glyph">
-			<Icon name="success" />
-		</span>
-	) : step.status === "failed" ? (
-		<span className="dn-step-glyph">
-			<Icon name="error" />
-		</span>
-	) : (
-		<span className="dn-step-glyph">
-			<Icon name="skipped" />
+	const spokenStatus = {
+		completed: tr("已完成"),
+		failed: tr("失败"),
+		pending: tr("等待中"),
+		in_progress: tr("执行中"),
+		interrupted: undefined, // Already present in the elapsed time.
+	}[step.status];
+	const glyph = (
+		<span
+			className="dn-step-glyph"
+			role={spokenStatus ? "img" : undefined}
+			aria-label={spokenStatus}
+			aria-hidden={!spokenStatus}
+		>
+			{isStepLive(step) ? (
+				<Loader name="spinner" />
+			) : (
+				<Icon
+					name={
+						step.status === "completed" ? "success" : step.status === "failed" ? "error" : "skipped"
+					}
+				/>
+			)}
 		</span>
 	);
 
@@ -567,20 +581,12 @@ function StepRow({
 function ThinkingBlock({
 	step,
 	now,
-	forcedOpen,
-}: {
+	open,
+	setOpen,
+}: Disclosure & {
 	step: TraceStep;
 	now: number;
-	forcedOpen?: ForcedOpen;
 }) {
-	const [open, setOpen] = useState(() => forcedOpen?.open ?? false);
-	const lastSeq = useRef(forcedOpen?.seq ?? 0);
-	useEffect(() => {
-		if (forcedOpen && forcedOpen.seq !== lastSeq.current) {
-			lastSeq.current = forcedOpen.seq;
-			setOpen(forcedOpen.open);
-		}
-	}, [forcedOpen]);
 	const live = isStepLive(step);
 	const ms = stepDurationMs(step, now);
 	const label = live
@@ -611,41 +617,32 @@ function ThinkingBlock({
 function ToolGroupBlock({
 	steps,
 	now,
-	forcedOpen,
+	open,
+	setOpen,
+	visibleCount,
+	showMore,
 	onlyFailed,
 	viewMode,
 	onViewModeChange,
-}: {
+}: Disclosure & {
 	steps: TraceStep[];
 	now: number;
-	forcedOpen?: ForcedOpen;
+	visibleCount: number;
+	showMore: () => void;
 	onlyFailed: boolean;
 	viewMode: ToolViewMode;
 	onViewModeChange: (mode: ToolViewMode) => void;
 }) {
 	const lang = useLanguage();
-	const [open, setOpen] = useState(() => onlyFailed || forcedOpen?.open === true);
-	const [visibleCount, setVisibleCount] = useState(GROUP_PAGE_SIZE);
-	const prevOnlyFailed = useRef(onlyFailed);
-	const lastSeq = useRef(forcedOpen?.seq ?? 0);
-	useEffect(() => {
-		if (onlyFailed !== prevOnlyFailed.current) {
-			prevOnlyFailed.current = onlyFailed;
-			setOpen(onlyFailed ? true : forcedOpen?.open === true);
-		}
-	}, [onlyFailed, forcedOpen]);
-	useEffect(() => {
-		if (forcedOpen && forcedOpen.seq !== lastSeq.current) {
-			lastSeq.current = forcedOpen.seq;
-			if (!onlyFailed) setOpen(forcedOpen.open);
-		}
-	}, [forcedOpen, onlyFailed]);
-
 	const summary = useMemo(() => {
 		void lang;
 		return summarizeToolGroup(steps);
 	}, [steps, lang]);
 	const failed = useMemo(() => steps.filter((s) => s.status === "failed").length, [steps]);
+	const interrupted = useMemo(
+		() => steps.filter((s) => s.status === "interrupted").length,
+		[steps],
+	);
 	const shown = onlyFailed ? steps : steps.slice(0, visibleCount);
 	const remaining = steps.length - shown.length;
 
@@ -657,6 +654,7 @@ function ToolGroupBlock({
 				{failed > 0 && !onlyFailed && (
 					<span className="dn-activity-failed">{tr("%@ 次失败", failed)}</span>
 				)}
+				{interrupted > 0 && <span className="muted">{tr("%@ 次中断", interrupted)}</span>}
 				<Icon name="chevron-right" />
 			</summary>
 			{open && (
@@ -671,11 +669,7 @@ function ToolGroupBlock({
 						/>
 					))}
 					{remaining > 0 && (
-						<button
-							type="button"
-							className="dn-tool-more dn-steps-more"
-							onClick={() => setVisibleCount((n) => n + GROUP_PAGE_SIZE)}
-						>
+						<button type="button" className="dn-tool-more dn-steps-more" onClick={showMore}>
 							{tr("显示其余 %@ 步", remaining)}
 						</button>
 					)}
@@ -686,8 +680,12 @@ function ToolGroupBlock({
 }
 
 export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
-	const [onlyFailed, setOnlyFailed] = useState(false);
-	const [expandAll, setExpandAll] = useState<ForcedOpen>();
+	// Filtering unmounts whole groups. Keep the unfiltered view and its pages scoped to this turn.
+	const [defaultOpen, setDefaultOpen] = useState(false);
+	const [openBlocks, setOpenBlocks] = useState<Record<string, boolean>>({});
+	const [limits, setLimits] = useState<Record<string, number>>({});
+	const [failureBlocks, setFailureBlocks] = useState<Record<string, boolean> | null>(null);
+	const onlyFailed = failureBlocks !== null;
 	const [viewMode, setViewMode] = useState<ToolViewMode>(readSavedToolView);
 	const [tickNow, setTickNow] = useState(() => Date.now());
 
@@ -729,15 +727,33 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 		() => toolSteps.filter((s) => s.status === "failed").length,
 		[toolSteps],
 	);
-	const hasExpandable = useMemo(
-		() => steps.some((s) => s.kind === "thought" || s.kind === "tool"),
-		[steps],
+	const interruptedCount = useMemo(
+		() => toolSteps.filter((s) => s.status === "interrupted").length,
+		[toolSteps],
 	);
 	const blocks = useMemo(() => groupSteps(steps, onlyFailed), [steps, onlyFailed]);
+	const expandable = blocks.filter((block) => block.type !== "message");
+	const hasExpandable = expandable.length > 0;
+	const allOpen = expandable.every((block) => openBlocks[block.id] ?? defaultOpen);
 
 	useEffect(() => {
-		if (failedCount === 0 && onlyFailed) setOnlyFailed(false);
-	}, [failedCount, onlyFailed]);
+		if (failedCount === 0) setFailureBlocks(null);
+	}, [failedCount]);
+
+	function disclosure(id: string): Disclosure {
+		const open = onlyFailed ? (failureBlocks[id] ?? true) : (openBlocks[id] ?? defaultOpen);
+		return {
+			open,
+			setOpen(value) {
+				if (value === open) return;
+				if (onlyFailed) {
+					setFailureBlocks((prev) => prev && { ...prev, [id]: value });
+				} else {
+					setOpenBlocks((prev) => ({ ...prev, [id]: value }));
+				}
+			},
+		};
+	}
 
 	function updateViewMode(next: ToolViewMode) {
 		setViewMode(next);
@@ -785,10 +801,11 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 					{(toolSteps.length > 0 || hasExpandable) && (
 						<div className="processBar">
 							<div className="processStats">
-								{toolSteps.length > 0 && <span>{tr("%@ 次调用", toolSteps.length)}</span>}
+								{toolSteps.length > 0 && <span>{formatCallCount(toolSteps.length)}</span>}
 								{failedCount > 0 && (
 									<span className="processFailedCount">{tr("%@ 次失败", failedCount)}</span>
 								)}
+								{interruptedCount > 0 && <span>{tr("%@ 次中断", interruptedCount)}</span>}
 							</div>
 							<div className="processControls">
 								{failedCount > 0 && (
@@ -796,7 +813,7 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 										type="button"
 										className="processFilter"
 										aria-pressed={onlyFailed}
-										onClick={() => setOnlyFailed(!onlyFailed)}
+										onClick={() => setFailureBlocks(onlyFailed ? null : {})}
 									>
 										{tr("只看失败 (%@)", failedCount)}
 									</button>
@@ -805,14 +822,12 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 									<button
 										type="button"
 										className="processToggle"
-										onClick={() =>
-											setExpandAll((prev) => ({
-												open: !(prev?.open === true),
-												seq: (prev?.seq ?? 0) + 1,
-											}))
-										}
+										onClick={() => {
+											setDefaultOpen(!allOpen);
+											setOpenBlocks({});
+										}}
 									>
-										{expandAll?.open ? tr("全部收起") : tr("全部展开")}
+										{allOpen ? tr("全部收起") : tr("全部展开")}
 									</button>
 								)}
 							</div>
@@ -827,7 +842,7 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 										key={block.id}
 										step={block.step}
 										now={now}
-										forcedOpen={expandAll}
+										{...disclosure(block.id)}
 									/>
 								);
 							}
@@ -837,7 +852,14 @@ export function ToolTimeline({ entry }: { entry: ExecutionTurn }) {
 										key={block.id}
 										steps={block.steps}
 										now={now}
-										forcedOpen={expandAll}
+										{...disclosure(block.id)}
+										visibleCount={limits[block.id] ?? GROUP_PAGE_SIZE}
+										showMore={() =>
+											setLimits((prev) => ({
+												...prev,
+												[block.id]: (prev[block.id] ?? GROUP_PAGE_SIZE) + GROUP_PAGE_SIZE,
+											}))
+										}
 										onlyFailed={onlyFailed}
 										viewMode={viewMode}
 										onViewModeChange={updateViewMode}

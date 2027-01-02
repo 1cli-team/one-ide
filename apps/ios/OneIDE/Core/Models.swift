@@ -97,8 +97,37 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
     default: tr("推进中")
     }
   }
-  @MainActor var citation: String {
-    label + (Preferences.shared.language == .english ? " · " : "　") + text
+  // Sorting by risk can change a row's position. Keep its key out of the saved text.
+  func needsKey(in board: GoalOKR?) -> Bool {
+    guard kind == "keyResult", let board else { return false }
+    guard let row = board.keyResults.first(where: { $0.key == key }) else { return true }
+    // A name can contain the quote separator, so "A" and "A — B" can match the same quote.
+    let prefix = row.description + " — "
+    guard text.hasPrefix(prefix) else { return true }
+    return board.keyResults.contains { result in
+      guard result.key != key else { return false }
+      let other = result.description + " — "
+      return prefix.hasPrefix(other) || other.hasPrefix(prefix)
+    }
+  }
+
+  @MainActor func citation(in board: GoalOKR?) -> String {
+    let prefix = needsKey(in: board) ? key + " · " : ""
+    return prefix + label + (Preferences.shared.language == .english ? " · " : "　") + text
+  }
+
+  func pointsToPreviousSummary(in board: GoalOKR?) -> Bool {
+    kind == "summary" && board?.summaryNeedsReview == true
+  }
+
+  // An older saved quote can differ from the summary currently awaiting review.
+  func matchesPreviousSummary(in board: GoalOKR?) -> Bool {
+    pointsToPreviousSummary(in: board) && board?.currentTarget(for: self)?.text == text
+  }
+
+  @MainActor func commentCitation(in board: GoalOKR?) -> String {
+    let prefix = matchesPreviousSummary(in: board) ? tr("上次摘要") + " · " : ""
+    return prefix + citation(in: board)
   }
 }
 
@@ -202,8 +231,8 @@ private func cleanSummaryLine(_ text: String) -> String? {
   }
 }
 
-private func format24Hour(_ date: Date, includeSeconds: Bool) -> String {
-  let comps = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
+private func format24Hour(_ date: Date, includeSeconds: Bool, calendar: Calendar) -> String {
+  let comps = calendar.dateComponents([.hour, .minute, .second], from: date)
   if includeSeconds {
     return String(
       format: "%02d:%02d:%02d", comps.hour ?? 0, comps.minute ?? 0, comps.second ?? 0)
@@ -211,36 +240,54 @@ private func format24Hour(_ date: Date, includeSeconds: Bool) -> String {
   return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
 }
 
-@MainActor func formatDayHeading(_ date: Date) -> String {
-  let calendar = Calendar.current
-  if calendar.isDateInToday(date) { return tr("今天") }
-  if calendar.isDateInYesterday(date) { return tr("昨天") }
-  let locale = Preferences.shared.locale
-  let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
-  return sameYear
-    ? date.formatted(.dateTime.month().day().locale(locale))
-    : date.formatted(.dateTime.year().month().day().locale(locale))
+// A snapshot can stay unchanged across midnight. Share one local day across
+// reminder, history and discussion labels, including lazily rendered rows.
+struct LocalDay: Equatable {
+  let calendar: Calendar
+  let start: Date
+  let end: Date
+
+  init(now: Date = .now, calendar: Calendar = .current) {
+    self.calendar = calendar
+    start = calendar.startOfDay(for: now)
+    end = calendar.dateInterval(of: .day, for: now)?.end ?? start.addingTimeInterval(86_400)
+  }
+
+  func contains(_ date: Date) -> Bool { start <= date && date < end }
+  func isYesterday(_ date: Date) -> Bool {
+    calendar.isDate(date, inSameDayAs: start.addingTimeInterval(-1))
+  }
+
+  @MainActor func dateLabel(_ date: Date) -> String {
+    // Format in the same zone that assigned the history bucket.
+    var style = Date.FormatStyle.dateTime.month().day().locale(Preferences.shared.locale)
+    if !calendar.isDate(date, equalTo: start, toGranularity: .year) { style = style.year() }
+    style.calendar = calendar
+    style.timeZone = calendar.timeZone
+    return date.formatted(style)
+  }
 }
 
-@MainActor func formatTimestamp(_ date: Date, future: Bool = false) -> String {
-  let calendar = Calendar.current
-  if calendar.isDateInToday(date) {
-    return format24Hour(date, includeSeconds: !future)
+@MainActor func formatDayHeading(_ date: Date, today: LocalDay) -> String {
+  if today.contains(date) { return tr("今天") }
+  if today.isYesterday(date) { return tr("昨天") }
+  return today.dateLabel(date)
+}
+
+@MainActor func formatTimestamp(_ date: Date, future: Bool = false, today: LocalDay = LocalDay())
+  -> String
+{
+  if today.contains(date) {
+    return format24Hour(date, includeSeconds: !future, calendar: today.calendar)
   }
-  let hhmm = format24Hour(date, includeSeconds: false)
-  if future && calendar.isDateInTomorrow(date) {
+  let hhmm = format24Hour(date, includeSeconds: false, calendar: today.calendar)
+  if future && today.calendar.isDate(date, inSameDayAs: today.end) {
     return tr("明天 %@", hhmm)
   }
-  if calendar.isDateInYesterday(date) {
+  if today.isYesterday(date) {
     return tr("昨天 %@", hhmm)
   }
-  let locale = Preferences.shared.locale
-  let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
-  let dayPart =
-    sameYear
-    ? date.formatted(.dateTime.month().day().locale(locale))
-    : date.formatted(.dateTime.year().month().day().locale(locale))
-  return "\(dayPart) \(hhmm)"
+  return "\(today.dateLabel(date)) \(hhmm)"
 }
 
 struct TurnEvent: Decodable, Identifiable, Equatable {
@@ -259,8 +306,8 @@ struct TurnEvent: Decodable, Identifiable, Equatable {
 
   var isSummary: Bool { kind == "summary" }
 
-  @MainActor var clockText: String {
-    formatTimestamp(Date(timeIntervalSince1970: Double(created) / 1000))
+  @MainActor func clockText(today: LocalDay) -> String {
+    formatTimestamp(Date(timeIntervalSince1970: Double(created) / 1000), today: today)
   }
 }
 
@@ -275,8 +322,8 @@ struct ExecutionTurn: Decodable, Identifiable, Equatable {
   let events: [TurnEvent]?
 
   var timestamp: TimeInterval { Double(started) / 1000 }
-  var clockText: String {
-    format24Hour(Date(timeIntervalSince1970: timestamp), includeSeconds: true)
+  func clockText(calendar: Calendar) -> String {
+    format24Hour(Date(timeIntervalSince1970: timestamp), includeSeconds: true, calendar: calendar)
   }
   var elapsedMs: Int? {
     guard let ended, ended > started else { return nil }

@@ -37,6 +37,7 @@ export interface TraceResponse {
 }
 
 export type ActionCategory =
+	| "goalQuery"
 	| "run"
 	| "read"
 	| "edit"
@@ -115,12 +116,13 @@ function humanizeUnknownName(raw: string): string {
 }
 
 function classifyBuiltinText(low: string, rawName: string): ToolMeta | null {
-	if (
-		low.includes("record_event") ||
-		low.includes("add_comment") ||
-		low.includes("upsert_key_result") ||
-		low.includes("set_goal_summary")
-	) {
+	if (low.includes("upsert_key_result")) {
+		return { category: "record", verb: tr("更新结果"), rawName, loader: "writing" };
+	}
+	if (low.includes("set_goal_summary")) {
+		return { category: "record", verb: tr("刷新摘要"), rawName, loader: "writing" };
+	}
+	if (low.includes("record_event") || low.includes("add_comment")) {
 		return { category: "record", verb: tr("记录"), rawName, loader: "writing" };
 	}
 	if (low.includes("memory_recall")) {
@@ -128,9 +130,6 @@ function classifyBuiltinText(low: string, rawName: string): ToolMeta | null {
 	}
 	if (low.includes("memory_remember") || low.includes("memory_forget") || low.includes("memoryh")) {
 		return { category: "memory", verb: tr("记忆"), rawName, loader: "writing" };
-	}
-	if (low.includes("get_goal")) {
-		return { category: "read", verb: tr("查询"), rawName, loader: "reading" };
 	}
 	return null;
 }
@@ -179,6 +178,9 @@ function classifyToolKind(kind: string, rawName: string): ToolMeta | null {
 
 export function classifyTool(step: TraceStep): ToolMeta {
 	const rawName = normalizeRawToolName(step.name, step.title, step.toolKind);
+	if (/^(?:one[-_]ide\/)?(?:get_goal|list_goals)$/i.test(rawName)) {
+		return { category: "goalQuery", verb: tr("查询目标"), rawName, loader: "reading" };
+	}
 	const nameLow = step.name.toLowerCase();
 	const titleLow = step.title.toLowerCase();
 	const kind = step.toolKind.toLowerCase();
@@ -243,8 +245,17 @@ export function groupSteps(steps: TraceStep[], onlyFailed: boolean): ProcessBloc
 	return blocks;
 }
 
+export function formatCallCount(count: number) {
+	return count === 1 ? tr("1 次调用") : tr("%@ 次调用", count);
+}
+
 export function summarizeToolGroup(steps: TraceStep[]): string {
+	// A failed or pending write is an attempt, not a recorded update.
+	if (steps.some((step) => step.status !== "completed")) {
+		return steps.length === 1 ? classifyTool(steps[0]).verb : formatCallCount(steps.length);
+	}
 	const counts: Record<ActionCategory, number> = {
+		goalQuery: 0,
 		run: 0,
 		read: 0,
 		edit: 0,
@@ -261,14 +272,19 @@ export function summarizeToolGroup(steps: TraceStep[]): string {
 		else counts[category]++;
 	}
 	const parts: string[] = [];
-	if (counts.run > 0) parts.push(tr("已运行 %@ 个命令", counts.run));
-	if (counts.read > 0) parts.push(tr("已读取 %@ 个文件", counts.read));
-	if (counts.edit > 0) parts.push(tr("已修改 %@ 个文件", counts.edit));
-	if (counts.search > 0) parts.push(tr("已搜索 %@ 次", counts.search));
-	if (counts.fetch > 0) parts.push(tr("已获取 %@ 个网页", counts.fetch));
-	if (counts.memory > 0) parts.push(tr("已访问记忆 %@ 次", counts.memory));
-	if (counts.record > 0) parts.push(tr("已记录 %@ 条进展", counts.record));
-	if (counts.other > 0) parts.push(tr("已调用 %@ 个工具", counts.other));
+	type Label = Parameters<typeof tr>[0];
+	function add(count: number, single: Label, plural: Label) {
+		if (count > 0) parts.push(count === 1 ? tr(single) : tr(plural, count));
+	}
+	add(counts.goalQuery, "已查询目标 1 次", "已查询目标 %@ 次");
+	add(counts.run, "已运行 1 个命令", "已运行 %@ 个命令");
+	add(counts.read, "已读取 1 个文件", "已读取 %@ 个文件");
+	add(counts.edit, "已修改 1 个文件", "已修改 %@ 个文件");
+	add(counts.search, "已搜索 1 次", "已搜索 %@ 次");
+	add(counts.fetch, "已获取 1 个网页", "已获取 %@ 个网页");
+	add(counts.memory, "已访问记忆 1 次", "已访问记忆 %@ 次");
+	add(counts.record, "已记录 1 条进展", "已记录 %@ 条进展");
+	add(counts.other, "已调用 1 个工具", "已调用 %@ 个工具");
 
 	const sep = language === "en" ? ", " : "，";
 	if (parts.length === 0) return tr("已调用 %@ 个工具", steps.length);
@@ -611,7 +627,8 @@ export function extractErrorReason(step: TraceStep): string | undefined {
 	return undefined;
 }
 
-export function buildToolPreview(step: TraceStep, category: ActionCategory): ToolPreviewData {
+export function buildToolPreview(step: TraceStep, action: ActionCategory): ToolPreviewData {
+	const category = action === "goalQuery" ? "read" : action;
 	const parsedInput = parsePayload(step.input);
 	const parsedOutput = parsePayload(step.output);
 

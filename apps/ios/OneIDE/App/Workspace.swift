@@ -152,6 +152,7 @@ struct Workspace: View {
           {
             GoalPage(
               board: board, goal: goal, data: data, thread: turnId, initialTools: showTools,
+              openTurn: { path.append(.goal(id, project: project, turnId: $0, showTools: $1)) },
               onDeleted: { popDeletedGoal(id) }
             )
             .workspaceRefresh(board)

@@ -8,7 +8,8 @@ import {
 import { createPortal } from "react-dom";
 import { Tabs } from "@base-ui/react/tabs";
 import { ToolTimeline, turnSources } from "./ToolTimeline";
-import type { Entry, ExecutionTurn, TurnEventKind, OkrTarget } from "../api";
+import type { Entry, ExecutionTurn, Goal, TurnEventKind, OkrTarget } from "../api";
+import { currentOkrTarget, okrLabel } from "./OkrBoard";
 import { tr } from "../i18n";
 import {
 	AgentMark,
@@ -21,6 +22,7 @@ import {
 	isIMEEvent,
 	Loader,
 	Problem,
+	Sheet,
 	Text,
 } from "../ui";
 
@@ -88,6 +90,8 @@ export type CommentTarget = {
 
 type TurnProps = {
 	entry: ExecutionTurn;
+	quoted?: OkrTarget;
+	board: Goal["okr"];
 	agent: string;
 	comments: (Entry & { active?: boolean })[];
 	comment: (target: CommentTarget) => void;
@@ -191,8 +195,50 @@ export function revealComment(item: Entry, attempts = 15) {
 	run(attempts);
 }
 
+function TurnCitation({ quoted, board }: { quoted: OkrTarget; board: Goal["okr"] }) {
+	const [reading, setReading] = useState(false);
+	const current = currentOkrTarget(board, quoted);
+	const previous = quoted.kind === "summary" && board?.summaryNeedsReview;
+	const turn =
+		quoted.kind === "summary"
+			? board?.summary?.turn
+			: board?.keyResults.find((result) => result.key === quoted.key)?.turn;
+	return (
+		<>
+			<button
+				type="button"
+				className="inlineLink"
+				aria-haspopup="dialog"
+				onClick={(event) => {
+					// WebKit doesn't focus buttons on click. Give the dialog a return target.
+					event.currentTarget.focus({ preventScroll: true });
+					setReading(true);
+				}}
+			>
+				{tr("核对评论引用")}
+				<Icon name="chevron-right" />
+			</button>
+			{reading && (
+				<Sheet title={tr("核对评论引用")} focusTitle close={() => setReading(false)}>
+					<dl className="turnCitation">
+						<dt>
+							{previous ? tr("上次摘要") : tr("当前值")}
+							{turn ? " · " + tr("第 %@ 轮", turn) : null}
+						</dt>
+						<dd>{current ? okrLabel(current, board) : turn ? tr("此项已清空") : "—"}</dd>
+						<dt>{tr("评论引用")}</dt>
+						<dd>{okrLabel(quoted, board)}</dd>
+					</dl>
+				</Sheet>
+			)}
+		</>
+	);
+}
+
 function TurnBody({
 	entry,
+	quoted,
+	board,
 	agent,
 	comments,
 	comment,
@@ -327,16 +373,19 @@ function TurnBody({
 
 	return (
 		<div className="turnBody">
-			{entry.prompt && (
+			{(entry.prompt || quoted) && (
 				<section className="turnSection turnInput" aria-label={tr("本轮输入")}>
 					<div className="actions turnSectionHeader">
 						<Icon name="user" />
 						<h2>{tr("本轮输入")}</h2>
 						<span className="muted">{tr(turnSources[entry.source])}</span>
 					</div>
-					<Clamp watch={entry.prompt} contentClassName="turnPrompt">
-						{entry.prompt}
-					</Clamp>
+					{entry.prompt && (
+						<Clamp watch={entry.prompt} contentClassName="turnPrompt">
+							{entry.prompt}
+						</Clamp>
+					)}
+					{quoted && <TurnCitation quoted={quoted} board={board} />}
 				</section>
 			)}
 			<section className="turnSection" aria-label={sectionTitle}>
@@ -469,8 +518,16 @@ export function TurnDetail({
 	...props
 }: TurnProps & { tab?: "body" | "tools"; onTabChange?: (tab: "body" | "tools") => void }) {
 	const { entry } = props;
+	const paper = useRef<HTMLDivElement>(null);
+	const toolsTab = useRef<HTMLButtonElement>(null);
+	function openTools() {
+		// The panels share a scroller. A cached trace can inherit the end of a long log.
+		paper.current?.scrollIntoView({ block: "start" });
+		// activateOnFocus selects the tab and lets ArrowLeft return to the record.
+		toolsTab.current?.focus({ preventScroll: true });
+	}
 	return (
-		<div className="paper">
+		<div className="paper" ref={paper}>
 			<div className="actions byline">
 				<h1>{turnLabel(entry)}</h1>
 				<span>{tr(turnSources[entry.source])}</span>
@@ -490,14 +547,14 @@ export function TurnDetail({
 			>
 				<Tabs.List className="tabs turnTabs" aria-label={tr("轮次详情")} activateOnFocus>
 					<Tabs.Tab value="body">{tr("执行记录")}</Tabs.Tab>
-					<Tabs.Tab value="tools">
+					<Tabs.Tab value="tools" ref={toolsTab}>
 						{tr("执行过程")}
 						{entry.callCount > 0 && <span className="tabCount">{entry.callCount}</span>}
 					</Tabs.Tab>
 					<Tabs.Indicator className="turnTabIndicator" />
 				</Tabs.List>
 				<Tabs.Panel value="body">
-					<TurnBody {...props} onOpenTools={() => onTabChange?.("tools")} />
+					<TurnBody {...props} onOpenTools={openTools} />
 				</Tabs.Panel>
 				<Tabs.Panel value="tools">
 					<ToolTimeline entry={entry} />

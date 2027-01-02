@@ -1,8 +1,24 @@
 import { tr, useLanguage } from "../i18n";
-import { useEffect, useMemo, useState, useRef, type DragEvent, type RefObject } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
-import { turnLabel, revealComment, type CommentTarget } from "./Turn";
+import {
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useState,
+	useRef,
+	type DragEvent,
+	type RefObject,
+} from "react";
+import { useMutation, useMutationState } from "@tanstack/react-query";
+import {
+	api,
+	submitWithAttachments,
+	type Entry,
+	type Goal,
+	type ExecutionTurn,
+	type OkrTarget,
+} from "../api";
+import { turnLabel, turnStatus, revealComment, type CommentTarget } from "./Turn";
+import { formatCallCount } from "./traceFormat";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
 import { useCommentDrafts, type CommentDraft } from "./CommentDrafts";
 import {
@@ -38,9 +54,20 @@ type SubmitPayload = {
 	turnId?: string;
 	quote?: string;
 	quoteStart?: number;
-	body: string;
-	attachments: DraftAttachment[];
+	draft: CommentDraft;
 };
+
+function previousSummary(target: OkrTarget | undefined, board: Goal["okr"]) {
+	return target?.kind === "summary" && board?.summaryNeedsReview;
+}
+
+// A saved quote can predate even the last summary. Only tag matching text.
+function commentLabel(target: OkrTarget, board: Goal["okr"]) {
+	const label = okrLabel(target, board);
+	return previousSummary(target, board) && currentOkrTarget(board, target)?.text === target.text
+		? tr("上次摘要") + " · " + label
+		: label;
+}
 
 function CommentComposer({
 	goal,
@@ -75,19 +102,21 @@ function CommentComposer({
 	onBodyChange: (key: string, next: string) => void;
 	onAttachFiles: (key: string, list: Iterable<File>) => void;
 	onRemoveFile: (key: string, id: string) => void;
-	onSubmitted: (key: string) => void;
+	onSubmitted: (key: string, draft?: CommentDraft) => void;
 	choose: (target: CommentTarget) => void;
 	clear: () => void;
 }) {
 	const picker = useRef<HTMLInputElement>(null);
 	const formRef = useRef<HTMLFormElement>(null);
-	const draftKeyRef = useRef(draftKey);
-	draftKeyRef.current = draftKey;
+	const followSubmission = useRef<CommentDraft | undefined>(undefined);
 	const [dragging, setDragging] = useState(false);
 	const { body = "", files = [] } = draft ?? {};
-	const quoted = target?.okrTarget && (draft?.okrTarget ?? target.okrTarget);
-	const quoteLabel = quoted ? okrLabel(quoted) : turnQuote;
+	const quoted = target?.okrTarget && (draft ? draft.okrTarget : target.okrTarget);
+	const quoteLabel = quoted ? commentLabel(quoted, goal.okr) : turnQuote;
 	const current = quoted && currentOkrTarget(goal.okr, quoted);
+	const available = draft?.detachedFrom && currentOkrTarget(goal.okr, draft.detachedFrom);
+	const previous = previousSummary(current || available, goal.okr);
+	const currentLabel = current && commentLabel(current, goal.okr);
 	// A sibling summary field can change the shared version without changing the quote.
 	const changed =
 		quoted &&
@@ -129,20 +158,38 @@ function CommentComposer({
 		e.preventDefault();
 		onAttachFiles(draftKey, dropped);
 	}
+	const mutationKey = ["submitComment", goal.id, draftKey];
 	const save = useMutation({
-		mutationFn: ({ key: _key, attachments, ...comment }: SubmitPayload) =>
-			submitWithAttachments("/comments", { id: goal.id, ...comment, send: true }, attachments),
+		mutationKey,
+		mutationFn: ({ key: _key, draft, ...comment }: SubmitPayload) =>
+			submitWithAttachments(
+				"/comments",
+				{ id: goal.id, ...comment, body: draft.body.trim(), send: true },
+				draft.files,
+			),
 		onSuccess: ({ id }, payload) => {
-			onSubmitted(payload.key);
-			if (draftKeyRef.current === payload.key) {
+			onSubmitted(payload.key, payload.draft);
+			if (followSubmission.current === payload.draft) {
 				choose({ thread: payload.thread ?? id, turnId: payload.turnId ?? "" });
 			}
 		},
 	});
-	const resetSave = save.reset;
-	useEffect(() => {
-		resetSave();
-	}, [draftKey, resetSave]);
+	// Leaving the editor cancels navigation, even if the same KR is opened again.
+	useLayoutEffect(
+		() => () => {
+			followSubmission.current = undefined;
+		},
+		[open, draftKey, draft],
+	);
+	// Returning to a quote restores the same immutable draft, but not the
+	// editor's mutation observer. Keep its send state until the draft changes.
+	const submission = useMutationState({
+		filters: {
+			mutationKey,
+			predicate: ({ state }) => (state.variables as SubmitPayload | undefined)?.draft === draft,
+		},
+		select: ({ state }) => ({ pending: state.status === "pending", error: state.error }),
+	}).at(-1);
 
 	useEffect(() => {
 		if (!open || !target || target.focus === false || (target.thread && !active)) return;
@@ -164,7 +211,7 @@ function CommentComposer({
 	}, [open, target, active?.id, editor]);
 
 	const agent = agentName(goal.agent);
-	const disabled = save.isPending || changed || (!body.trim() && !files.length);
+	const disabled = submission?.pending || changed || (!body.trim() && !files.length);
 	const label = goal.busy
 		? tr("本轮结束后发给 %@", agent)
 		: !goal.session
@@ -183,7 +230,8 @@ function CommentComposer({
 			onDrop={onDrop}
 			onSubmit={(e) => {
 				e.preventDefault();
-				if (!disabled) {
+				if (!disabled && draft) {
+					followSubmission.current = draft;
 					save.mutate({
 						key: draftKey,
 						thread: active?.id,
@@ -191,15 +239,14 @@ function CommentComposer({
 						quote: target?.quote,
 						quoteStart: target?.quoteStart,
 						okrTarget: current,
-						body: body.trim(),
-						attachments: [...files],
+						draft,
 					});
 				}
 			}}
 		>
 			<div
 				key={quoted && `${anchorId(quoted)}-${quoted.version}`}
-				className={quoted ? "okrContext" : undefined}
+				className={quoted || available ? "okrContext" : undefined}
 			>
 				{target && !active && !target.detachedDraft && (
 					<div className="actions quoted">
@@ -212,7 +259,6 @@ function CommentComposer({
 							disabled={save.isPending}
 							run={() => {
 								if (quoted && (body || files.length)) {
-									resetSave();
 									choose({ turnId: "", detachedDraft: draftKey });
 									return;
 								}
@@ -222,20 +268,33 @@ function CommentComposer({
 						/>
 					</div>
 				)}
+				{available && (
+					<div className="actions quoted updatedQuote">
+						<span>{tr("未引用 · %@", commentLabel(available, goal.okr))}</span>
+						<button
+							type="button"
+							disabled={save.isPending}
+							onClick={() => choose({ turnId: "", okrTarget: available })}
+						>
+							{previous ? tr("引用上次摘要") : tr("引用当前值")}
+						</button>
+					</div>
+				)}
 				{changed && (
 					<div className="actions quoted updatedQuote" role="status">
-						{current ? (
+						{current && currentLabel ? (
 							<>
-								<span title={okrLabel(current)}>{tr("现值 %@", okrLabel(current))}</span>
+								<span title={currentLabel}>
+									{previous ? currentLabel : tr("现值 %@", currentLabel)}
+								</span>
 								<button
 									type="button"
 									disabled={save.isPending}
 									onClick={() => {
-										resetSave();
 										choose({ turnId: "", okrTarget: current });
 									}}
 								>
-									{tr("引用新值")}
+									{previous ? tr("引用上次摘要") : tr("引用新值")}
 								</button>
 							</>
 						) : (
@@ -258,7 +317,7 @@ function CommentComposer({
 				cwd={goal.execution?.cwd}
 				attachments={mentionAttachments}
 				ariaLabel={tr("评论内容")}
-				placeholder={placeholder}
+				placeholder={quoted && previous && !changed ? tr("评论上次摘要…") : placeholder}
 				disabled={save.isPending}
 				submitOnEnter
 				onSubmit={() => {
@@ -295,7 +354,7 @@ function CommentComposer({
 						run={() => picker.current?.click()}
 					/>
 					<Button
-						busy={save.isPending}
+						busy={submission?.pending}
 						className="submitComment"
 						aria-label={label}
 						type="submit"
@@ -306,7 +365,7 @@ function CommentComposer({
 					</Button>
 				</div>
 			</div>
-			<Problem error={fileError || save.error} />
+			<Problem error={fileError || submission?.error} />
 		</form>
 	);
 }
@@ -316,6 +375,7 @@ export function Comments({
 	entry,
 	items,
 	view,
+	revealResolved,
 	turns,
 	target,
 	choose,
@@ -326,7 +386,8 @@ export function Comments({
 	goal: Goal;
 	entry?: ExecutionTurn;
 	items: Entry[];
-	view: (id: string, tab?: "body" | "tools") => void;
+	view: (id: string, tab?: "body" | "tools", fromDiscussion?: boolean) => void;
+	revealResolved?: boolean;
 	turns: ExecutionTurn[];
 	target?: CommentTarget;
 	choose: (target: CommentTarget) => void;
@@ -338,6 +399,9 @@ export function Comments({
 	const editor = useRef<MentionInputHandle>(null);
 	const [preview, setPreview] = useState<{ id: string; name: string }>();
 	const [resolvedOpen, setResolvedOpen] = useState(false);
+	useLayoutEffect(() => {
+		if (revealResolved) setResolvedOpen(true);
+	}, [revealResolved]);
 
 	const [drafts, setDrafts] = useCommentDrafts();
 	const draftsRef = useRef(drafts);
@@ -378,12 +442,9 @@ export function Comments({
 	// Returning to the same row restores the measurement the draft was written against.
 	function updateDraft(key: string, change: (draft: CommentDraft) => Partial<CommentDraft>) {
 		setDrafts((prev) => {
-			const previous = prev[key] ?? { body: "", files: [] };
-			const next = {
-				...previous,
-				okrTarget: previous.okrTarget ?? target?.okrTarget,
-				...change(previous),
-			};
+			// Only a new draft inherits the row's quote. Editing a detached draft must not reattach it.
+			const previous = prev[key] ?? { body: "", files: [], okrTarget: target?.okrTarget };
+			const next = { ...previous, ...change(previous) };
 			if (next.body || next.files.length) return { ...prev, [key]: next };
 			const { [key]: _, ...rest } = prev;
 			return rest;
@@ -418,7 +479,9 @@ export function Comments({
 		updateDraft(key, ({ files }) => ({ files: files.filter((item) => item.id !== id) }));
 	}
 
-	function clearSubmittedDraft(key: string) {
+	function clearSubmittedDraft(key: string, submitted?: CommentDraft) {
+		// Each edit, attachment or quote change creates a new draft at the same key.
+		if (submitted && draftsRef.current[key] !== submitted) return;
 		setFileError(undefined);
 		revokeDraftPreviews(draftsRef.current[key]?.files ?? []);
 		updateDraft(key, () => ({ body: "", files: [] }));
@@ -452,9 +515,13 @@ export function Comments({
 			});
 		const resolvedList = rootList.filter((c) => c.resolved);
 		const sourceMap = new Map(turns.map((p) => [p.id, turnLabel(p)]));
-		const byComment = new Map<string, ExecutionTurn>();
+		// Retrying reuses the comment but gives each attempt a new turn.
+		const byComment = new Map<string, ExecutionTurn[]>();
 		for (const t of turns) {
-			if (t.commentId && !byComment.has(t.commentId)) byComment.set(t.commentId, t);
+			if (!t.commentId) continue;
+			const runs = byComment.get(t.commentId);
+			if (runs) runs.push(t);
+			else byComment.set(t.commentId, [t]);
 		}
 		return {
 			roots: rootList,
@@ -474,12 +541,9 @@ export function Comments({
 	const change = useMutation({
 		mutationFn: ({ action, id }: { action: string; id: string }) =>
 			api("/comments/" + action, { id: goal.id, comment: id }),
-		onSuccess: (_, { action, id }) => {
-			if (action === "resolve" && active?.id === id) clear();
-			if (action === "reopen")
-				choose({ thread: id, turnId: items.find((c) => c.id === id)?.turnId ?? "" });
-		},
 	});
+	const resetChange = change.reset;
+	useLayoutEffect(() => resetChange, [draftKey, open, resetChange]);
 	const archived = goal.status === "archived";
 	const agent = agentName(goal.agent);
 	const composer = (
@@ -509,7 +573,10 @@ export function Comments({
 			onSubmitted={clearSubmittedDraft}
 			choose={(next) => {
 				if (next.okrTarget || next.detachedDraft) {
-					updateDraft(draftKey, () => ({ okrTarget: next.okrTarget }));
+					updateDraft(draftKey, (draft) => ({
+						okrTarget: next.okrTarget,
+						detachedFrom: next.detachedDraft ? draft.okrTarget : undefined,
+					}));
 				}
 				choose(next);
 			}}
@@ -520,32 +587,77 @@ export function Comments({
 		const selected = active?.id === root.id;
 		const replies = threads.get(root.id) ?? [];
 		const messages = [root, ...replies];
-		const attachedRuns = new Map<string, ExecutionTurn>();
-		for (let i = 0; i < messages.length; i++) {
-			const msg = messages[i];
-			const triggered = turnsByComment.get(msg.id);
-			if (!triggered) continue;
+		const attachedRuns = new Map<string, ExecutionTurn[]>();
+		for (const [i, msg] of messages.entries()) {
+			const runs = turnsByComment.get(msg.id);
+			if (!runs) continue;
 			const next = messages[i + 1];
-			const hostId =
-				next &&
-				next.author !== "我" &&
-				!attachedRuns.has(next.id) &&
-				next.created >= triggered.started / 1000 - 2 &&
-				(triggered.ended == null || next.created <= triggered.ended / 1000 + 5)
-					? next.id
-					: msg.id;
-			attachedRuns.set(hostId, triggered);
+			for (const run of runs) {
+				const host =
+					next &&
+					next.author !== "我" &&
+					!attachedRuns.has(next.id) &&
+					next.created >= run.started / 1000 - 2 &&
+					(run.ended == null || next.created <= run.ended / 1000 + 5)
+						? next
+						: msg;
+				const existing = attachedRuns.get(host.id);
+				if (existing) existing.push(run);
+				else attachedRuns.set(host.id, [run]);
+			}
+		}
+		function runButton(run: ExecutionTurn) {
+			const repeated = run.commentId && (turnsByComment.get(run.commentId)?.length ?? 0) > 1;
+			const metrics: string[] = [];
+			if (run.callCount > 0) metrics.push(formatCallCount(run.callCount));
+			if (run.ended != null && run.ended > run.started) {
+				metrics.push(formatDuration(run.ended - run.started));
+			}
+			const title = tr("查看执行");
+			const runParts = repeated ? [turnLabel(run), turnStatus(run), title] : [...metrics, title];
+			return (
+				<button
+					key={run.id}
+					type="button"
+					className="commentRun"
+					id={"comment-run-" + run.id}
+					aria-label={[turnLabel(run), turnStatus(run), ...metrics, title].join(" ")}
+					onClick={() =>
+						view(run.id, run.callCount > 0 ? "tools" : "body", !entry && !!root.okrTarget)
+					}
+				>
+					<Icon name="tool" />
+					<span className="commentRunMeta">
+						{runParts.map((part, idx) => (
+							<span key={idx}>{part}</span>
+						))}
+					</span>
+				</button>
+			);
 		}
 		const closed = !!root.resolved;
-		const toggle = closed ? "reopen" : "resolve";
 		const openReply = (focus = true) =>
 			choose({ turnId: root.turnId ?? "", thread: root.id, focus });
+		function toggleThread() {
+			const action = closed ? "reopen" : "resolve";
+			change.mutate(
+				{ action, id: root.id },
+				{
+					onSuccess: () => {
+						if (closed) openReply();
+						else if (selected) clear();
+					},
+				},
+			);
+		}
 		return (
 			<section className="threadCard" key={root.id} data-selected={selected}>
 				{root.okrTarget && (
 					<button
 						className="citation"
-						title={tr("查看当前值")}
+						title={
+							previousSummary(root.okrTarget, goal.okr) ? tr("查看上次摘要") : tr("查看当前值")
+						}
 						onClick={() => {
 							const id = anchorId(root.okrTarget!);
 							if (window.matchMedia("(max-width: 1199px)").matches) close();
@@ -556,7 +668,7 @@ export function Comments({
 							});
 						}}
 					>
-						{okrLabel(root.okrTarget)}
+						{commentLabel(root.okrTarget, goal.okr)}
 					</button>
 				)}
 				{root.turnId && (
@@ -576,15 +688,6 @@ export function Comments({
 				<div className="threadMessages">
 					{messages.map((c, index) => {
 						const hasNext = index < messages.length - 1;
-						const run = attachedRuns.get(c.id);
-						const runParts: string[] = [];
-						if (run) {
-							if (run.callCount > 0) runParts.push(tr("%@ 次调用", run.callCount));
-							if (run.ended != null && run.ended > run.started) {
-								runParts.push(formatDuration(run.ended - run.started));
-							}
-							runParts.push(tr("查看执行"));
-						}
 						return (
 							<div key={c.id} className="commentRow" data-connected={hasNext || undefined}>
 								<div className="commentRail">
@@ -603,7 +706,7 @@ export function Comments({
 													name={closed ? "undo" : "check"}
 													label={closed ? tr("重新打开讨论") : tr("解决讨论")}
 													disabled={change.isPending}
-													run={() => change.mutate({ action: toggle, id: root.id })}
+													run={toggleThread}
 												/>
 											</span>
 										)}
@@ -624,20 +727,7 @@ export function Comments({
 											onOpenImage={(id, name) => setPreview({ id, name })}
 										/>
 									)}
-									{run && (
-										<button
-											type="button"
-											className="commentRun"
-											onClick={() => view(run.id, run.callCount > 0 ? "tools" : "body")}
-										>
-											<Icon name="tool" />
-											<span className="commentRunMeta">
-												{runParts.map((part, idx) => (
-													<span key={idx}>{part}</span>
-												))}
-											</span>
-										</button>
-									)}
+									{attachedRuns.get(c.id)?.map(runButton)}
 									{c.delivery === "failed" && (
 										<span className="actions delivery failed" role="alert">
 											{tr("执行中断")}

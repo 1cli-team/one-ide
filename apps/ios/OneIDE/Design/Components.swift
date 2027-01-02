@@ -253,45 +253,53 @@ struct UnderlineTabBar<Selection: Hashable>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    HStack(spacing: Deernova.space5) {
-      ForEach(items) { item in
-        let active = selection == item.value
-        Button {
-          if reduceMotion {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: Deernova.space5) {
+        tabs
+        Spacer(minLength: 0)
+      }
+      VStack(alignment: .leading, spacing: 0) { tabs }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .overlay(alignment: .bottom) { Divider() }
+  }
+
+  private var tabs: some View {
+    ForEach(items) { item in
+      let active = selection == item.value
+      Button {
+        if reduceMotion {
+          selection = item.value
+        } else {
+          withAnimation(.easeOut(duration: Deernova.durationBase)) {
             selection = item.value
-          } else {
-            withAnimation(.easeOut(duration: Deernova.durationBase)) {
-              selection = item.value
-            }
-          }
-        } label: {
-          HStack(spacing: 5) {
-            Text(item.title)
-              .font(.subheadline.weight(active ? .medium : .regular))
-              .foregroundStyle(active ? .ink : .inkTertiary)
-            if let count = item.count, count > 0 {
-              Text(count.formatted())
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.inkTertiary)
-            }
-          }
-          .padding(.vertical, 10)
-          .contentShape(.rect)
-          .overlay(alignment: .bottom) {
-            if active {
-              Capsule()
-                .fill(.ink)
-                .frame(height: 2)
-                .matchedGeometryEffect(id: "tabIndicator", in: underline)
-            }
           }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
+      } label: {
+        HStack(spacing: 5) {
+          Text(item.title)
+            .font(.subheadline.weight(active ? .medium : .regular))
+            .foregroundStyle(active ? .ink : .inkTertiary)
+          if let count = item.count, count > 0 {
+            Text(count.formatted())
+              .font(.caption.monospacedDigit())
+              .foregroundStyle(.inkTertiary)
+          }
+        }
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+        .overlay(alignment: .bottom) {
+          if active {
+            Capsule()
+              .fill(.ink)
+              .frame(height: 2)
+              .matchedGeometryEffect(id: "tabIndicator", in: underline)
+          }
+        }
       }
-      Spacer(minLength: 0)
+      .buttonStyle(.plain)
+      .accessibilityAddTraits(active ? .isSelected : [])
     }
-    .overlay(alignment: .bottom) { Divider() }
   }
 }
 

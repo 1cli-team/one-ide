@@ -346,6 +346,8 @@ h3 {
 	background: currentColor;
 }
 .layout {
+	/* Use the actual column space even when WebKit delays viewport changes on resize. */
+	container: workspace / inline-size;
 	--project-width: clamp(200px, 15vw, 224px);
 	--right-width: clamp(304px, 24vw, 384px);
 	height: 100dvh;
@@ -480,7 +482,7 @@ header small {
 	pointer-events: none;
 	transition-duration: var(--duration-base);
 }
-@media (min-width: 940px) {
+@container workspace (min-width: 940px) {
 	.projects ~ :is(.first, .navigator, .detail) {
 		transition: transform var(--duration-slow) var(--ease-drawer);
 	}
@@ -1073,7 +1075,7 @@ header small {
 	--okr-card-bg: var(--surface);
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: var(--space-6);
+	gap: var(--space-3);
 	padding-bottom: var(--space-6);
 	margin-bottom: var(--space-5);
 	border-bottom: var(--edge);
@@ -1094,10 +1096,10 @@ header small {
 	align-items: center;
 	gap: var(--space-2);
 	padding: var(--space-2) var(--space-3);
-	background: color-mix(in srgb, var(--danger-soft) 55%, transparent);
-	border: var(--stroke-line) solid color-mix(in srgb, var(--danger) 24%, transparent);
+	background: var(--fill-selected);
+	border: var(--edge);
 	border-radius: var(--banner-radius);
-	color: var(--danger);
+	color: var(--ink);
 	font: var(--type-footnote);
 	font-weight: var(--weight-medium);
 }
@@ -1113,7 +1115,27 @@ header small {
 	font-variant-numeric: tabular-nums;
 }
 .okrAlert .okrSource {
-	color: var(--danger);
+	color: var(--ink);
+}
+.okrAlert:has(.clip) {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+.okrAlert:has(.clip) .okrAlertText {
+	flex: 0 1 auto;
+}
+.okrAlert .clip {
+	min-width: 0;
+	flex: 1 1 9em;
+	color: var(--ink-secondary);
+	font-weight: var(--weight-regular);
+}
+.okrBoard:has(> .okrAlert + .okrAlert) {
+	gap: var(--space-2);
+}
+.okrAlert:has(+ .okrAlert),
+.okrAlert + .okrAlert {
+	padding-block: var(--space-1);
 }
 .okrBrief {
 	display: grid;
@@ -1128,9 +1150,14 @@ header small {
 .okrBriefHead {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
 	gap: var(--space-2);
 	min-height: 20px;
+}
+.okrBriefHeading {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-1) var(--space-2);
 }
 .okrBriefHead h2,
 .okrSectionHeader h2 {
@@ -1139,6 +1166,7 @@ header small {
 	color: var(--ink-secondary);
 }
 .okrBriefMeta {
+	align-self: flex-start;
 	margin-left: auto;
 	display: inline-flex;
 	align-items: center;
@@ -1173,8 +1201,13 @@ header small {
 	border-top: var(--stroke-line) solid color-mix(in srgb, var(--line) 80%, transparent);
 	min-width: 0;
 }
+.okrBriefFooter:has(> .okrDiscuss) {
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+}
 .okrNext {
 	display: grid;
+	grid-column: 1 / -1;
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-items: start;
 	gap: var(--space-2);
@@ -1255,6 +1288,9 @@ header small {
 	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: start;
 	gap: var(--space-3);
+}
+.okrDecisionBody,
+.okrDecisionEmpty {
 	padding-left: calc(var(--icon-size-sm) + var(--space-2));
 }
 .okrDecisionText {
@@ -1279,6 +1315,7 @@ header small {
 }
 .okrProgressGroup {
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-3);
 	font: var(--type-caption);
@@ -1289,7 +1326,7 @@ header small {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1);
-	color: var(--warning);
+	color: var(--ink);
 	font-weight: var(--weight-medium);
 }
 .okrRiskCount .glyph,
@@ -1301,26 +1338,8 @@ header small {
 	color: var(--ink-secondary);
 }
 .okrRatio.done {
-	color: var(--success);
+	color: var(--ink-secondary);
 	font-weight: var(--weight-medium);
-}
-.okrBar {
-	display: inline-block;
-	width: 52px;
-	height: 3px;
-	border-radius: var(--radius-full);
-	background: var(--line);
-	overflow: hidden;
-}
-.okrBarFill {
-	display: block;
-	height: 100%;
-	border-radius: inherit;
-	background: var(--ink-secondary);
-	transition: width var(--duration-base) var(--ease-standard);
-}
-.okrBarFill.done {
-	background: var(--success);
 }
 .okrList {
 	border: var(--edge);
@@ -1358,10 +1377,10 @@ header small {
 	height: var(--task-glyph-size);
 }
 .okrGlyph[data-result="achieved"] {
-	color: var(--success);
+	color: var(--ink-secondary);
 }
 .okrGlyph[data-result="at_risk"] {
-	color: var(--warning);
+	color: var(--ink);
 }
 .okrRing {
 	position: relative;
@@ -1398,16 +1417,19 @@ header small {
 	font-weight: var(--weight-regular);
 	color: var(--ink-secondary);
 }
-.okrRiskBadge {
-	display: inline-flex;
-	align-items: center;
-	height: 18px;
-	padding: 0 6px;
-	border-radius: var(--radius-xs);
-	background: var(--warning-soft);
-	color: var(--warning);
-	font: var(--weight-medium) 11px / 1 var(--font-sans);
+.okrResultKey {
+	font: var(--type-caption);
+	color: var(--ink-secondary);
+	overflow-wrap: anywhere;
+}
+.okrStatus {
+	font: var(--type-caption);
+	color: var(--ink-secondary);
 	white-space: nowrap;
+}
+.okrResult[data-result="at_risk"] .okrStatus {
+	font-weight: var(--weight-medium);
+	color: var(--ink);
 }
 .okrProgress {
 	font: var(--weight-regular) var(--type-footnote-size) / 20px var(--font-sans);
@@ -1453,6 +1475,12 @@ header small {
 	width: var(--hit-min);
 	padding: 0;
 }
+.okrDecisionCount {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+}
+.okrDecisionCount,
 .okrDiscuss.linked {
 	padding: 0 var(--gap-inline);
 	gap: var(--space-1);
@@ -1489,7 +1517,7 @@ header small {
 		color: var(--ink);
 	}
 	.okrAlert .okrSource:enabled:hover {
-		color: var(--danger);
+		color: var(--ink);
 	}
 }
 .turnDay > summary {
@@ -1507,11 +1535,7 @@ header small {
 	color: var(--ink-secondary);
 	margin-right: auto;
 }
-@container (max-width: 560px) {
-	.okrBrief {
-		padding: 14px 16px;
-		gap: var(--space-2);
-	}
+@container (max-width: 340px) {
 	.okrLead,
 	.okrDecisionBody {
 		grid-template-columns: minmax(0, 1fr);
@@ -1524,11 +1548,29 @@ header small {
 	.okrNext .okrRowActions {
 		grid-column: 2;
 	}
+}
+@container (max-width: 560px) {
+	.okrBrief {
+		padding: 14px 16px;
+		gap: var(--space-2);
+	}
 	.okrResult {
 		grid-template-columns: var(--task-glyph-size) minmax(0, 1fr);
 		padding: 12px 14px;
 		column-gap: var(--space-2);
 		row-gap: var(--space-1);
+	}
+	.okrResultBody {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: var(--space-3);
+	}
+	.okrDescription {
+		flex-basis: 100%;
+	}
+	.okrTarget {
+		margin-top: 0;
 	}
 	.okrResult .okrRowActions {
 		grid-column: 2;
@@ -1540,9 +1582,6 @@ header small {
 	.okrResult + .okrResult::before {
 		left: calc(14px + var(--task-glyph-size) + var(--space-2));
 		right: 14px;
-	}
-	.okrBar {
-		display: none;
 	}
 	.goalFootnote {
 		gap: var(--space-2);
@@ -1744,6 +1783,20 @@ header small {
 	border-radius: 0;
 	font: var(--type-callout);
 	color: var(--ink-secondary);
+}
+.turnCitation {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.turnCitation dt {
+	margin-top: var(--space-4);
+	font: var(--type-caption);
+	color: var(--ink-secondary);
+}
+.turnCitation dd {
+	margin: var(--space-1) 0 0;
+	font: var(--type-callout);
+	user-select: text;
 }
 .turnSectionHeader {
 	gap: var(--gap-inline);
@@ -3313,7 +3366,7 @@ footer {
 	pointer-events: auto;
 	transition-duration: var(--duration-slow);
 }
-@media (max-width: 939px) {
+@container workspace (max-width: 939px) {
 	.openSide .scrim {
 		visibility: visible;
 		opacity: 1;
@@ -3340,7 +3393,7 @@ footer {
 		width: var(--sidebar-width);
 	}
 }
-@media (max-width: 680px) {
+@container workspace (max-width: 680px) {
 	.overlayPane .rightPane {
 		width: 100%;
 	}
@@ -3364,31 +3417,69 @@ footer {
 :root[data-macos] {
 	--window-controls: calc(var(--space-16) + var(--space-8));
 }
+/* Sidebars and action labels can narrow the title even as the window grows. */
+[data-macos] .goalHeadingTitle {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+/* Reserve room for the toolbar, permission controls and first OKR lines. */
+[data-macos] .paper:has(> .okrBoard) > .permission pre {
+	max-height: clamp(140px, 100vh - 400px, var(--tool-detail-max-height));
+}
+[data-macos] .paper:has(> .okrBoard > .okrAlert) > .permission pre {
+	max-height: clamp(84px, 100vh - 456px, var(--tool-detail-max-height));
+}
 [data-macos] :is(.projects, .settingsPage) > header,
 [data-macos] .collapsed :is(.first, .navigator) > header {
 	padding-left: var(--window-controls);
 }
-@media (max-width: 939px) {
+@container workspace (max-width: 939px) {
 	[data-macos] :is(.first, .navigator) > header {
 		padding-left: var(--window-controls);
 	}
 }
-@media (min-width: 681px) {
+@container workspace (min-width: 681px) {
 	[data-macos] .collapsed .navigator {
 		min-width: var(--pane-width);
 	}
 }
-@media (min-width: 681px) and (max-width: 939px) {
+@container workspace (min-width: 681px) and (max-width: 939px) {
 	[data-macos] .navigator {
 		width: var(--pane-width);
 	}
 }
-@media (max-width: 680px) {
+@container workspace (max-width: 680px) {
 	[data-macos] .detail > header .mobile {
 		margin-left: calc(var(--window-controls) - var(--space-3));
 	}
 	[data-macos] :is(.comments, .workspaceBody) > header {
 		padding-left: max(var(--space-4), var(--window-controls) + 100% - 100vw);
+	}
+}
+@container workspace (max-width: 460px) {
+	/* Keep the name and state inside the existing toolbar beside the window controls. */
+	[data-macos] .detail > header:has(.goalHeadingTitle) {
+		gap: 2px;
+		padding-inline: var(--space-3) var(--space-2);
+	}
+	[data-macos] .headerStatus:not([data-status="running"]) {
+		max-width: 100%;
+		display: block;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	[data-macos] .headerStatus .statusDot,
+	[data-macos] .goalContext .toolbarDivider {
+		display: none;
+	}
+	[data-macos] .goalControls,
+	[data-macos] .goalContext + .detailActions {
+		gap: 2px;
+	}
+	[data-macos] .goalContext + .detailActions .commentToggle {
+		padding-inline: 0;
+		gap: var(--space-1);
 	}
 }
 @media (max-width: 460px) {
@@ -4527,12 +4618,12 @@ footer {
 	.sheet:is([data-starting-style], [data-ending-style]) {
 		opacity: 0;
 	}
-	@media (min-width: 940px) {
+	@container workspace (min-width: 940px) {
 		.collapsed .projects {
 			opacity: 0;
 		}
 	}
-	@media (max-width: 939px) {
+	@container workspace (max-width: 939px) {
 		.layout:not(.openSide) .projects {
 			opacity: 0;
 		}

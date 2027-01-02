@@ -8,9 +8,12 @@ import (
 	"strings"
 )
 
-// Both settings screens use a short prefix of the per-pairing ID for display.
+// The pairing receipt and both settings screens use the same display ID.
 // Only the desktop receives the full ID used to change grants.
-const mobileAccessColumns = "substr(id,1,8) AS pairingRef,root,commands"
+const mobilePairingRef = "substr(id,1,8)"
+const mobileAccessColumns = mobilePairingRef + " AS pairingRef,root,commands"
+
+var errMobileRootChanged = errors.New("电脑已更换共享目录，请重新选择")
 
 type mobileAccess struct {
 	PairingRef string `json:"pairingRef"`
@@ -48,7 +51,7 @@ func (access mobileAccess) projectPath(relative, expectedRoot string) (string, e
 	// A relative path picked before a desktop folder change must not point
 	// somewhere else. Older clients omit expectedRoot. Only use the stored root.
 	if expectedRoot != "" && expectedRoot != filepath.ToSlash(access.Root) {
-		return "", errors.New("电脑已更换共享目录，请重新选择")
+		return "", errMobileRootChanged
 	}
 	// Clients use slash-separated paths even when the desktop is on Windows.
 	relative = filepath.FromSlash(relative)

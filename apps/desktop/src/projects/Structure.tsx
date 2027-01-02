@@ -5,6 +5,7 @@ import { Tabs } from "@base-ui/react/tabs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, client, type Goal, type GoalArtifact, type Project } from "../api";
+import { phone } from "../phone/bridge";
 import { Action, Button, Icon, Loader, Problem, Reveal, date } from "../ui";
 import { FileMark } from "./FileMark";
 import { FilePreview, type PreviewTarget } from "./FilePreview";
@@ -450,10 +451,12 @@ export function Structure({
 					)}
 				</Tabs.Panel>
 
+				{/* Keep the path exposed separately in Android's accessibility tree. */}
 				<Tabs.Panel
 					value="files"
 					keepMounted
 					className="scroll fileTree"
+					{...(phone && { tabIndex: undefined })}
 					aria-label={tr("项目目录")}
 					onContextMenu={(e) => e.preventDefault()}
 				>
@@ -467,6 +470,11 @@ export function Structure({
 						<Icon name="folder" />
 						<span className="clip">{project.name}</span>
 					</div>
+					{phone && (
+						<bdi className="phonePath" dir="ltr" onContextMenu={(e) => e.stopPropagation()}>
+							{project.path}
+						</bdi>
+					)}
 					<Directory
 						id={id}
 						activeMenuPath={contextTarget?.relative}
@@ -572,7 +580,13 @@ export function Structure({
 				<FilePreview
 					project={project}
 					target={preview}
-					onClose={() => setPreview(undefined)}
+					onClose={(missing) => {
+						setPreview(undefined);
+						if (missing) {
+							const parent = preview.path.split("/").slice(0, -1).join("/");
+							void client.invalidateQueries({ queryKey: ["tree", id, parent], exact: true });
+						}
+					}}
 					hasPrev={previewIndex > 0}
 					hasNext={previewIndex >= 0 && previewIndex < allArtifacts.length - 1}
 					onNavigate={

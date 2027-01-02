@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, type Project } from "../api";
+import { api, client, type Project } from "../api";
 import { tr } from "../i18n";
 import { Button, Icon, Loader, Problem, Sheet } from "../ui";
+import { PhoneAccessIssue } from "./Session";
 
 type Item = { name: string; folder: boolean; link: boolean };
 type Props = {
 	root: string;
+	initialPath?: string;
 	project?: Project;
 	close: () => void;
 	choose: (path: string) => void;
@@ -18,21 +20,31 @@ export function remotePath(root: string, relative: string) {
 	return root.replace(/\/$/, "") + "/" + relative;
 }
 
-export function sharedFolderIssue(root: string | undefined, expectedRoot: string | undefined) {
-	if (root === "") return tr("电脑已停止共享目录，请在电脑上重新授权。");
-	if (root !== expectedRoot) return tr("电脑已更换共享目录，请重新选择");
+export function useSharedFolder(root: string | undefined, expectedRoot: string | undefined) {
+	const accessIssue = useContext(PhoneAccessIssue);
+	if (accessIssue) return { issue: accessIssue, canBrowse: false };
+	if (root === "")
+		return { issue: tr("电脑已停止共享目录，请在电脑上重新授权。"), canBrowse: false };
+	// A changed share allows browsing, but the previous selection cannot be submitted.
+	return {
+		issue: root !== expectedRoot ? tr("电脑已更换共享目录，请重新选择") : undefined,
+		canBrowse: true,
+	};
 }
 
-export function FolderPicker({ root, project, close, choose }: Props) {
+export function FolderPicker({ root, initialPath, project, close, choose }: Props) {
 	const [openedRoot, setOpenedRoot] = useState(root);
-	const issue = project ? undefined : sharedFolderIssue(root, openedRoot);
-	const [parts, setParts] = useState<string[]>([]);
+	// For an open project the picker root is the project itself, independent
+	// of the optional grant used to open or create other projects.
+	const { issue, canBrowse } = useSharedFolder(root, openedRoot);
+	const [parts, setParts] = useState(() => (initialPath ? initialPath.split("/") : []));
 	const [creating, setCreating] = useState(false);
 	const [folderName, setFolderName] = useState("");
 	const path = parts.join("/");
+	const queryKey = ["folders", project?.id, root, path];
 	const folders = useQuery({
 		enabled: !issue,
-		queryKey: ["folders", project?.id, root, path],
+		queryKey,
 		queryFn: async ({ signal }) => {
 			const query = new URLSearchParams({ path });
 			if (!project) {
@@ -45,15 +57,15 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 		},
 	});
 	const createFolder = useMutation({
-		mutationFn: (name: string) =>
-			api<{ name: string; path: string }>(
+		mutationFn: async (name: string) => {
+			await api(
 				"/projects/folders/create",
 				project ? { project: project.id, path, name } : { path, expectedRoot: root, name },
-			),
-		onSuccess: () => {
-			setCreating(false);
-			setFolderName("");
-			void folders.refetch();
+			);
+			// The picker may already be showing another directory when the write completes.
+			void client.invalidateQueries({ queryKey, exact: true });
+			if (project)
+				void client.invalidateQueries({ queryKey: ["tree", project.id, path], exact: true });
 		},
 	});
 	const cancelCreate = () => {
@@ -65,7 +77,7 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 		return (
 			<Sheet title={tr("选择目录")} close={close}>
 				<Problem error={issue} />
-				{root && (
+				{canBrowse && (
 					<footer>
 						<button
 							type="button"
@@ -93,10 +105,18 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 	return (
 		<Sheet title={tr("选择目录")} close={close} onEscape={creating ? cancelCreate : goUp}>
 			<div className="phoneFolders">
-				<button type="button" disabled={!goUp} onClick={goUp}>
-					<Icon name="chevron-left" />
-					<span className="clip">{absolute}</span>
-				</button>
+				<div className="phoneFolderPath">
+					<button
+						className="icon"
+						type="button"
+						aria-label={tr("父目录")}
+						disabled={!goUp}
+						onClick={goUp}
+					>
+						<Icon name="chevron-left" />
+					</button>
+					<bdi dir="ltr">{absolute}</bdi>
+				</div>
 				<div className="scroll">
 					{folders.isPending && <Loader />}
 					{folders.error && (
@@ -119,7 +139,7 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 							}}
 						>
 							<Icon name="folder" />
-							<span className="clip">{name}</span>
+							<bdi>{name}</bdi>
 							<Icon name="chevron-right" />
 						</button>
 					))}
@@ -129,9 +149,11 @@ export function FolderPicker({ root, project, close, choose }: Props) {
 						className="phoneNewFolder"
 						onSubmit={(e) => {
 							e.preventDefault();
+							// A sheet portal still bubbles React submits to the enclosing goal form.
+							e.stopPropagation();
 							const trimmed = folderName.trim();
 							if (!trimmed || createFolder.isPending) return;
-							createFolder.mutate(trimmed);
+							createFolder.mutate(trimmed, { onSuccess: cancelCreate });
 						}}
 					>
 						<input

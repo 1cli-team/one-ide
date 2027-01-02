@@ -1,7 +1,10 @@
 package dev.onecli.ide;
 
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
 import java.net.Proxy;
+import java.net.SocketTimeoutException;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
 import java.security.cert.CertificateException;
@@ -9,6 +12,8 @@ import java.security.cert.X509Certificate;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.X509TrustManager;
 import okhttp3.ConnectionSpec;
@@ -30,9 +35,16 @@ final class Desktop implements AutoCloseable {
     private final OkHttpClient snapshots;
     private final OkHttpClient writes;
     private final String token;
+    private final Consumer<Desktop> onRevoked;
+    private final AtomicBoolean revoked = new AtomicBoolean();
     private volatile boolean closed;
 
     Desktop(JSONObject saved) throws Exception {
+        this(saved, ignored -> {});
+    }
+
+    Desktop(JSONObject saved, Consumer<Desktop> onRevoked) throws Exception {
+        this.onRevoked = onRevoked;
         endpoint = HttpUrl.get("https://" + saved.getString("address") + "/");
         token = saved.optString("token");
         X509TrustManager trust = new PinnedCertificate(saved.getString("pin"));
@@ -53,23 +65,131 @@ final class Desktop implements AutoCloseable {
         writes = reads.newBuilder().retryOnConnectionFailure(false).build();
     }
 
+    // A late 401 must never invalidate a newer pairing at the same address.
+    boolean matches(JSONObject saved) {
+        return !token.isEmpty() && token.equals(saved.optString("token"));
+    }
+
+    static final class PairingUnavailable extends IOException {
+        final String address;
+
+        PairingUnavailable(String address, IOException cause) {
+            super("Pairing endpoint unavailable", cause);
+            this.address = address;
+        }
+    }
+
+    // A rejected code or receipt is final. An interrupted reply may still require an ID check.
+    static final class PairingRejected extends IOException {}
+
+    static final class PairingInterrupted extends IOException {
+        final String pairingRef;
+
+        PairingInterrupted(String pairingRef, Exception cause) {
+            super("Pairing reply interrupted", cause);
+            this.pairingRef = pairingRef;
+        }
+    }
+
     static JSONObject pair(String invitation, String name) throws Exception {
+        return beginPairing(invitation, name).finish();
+    }
+
+    // Keep provisional credentials private until the same pinned client has
+    // finished the exchange. Closing an unfinished pairing never sends a write.
+    static final class Pairing implements AutoCloseable {
+        private final Desktop client;
+        private final JSONObject saved;
+        private final boolean needsConfirmation;
+
+        private Pairing(Desktop client, JSONObject saved, boolean needsConfirmation) {
+            this.client = client;
+            this.saved = saved;
+            this.needsConfirmation = needsConfirmation;
+        }
+
+        JSONObject finish() throws Exception {
+            if (client.closed) throw new IllegalStateException();
+            try {
+                if (needsConfirmation) client.confirmPairing(saved);
+                return saved;
+            } finally {
+                close();
+            }
+        }
+
+        @Override public void close() {
+            if (!client.closed) client.close();
+        }
+    }
+
+    static Pairing beginPairing(String invitation, String name) throws Exception {
         String[] parts = invitation.trim().split(":", -1);
         if (parts.length != 6 || !parts[0].equals("oneide") || !parts[1].equals("1")
                 || !privateAddress(parts[2]) || !parts[3].matches("[1-9][0-9]{3,4}")
                 || Integer.parseInt(parts[3]) < 1024 || Integer.parseInt(parts[3]) > 65535
                 || !parts[4].matches("[a-zA-Z0-9_-]{43}") || !parts[5].matches("[A-Z2-7]{26,64}")
                 || name.trim().isEmpty()) throw new IllegalArgumentException();
-        JSONObject saved = new JSONObject().put("address", parts[2] + ":" + parts[3]).put("pin", parts[4]);
-        JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim());
-        try (Desktop candidate = new Desktop(saved);
-             Response response = candidate.execute("/pair", RequestBody.create(body.toString(), JSON))) {
-            if (response.code() == 401) throw new IOException("expired");
-            if (!response.isSuccessful()) throw new IOException();
-            String token = new JSONObject(response.body().string()).getString("token");
-            if (token.isEmpty()) throw new IOException();
-            return saved.put("token", token);
+        String address = parts[2] + ":" + parts[3];
+        JSONObject saved = new JSONObject().put("address", address).put("pin", parts[4]);
+        JSONObject body = new JSONObject().put("code", parts[5]).put("name", name.trim()).put("confirm", true);
+        Desktop candidate = new Desktop(saved);
+        try (Response response = candidate.submitPairing(body)) {
+            if (response.code() == 401) throw new PairingRejected();
+            boolean confirm = response.code() == 202;
+            if (!confirm && response.code() != 200) throw new IOException();
+            try {
+                JSONObject receipt = new JSONObject(response.body().string());
+                String token = receipt.getString("token");
+                if (token.isEmpty()) throw new IOException();
+                saved.put("token", token);
+                // Older desktops complete pairing with 200 and may omit the display ID.
+                String ref = receipt.optString("pairingRef");
+                if (ref.matches("[A-Z2-7]{8}")) saved.put("pairingRef", ref);
+            } catch (IOException | org.json.JSONException e) {
+                throw new PairingInterrupted(null, e);
+            }
+            return new Pairing(candidate, saved, confirm);
+        } catch (Exception e) {
+            candidate.close();
+            throw e;
         }
+    }
+
+    private Response submitPairing(JSONObject body) throws IOException {
+        // After submission the QR may be consumed even if no reply arrives.
+        AtomicBoolean submitted = new AtomicBoolean();
+        OkHttpClient pairing = writes.newBuilder().eventListener(new okhttp3.EventListener() {
+            @Override public void requestBodyEnd(okhttp3.Call call, long byteCount) {
+                submitted.set(true);
+            }
+        }).build();
+        Request request = new Request.Builder().url(endpoint.newBuilder().addPathSegment("pair").build())
+                .post(RequestBody.create(body.toString(), JSON)).build();
+        try {
+            return pairing.newCall(request).execute();
+        } catch (IOException e) {
+            if (submitted.get()) throw new PairingInterrupted(null, e);
+            // Only the validated endpoint is suitable for display, never the invitation.
+            if (e instanceof ConnectException || e instanceof NoRouteToHostException || e instanceof SocketTimeoutException)
+                throw new PairingUnavailable(endpoint.host() + ":" + endpoint.port(), e);
+            throw e;
+        }
+    }
+
+    private void confirmPairing(JSONObject saved) throws Exception {
+        Request confirm = new Request.Builder().url(endpoint.newBuilder().addPathSegments("pair/confirm").build())
+                .header("Authorization", "Bearer " + saved.getString("token"))
+                .post(RequestBody.create("{}", JSON)).build();
+        int status;
+        try (Response response = writes.newCall(confirm).execute()) {
+            status = response.code();
+        } catch (IOException e) {
+            // The desktop might already have recorded this ID. Never retry a write.
+            throw new PairingInterrupted(saved.optString("pairingRef", null), e);
+        }
+        if (status == 401) throw new PairingRejected();
+        if (status != 204) throw new IOException();
     }
 
     private static boolean privateAddress(String host) {
@@ -101,7 +221,13 @@ final class Desktop implements AutoCloseable {
         if (body instanceof UploadBody) request.header("Expect", "100-continue");
         if (body != null) request.post(body);
         OkHttpClient client = body != null ? writes : "/state".equals(url.encodedPath()) ? snapshots : reads;
-        return client.newCall(request.build()).execute();
+        Response response = client.newCall(request.build()).execute();
+        // Files and attachments bypass the JSON bridge. Observe a paired 401
+        // here, before a stream reader converts it to a generic I/O error.
+        if (response.code() == 401 && !token.isEmpty() && revoked.compareAndSet(false, true)) {
+            onRevoked.accept(this);
+        }
+        return response;
     }
 
     // The caller owns the stream. Only raster images may enter the WebView origin.

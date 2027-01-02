@@ -1,6 +1,9 @@
 package dev.onecli.ide;
 
 import android.annotation.SuppressLint;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
@@ -23,6 +26,7 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,6 +47,7 @@ public final class MainActivity extends ComponentActivity {
     private PairingStore store;
     private volatile Desktop desktop;
     private Reply scanReply;
+    private Reply pairReply;
     private ValueCallback<Uri[]> upload;
     private final ConcurrentHashMap<Long, UploadBody> uploads = new ConcurrentHashMap<>();
     private record Download(Desktop source, String attachment, String fileQuery, Reply reply) {}
@@ -66,28 +71,41 @@ public final class MainActivity extends ComponentActivity {
                 upload = null;
             });
 
+    // Give DocumentsUI the matching type even for names with spaces, + or #.
+    private static final class SaveDocument extends CreateDocument {
+        SaveDocument() { super("application/octet-stream"); }
+
+        @Override public Intent createIntent(Context context, String name) {
+            Intent intent = super.createIntent(context, name);
+            int dot = name.lastIndexOf('.');
+            if (dot > 0) {
+                String extension = name.substring(dot + 1).toLowerCase(Locale.ROOT);
+                String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+                if (type != null) intent.setType(type);
+            }
+            return intent;
+        }
+    }
+
     private final ActivityResultLauncher<String> saver = registerForActivityResult(
-            new CreateDocument("application/octet-stream"), uri -> {
+            new SaveDocument(), uri -> {
                 Download pending = download;
                 download = null;
                 if (pending == null) return;
                 Reply reply = pending.reply();
                 if (uri == null) {
-                    reply.send(null, null);
+                    reply.send(false, null);
                     return;
                 }
                 pool.execute(() -> {
-                    try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    // The desktop may have revoked access while the picker was open.
+                    // Get the authorized stream before opening the destination for writing.
+                    try (var body = pending.fileQuery() != null
+                                ? pending.source().openProjectFile(pending.fileQuery(), null).body()
+                                : pending.source().openAttachment(pending.attachment(), true);
+                         OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new IOException();
-                        if (pending.fileQuery() != null) {
-                            try (var response = pending.source().openProjectFile(pending.fileQuery(), null)) {
-                                copyStream(response.body().byteStream(), out);
-                            }
-                        } else {
-                            try (var body = pending.source().openAttachment(pending.attachment(), true)) {
-                                copyStream(body.byteStream(), out);
-                            }
-                        }
+                        copyStream(body.byteStream(), out);
                     } catch (Exception e) {
                         reply.send(null, "download");
                         return;
@@ -99,7 +117,7 @@ public final class MainActivity extends ComponentActivity {
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new PairingStore(this);
+        store = PairingStore.get(this);
         web = new WebView(this);
         FrameLayout container = new FrameLayout(this);
         container.addView(web);
@@ -167,6 +185,12 @@ public final class MainActivity extends ComponentActivity {
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
+                // After submission the native request owns the result. There is
+                // no form to dismiss, and Back must not cancel or repeat it.
+                if (pairReply != null) {
+                    moveTaskToBack(true);
+                    return;
+                }
                 web.evaluateJavascript("window.dispatchEvent(new Event('phoneback',{cancelable:true}))",
                         unhandled -> { if ("true".equals(unhandled)) moveTaskToBack(true); });
             }
@@ -228,6 +252,26 @@ public final class MainActivity extends ComponentActivity {
         return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", headers, null);
     }
 
+    // Expose only the fields the phone can compare with the desktop while offline.
+    private JSONObject connect(JSONObject saved) throws Exception {
+        if (saved == null) return null;
+        desktop = saved.optBoolean("revoked") ? null : new Desktop(saved, this::onRevoked);
+        return PairingStore.details(saved);
+    }
+
+    private void onRevoked(Desktop source) {
+        try {
+            store.revoke(source);
+        } catch (Exception ignored) {
+            // A storage failure must not leave the revoked workspace visible.
+        }
+        runOnUiThread(() -> {
+            if (!isDestroyed() && source == desktop) {
+                web.evaluateJavascript("window.dispatchEvent(new Event('revoked'))", null);
+            }
+        });
+    }
+
     private void dispatch(JSONObject input, Reply reply) throws JSONException {
         String action = input.getString("action");
         if ("chunk".equals(action)) {
@@ -247,6 +291,13 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         Desktop source = desktop;
+        if ("pair".equals(action)) {
+            if (source != null || pairReply != null) {
+                reply.send(null, "invalid");
+                return;
+            }
+            pairReply = reply;
+        }
         if ("download".equals(action)) {
             if (download != null || source == null) {
                 reply.send(null, "download");
@@ -258,29 +309,33 @@ public final class MainActivity extends ComponentActivity {
                     fileQuery.isEmpty() ? input.getString("attachment") : null,
                     fileQuery.isEmpty() ? null : fileQuery,
                     reply);
-            saver.launch(input.getString("name"));
+            try {
+                saver.launch(input.getString("name"));
+            } catch (ActivityNotFoundException | SecurityException e) {
+                download = null;
+                reply.send(null, "download");
+            }
             return;
         }
         pool.execute(() -> {
             try {
                 switch (action) {
-                    case "restore" -> {
-                        JSONObject saved = store.load();
-                        if (saved != null) desktop = new Desktop(saved);
-                        // Only the address is needed to compare with desktop settings.
-                        reply.send(saved == null ? "" : saved.getString("address"), null);
+                    case "appInfo" -> {
+                        PackageManager manager = getPackageManager();
+                        reply.send(new JSONObject()
+                                .put("name", getApplicationInfo().loadLabel(manager).toString())
+                                .put("version", manager.getPackageInfo(getPackageName(), 0).versionName), null);
                     }
+                    case "restore" -> reply.send(connect(store.load()), null);
                     case "pair" -> {
-                        if (source != null) throw new IllegalStateException();
                         JSONObject saved = Desktop.pair(input.getString("code"), input.getString("name"));
                         try {
                             store.save(saved);
                         } catch (Exception e) {
-                            reply.send(null, "storage");
+                            reply.send(saved.optString("pairingRef", null), "pairingStorage");
                             return;
                         }
-                        desktop = new Desktop(saved);
-                        reply.send(saved.getString("address"), null);
+                        reply.send(connect(saved), null);
                     }
                     case "forget" -> {
                         if (source != null) source.close();
@@ -312,13 +367,18 @@ public final class MainActivity extends ComponentActivity {
                 reply.send(null, "upload");
             } catch (SSLException e) {
                 reply.send(null, "certificate");
+            } catch (Desktop.PairingUnavailable e) {
+                reply.send(e.address, "unreachable");
+            } catch (Desktop.PairingRejected e) {
+                reply.send(null, "expired");
+            } catch (Desktop.PairingInterrupted e) {
+                reply.send(e.pairingRef, "pairingInterrupted");
             } catch (ConnectException | NoRouteToHostException e) {
                 reply.send(null, "unreachable");
             } catch (IllegalArgumentException e) {
                 reply.send(null, "invalid");
             } catch (Exception e) {
-                reply.send(null, "expired".equals(e.getMessage()) ? "expired"
-                        : "restore".equals(action) || "forget".equals(action) ? "storage" : "network");
+                reply.send(null, "restore".equals(action) || "forget".equals(action) ? "storage" : "network");
             }
         });
     }
@@ -342,6 +402,7 @@ public final class MainActivity extends ComponentActivity {
                 if (pull) message.put("pull", true);
                 String data = message.toString();
                 runOnUiThread(() -> {
+                    if (pairReply == this) pairReply = null;
                     if (!isDestroyed() && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                         proxy.postMessage(data);
                     }

@@ -596,30 +596,40 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 		}
 		var req requestInput
 		defer req.cleanup()
-		if err = req.decode(r, a.home); err == nil {
-			// A phone can be revoked while we read a large JSON or multipart
-			// body. Check again before publishing files or applying the edit.
-			if phone != nil && acceptsUploads(r) && a.authorizeMobile(w, r) == nil {
+		err = req.decode(r, a.home)
+		if err == nil && phone != nil {
+			// Grants can change while a phone is sending the request body.
+			current := a.authorizeMobile(w, r)
+			if current == nil {
 				return
 			}
-			if r.URL.Path == "/projects/folders/create" {
-				data, err = a.createFolder(phone, req.input)
-			} else {
-				if phone != nil && (r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create") {
-					req.Path, err = phone.projectPath(req.Path, req.ExpectedRoot)
-				}
-				if err == nil {
-					data, err = a.change(r.Context(), r.URL.Path, req.input)
-				}
-				if err == nil && r.URL.Path != "/agents/options" && r.URL.Path != "/projects/file/ticket" {
-					a.notify()
-				}
+			// An older phone may omit expectedRoot. Don't redirect a pending
+			// write into a new share. An open project's own tree is independent.
+			projectWrite := r.URL.Path == "/projects/open" || r.URL.Path == "/projects/create"
+			sharedFolder := r.URL.Path == "/projects/folders/create" && req.Project == ""
+			if (projectWrite || sharedFolder) && phone.Root != current.Root {
+				err = errMobileRootChanged
+			} else if projectWrite {
+				req.Path, err = current.projectPath(req.Path, req.ExpectedRoot)
+			}
+			phone = current
+		}
+		if err == nil && r.URL.Path == "/projects/folders/create" {
+			data, err = a.createFolder(phone, req.input)
+		} else if err == nil {
+			data, err = a.change(r.Context(), r.URL.Path, req.input)
+			if err == nil && r.URL.Path != "/agents/options" && r.URL.Path != "/projects/file/ticket" {
+				a.notify()
 			}
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
-		w.WriteHeader(400)
+		status := http.StatusBadRequest
+		if errors.Is(err, errAttachmentFull) {
+			status = http.StatusInsufficientStorage
+		}
+		w.WriteHeader(status)
 		data = object{"error": err.Error()}
 	}
 	_ = json.NewEncoder(w).Encode(data)
@@ -637,6 +647,7 @@ type input struct {
 	Execution                                                                                        *execution
 	Attachments                                                                                      []fileUpload
 	KeepAttachments                                                                                  *[]string
+	RemoveAttachments                                                                                []string
 	ID, Project, Path, Name, Template, Title, Agent, Prompt, Reminder, Body, TurnID, Option, Request string
 	Minutes                                                                                          int
 	Send                                                                                             bool
@@ -849,7 +860,7 @@ func (a *app) editGoal(p input) (any, error) {
 	}
 	var existingAtts []attachment
 	_ = json.Unmarshal([]byte(rawAtts), &existingAtts)
-	kept, dropped := partitionAttachments(existingAtts, p.KeepAttachments)
+	kept, dropped := p.partitionAttachments(existingAtts)
 	if len(kept)+len(p.Attachments) > maxAttachments {
 		return nil, errors.New("最多上传 6 个附件")
 	}
@@ -894,7 +905,7 @@ func (a *app) editGoal(p input) (any, error) {
 	previous.Cwd = filepath.FromSlash(previous.Cwd)
 	existingAtts = nil
 	_ = json.Unmarshal([]byte(rawAtts), &existingAtts)
-	kept, dropped = partitionAttachments(existingAtts, p.KeepAttachments)
+	kept, dropped = p.partitionAttachments(existingAtts)
 	if len(kept)+len(newAtts) > maxAttachments {
 		a.mu.Unlock()
 		a.removeAttachments(attachmentIDs(newAtts))
@@ -938,19 +949,18 @@ func (a *app) editGoal(p input) (any, error) {
 	return object{"id": p.ID}, nil
 }
 
-func partitionAttachments(existing []attachment, keep *[]string) (kept []attachment, dropped []string) {
-	if keep == nil {
-		return existing, nil
-	}
-	keepSet := make(map[string]bool, len(*keep))
-	for _, id := range *keep {
-		keepSet[id] = true
-	}
+// An editor cannot know which files another device added during its upload.
+// Only older clients express removal by omission from a keep list.
+func (p *input) partitionAttachments(existing []attachment) (kept []attachment, dropped []string) {
 	for _, att := range existing {
-		if keepSet[att.ID] {
-			kept = append(kept, att)
-		} else {
+		remove := slices.Contains(p.RemoveAttachments, att.ID)
+		if p.RemoveAttachments == nil && p.KeepAttachments != nil {
+			remove = !slices.Contains(*p.KeepAttachments, att.ID)
+		}
+		if remove {
 			dropped = append(dropped, att.ID)
+		} else {
+			kept = append(kept, att)
 		}
 	}
 	return kept, dropped

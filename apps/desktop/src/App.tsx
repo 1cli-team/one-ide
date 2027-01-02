@@ -1,17 +1,25 @@
 import { tr, useLanguage } from "./i18n";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { Menu } from "@base-ui/react/menu";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, subscribe, workspaceState } from "./api";
+import { api, currentForeground, subscribe, workspaceState } from "./api";
+import { ApiError } from "./apiError";
+import { AppBuild } from "./AppBuild";
 import { phone } from "./phone/bridge";
-import { ForgetComputer, PairedComputer } from "./phone/Session";
+import {
+	ForgetComputer,
+	PhoneAccess,
+	PhoneAccessIssue,
+	PhoneProjectAccess,
+	PhoneReconnect,
+} from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
 import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
 import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
 import { Structure } from "./projects/Structure";
-import { Navigator } from "./projects/Navigator";
+import { Navigator, ProjectList } from "./projects/Navigator";
 import { Details, turnDayKey } from "./goals/Details";
 import { TurnDetail, type CommentTarget } from "./goals/Turn";
 import { Comments } from "./goals/Comments";
@@ -51,13 +59,18 @@ export default function App() {
 	const [collapsed, setCollapsed] = useState(false);
 	const [side, setSide] = useState(false);
 	const [narrowList, setList] = useState(true);
-	const state = useQuery({
+	const foreground = useSyncExternalStore(subscribe, currentForeground);
+	const snapshot = useQuery({
 		queryKey: ["state", project],
 		queryFn: ({ signal }) => workspaceState(project, signal),
+		// Pairing can finish in the background. Wait for the phone to return
+		// before loading projects, even on the very first workspace request.
+		enabled: foreground !== null,
 	});
+	const d = snapshot.data?.state;
 	// Empty projects have no goal list, leaving more room for a docked sidebar.
 	const overlay = useSyncExternalStore(subscribeLayout, () =>
-		state.data?.goals.length ? compactWindow.matches : narrowWindow.matches,
+		d?.goals.length ? compactWindow.matches : narrowWindow.matches,
 	);
 	const isSideOverlay = useSyncExternalStore(subscribeLayout, () => sideWindow.matches);
 	useEffect(() => {
@@ -72,7 +85,6 @@ export default function App() {
 		document.querySelector<HTMLElement>('.rightPane[data-open="true"] .rightPaneClose')?.focus();
 		return () => button?.focus();
 	}, [drawer, panel]);
-	useEffect(subscribe, []);
 	function manage() {
 		setSide(false);
 		setSettings(true);
@@ -125,10 +137,20 @@ export default function App() {
 		show("");
 		setEditingGoalId("");
 	};
-	const d = state.data;
+	// Resuming or switching to a cached project needs a fresh read. Regular
+	// foreground polls can keep the confirmed controls available.
+	const syncError = snapshot.error;
+	const accessUnavailable = phone && syncError instanceof ApiError && syncError.status === 503;
+	let accessIssue: string | undefined;
+	if (phone) {
+		if (accessUnavailable) accessIssue = syncError.message;
+		else if (snapshot.isError) accessIssue = tr("连接中断，重连后将重新核对目录和命令权限。");
+		else if (snapshot.data?.foreground !== foreground || !snapshot.isFetchedAfterMount)
+			accessIssue = tr("正在核对目录和命令权限…");
+	}
 	// Only the desktop uses a local chooser. A phone can lose its grant mid-form.
 	const root = phone ? (d?.mobile?.root ?? "") : undefined;
-	const mayAdd = !phone || !!root;
+	const mayAdd = !phone || (!accessIssue && !!root);
 	const goal = d
 		? (d.goals.find((g) => g.id === selected) ??
 			d.goals.find((g) => g.status === "active") ??
@@ -161,16 +183,31 @@ export default function App() {
 				.map((c) => ({ ...c, active: commentsOpen && target?.thread === c.id })),
 		[comments, commentsOpen, target?.thread],
 	);
+	// Let a tap join an automatic poll without cancelling it. Only a user
+	// request should put the reconnect control into its busy state.
+	const [retrying, startRetry] = useTransition();
+	const retryStatus = accessUnavailable ? tr("正在重试…") : tr("正在重连电脑");
+	const retryConnection = {
+		busy: retrying,
+		"aria-label": retrying && phone ? retryStatus : undefined,
+		onClick: () =>
+			startRetry(async () => {
+				await snapshot.refetch({ cancelRefetch: false });
+			}),
+	};
+	const reconnect = (
+		<Button className="secondary" {...retryConnection}>
+			{accessUnavailable ? tr("立即重试") : tr("重试连接")}
+		</Button>
+	);
 	if (!d)
 		return (
 			<div className={phone ? "empty phoneStatus scroll" : "empty"} data-tauri-drag-region>
-				{state.error ? (
+				{/* A retry clears the query error. Keep the removal dialog mounted until connected. */}
+				{snapshot.isFetched ? (
 					<>
-						{phone && <PairedComputer />}
-						{phone ? <Problem error={state.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
-						<Button busy={state.isFetching} className="secondary" onClick={() => state.refetch()}>
-							{tr("重试连接")}
-						</Button>
+						{phone ? <PhoneReconnect error={snapshot.error} /> : <h1>{tr("无法连接本地服务")}</h1>}
+						{reconnect}
 						{phone && <ForgetComputer />}
 					</>
 				) : (
@@ -179,6 +216,8 @@ export default function App() {
 			</div>
 		);
 	const current = d.projects.find((p) => p.id === d.project);
+	// Keep the floating retry clear of the settings button on a narrow phone.
+	const retryInProjects = phone && !!current && side && !drawer && !modal && snapshot.isError;
 	const filesOpen = panel === "files";
 	const closePanel = () => setPanel("closed");
 	const dismiss = () => {
@@ -269,22 +308,8 @@ export default function App() {
 			{tr("设置")}
 		</button>
 	);
-	const projectButtons = mayAdd && (
-		<>
-			<button className={!current ? "primary" : "nav"} onClick={() => show("create")}>
-				<Icon name="plus" />
-				{tr("新建项目")}
-			</button>
-			<Button
-				busy={pick.isPending}
-				className={!current ? "secondary" : "nav"}
-				onClick={openProject}
-			>
-				<Icon name="folder" />
-				{tr("打开项目")}
-			</Button>
-		</>
-	);
+	const newProjectLabel = tr("新建项目");
+	const openProjectLabel = tr("打开项目");
 	const menu = (
 		<span className="compact">
 			<Action
@@ -298,9 +323,10 @@ export default function App() {
 		</span>
 	);
 	return (
-		<>
+		<PhoneAccessIssue.Provider value={accessIssue}>
 			<Reveal open={settings} className="settingsLayer">
 				<Settings
+					open={settings}
 					agents={d.agents}
 					projects={d.projects}
 					mobile={d.mobile}
@@ -361,11 +387,11 @@ export default function App() {
 												<Menu.Popup className="menu goalMenu" aria-label={tr("添加项目")}>
 													<Menu.Item className="option" onClick={openProject}>
 														<Icon name="folder" />
-														{tr("打开项目")}
+														{openProjectLabel}
 													</Menu.Item>
 													<Menu.Item className="option" onClick={() => show("create")}>
 														<Icon name="plus" />
-														{tr("新建项目")}
+														{newProjectLabel}
 													</Menu.Item>
 												</Menu.Popup>
 											</Menu.Positioner>
@@ -374,49 +400,51 @@ export default function App() {
 								)}
 							</span>
 						</div>
-						<nav className="scroll padded">
-							{d.projects.map((p) => (
-								<button
-									key={p.id}
-									title={p.path}
-									className="nav"
-									aria-current={p.id === current.id}
-									onClick={() => selectProject(p.id)}
-								>
-									<Icon name="folder" />
-									<span className="clip">{p.name}</span>
-									{p.running && (
-										<span title={tr("命令运行中")}>
-											<Loader />
-										</span>
-									)}
-									{p.total > 0 && (
-										<small
-											className="push"
-											title={tr("%@ 个活跃，共 %@ 个目标", p.active, p.total)}
-										>
-											{p.active}/{p.total}
-										</small>
-									)}
-								</button>
-							))}
-						</nav>
-						<div className="padded settingsLink">{settingsButton}</div>
+						<ProjectList projects={d.projects} current={current.id} select={selectProject} />
+						<div className="padded settingsLink">
+							{phone && (
+								<PhoneProjectAccess mobile={d.mobile} retry={retryInProjects && reconnect} />
+							)}
+							{settingsButton}
+						</div>
 					</aside>
 				)}
 				{!current ? (
 					<section className="first scroll" data-tauri-drag-region>
 						<div className="welcome">
 							<img className="brand" src={mark} alt="" />
-							<h1>One IDE</h1>
-							<p>
-								{!phone
-									? tr("从本地打开项目，或用 One CLI 创建新项目。")
-									: mayAdd
-										? tr("选择项目目录")
-										: tr("请在电脑的「设置 → 手机连接」中为这台手机选择项目目录。")}
-							</p>
-							<div className="actions">{projectButtons}</div>
+							{phone ? (
+								<>
+									<AppBuild heading />
+									<PhoneAccess mobile={d.mobile} welcome />
+								</>
+							) : (
+								<>
+									<h1>One IDE</h1>
+									<p>{tr("从本地打开项目，或用 One CLI 创建新项目。")}</p>
+								</>
+							)}
+							{mayAdd && (
+								<div className="actions" role="group" aria-label={tr("添加项目")}>
+									<button
+										className="primary"
+										aria-label={newProjectLabel}
+										onClick={() => show("create")}
+									>
+										<Icon name="plus" />
+										{newProjectLabel}
+									</button>
+									<Button
+										className="secondary"
+										aria-label={openProjectLabel}
+										busy={pick.isPending}
+										onClick={openProject}
+									>
+										<Icon name="folder" />
+										{openProjectLabel}
+									</Button>
+								</div>
+							)}
 							{settingsButton}
 						</div>
 					</section>
@@ -532,7 +560,7 @@ export default function App() {
 							goal={goal}
 							goals={d.goals}
 							close={closePanel}
-							allowCommands={!phone || !!d.mobile?.commands}
+							allowCommands={!phone || (!accessIssue && !!d.mobile?.commands)}
 							onJumpTurn={
 								goal
 									? (turnNumber) => {
@@ -570,12 +598,16 @@ export default function App() {
 						<Problem error={pick.error} />
 					</Sheet>
 				)}
-				<Reveal open={state.isError} className="offlineLayer">
-					<Button busy={state.isFetching} className="offline" onClick={() => state.refetch()}>
-						{phone ? tr("连接中断，正在重连…") : tr("本地服务连接中断，重试")}
+				<Reveal open={snapshot.isError && !retryInProjects} className="offlineLayer">
+					<Button className="offline" {...retryConnection}>
+						{accessUnavailable
+							? tr("暂时无法核对授权，重试")
+							: phone
+								? tr("连接中断，正在重连…")
+								: tr("本地服务连接中断，重试")}
 					</Button>
 				</Reveal>
 			</main>
-		</>
+		</PhoneAccessIssue.Provider>
 	);
 }

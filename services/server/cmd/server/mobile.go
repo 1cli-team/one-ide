@@ -37,6 +37,14 @@ type mobileServer struct {
 	legacyCertificate    bool
 	invite, problem, pin string
 	expires              time.Time
+	pending              *pendingPhone
+	confirmationExpired  bool
+}
+
+// One receipt may be outstanding per invitation. It is not a device grant.
+type pendingPhone struct {
+	id, name string
+	digest   [sha256.Size]byte
 }
 
 type mobileRetry struct {
@@ -204,7 +212,7 @@ func (m *mobileServer) close() {
 		m.server.Close()
 		m.server = nil
 	}
-	m.invite = ""
+	m.clearInvitation()
 	m.problem = ""
 	m.legacyCertificate = false
 }
@@ -315,6 +323,26 @@ func (a *app) refreshMobileHosts() (mobileAdapters, error) {
 	return hosts, nil
 }
 
+// Caller holds m.Lock(). Honor the whole-second deadline shown by the desktop,
+// and keep the elapsed-time limit if the wall clock moves backwards.
+func (m *mobileServer) expireInvitation() {
+	if m.invite == "" && m.pending == nil {
+		return
+	}
+	now := time.Now()
+	if now.Unix() >= m.expires.Unix() || !now.Before(m.expires) {
+		wasConfirming := m.pending != nil
+		m.clearInvitation()
+		m.confirmationExpired = wasConfirming
+	}
+}
+
+func (m *mobileServer) clearInvitation() {
+	m.invite = ""
+	m.pending = nil
+	m.confirmationExpired = false
+}
+
 func (a *app) mobileStatus() (object, error) {
 	m := &a.mobile
 	m.Lock()
@@ -336,11 +364,13 @@ func (a *app) mobileStatus() (object, error) {
 	}
 	var address string
 	_ = a.db.QueryRow("SELECT address FROM mobile_listener").Scan(&address)
+	m.expireInvitation()
 	return object{
 		"hosts": hosts, "adapters": adapters, "address": address,
 		"running": m.server != nil, "retrying": m.retry != nil,
 		"problem": m.problem, "devices": devices, "legacyCertificate": m.legacyCertificate,
-		"inviting": m.invite != "" && time.Now().Before(m.expires),
+		"inviting": m.invite != "", "confirming": m.pending != nil,
+		"confirmationExpired": m.confirmationExpired,
 	}, nil
 }
 
@@ -361,7 +391,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		_, err := a.db.Exec("DELETE FROM mobile_devices WHERE id=?", p.ID)
 		return nil, err
 	case "/mobile/cancel":
-		m.invite = ""
+		m.clearInvitation()
 	case "/mobile/invite":
 		if _, err := a.refreshMobileHosts(); err != nil {
 			return nil, err
@@ -380,6 +410,7 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		m.clearInvitation()
 		m.invite = nonce
 		m.expires = time.Now().Add(2 * time.Minute)
 		return object{"code": code, "png": base64.StdEncoding.EncodeToString(png), "expires": m.expires.Unix()}, nil
@@ -387,8 +418,20 @@ func (a *app) manageMobile(path string, p input) (any, error) {
 	return nil, nil
 }
 
+func (a *app) registerPhone(w http.ResponseWriter, phone *pendingPhone) bool {
+	const insert = "INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?)"
+	if _, err := a.db.Exec(insert, phone.id, phone.name, phone.digest[:]); err != nil {
+		http.Error(w, "cannot save device", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}
+
 func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
-	var req struct{ Code, Name string }
+	var req struct {
+		Code, Name string
+		Confirm    bool
+	}
 	if json.NewDecoder(r.Body).Decode(&req) != nil || strings.TrimSpace(req.Name) == "" || len(req.Name) > 128 {
 		http.Error(w, "invalid request", 400)
 		return
@@ -396,19 +439,44 @@ func (a *app) pair(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	m := &a.mobile
 	m.Lock()
 	defer m.Unlock()
-	if m.server != srv || m.invite == "" || !time.Now().Before(m.expires) || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
+	m.expireInvitation()
+	if m.server != srv || m.invite == "" || subtle.ConstantTimeCompare([]byte(m.invite), []byte(req.Code)) != 1 {
 		http.Error(w, "invalid invitation", 401)
 		return
 	}
 	token := rand.Text() + rand.Text()
-	digest := sha256.Sum256([]byte(token))
-	if _, err := a.db.Exec("INSERT INTO mobile_devices(id,name,digest) VALUES(?,?,?)", rand.Text(), req.Name, digest[:]); err != nil {
-		http.Error(w, "cannot save device", 500)
+	phone := &pendingPhone{id: rand.Text(), name: req.Name, digest: sha256.Sum256([]byte(token))}
+	if req.Confirm {
+		// Consume the QR now but do not grant access until the phone proves
+		// it received the response. Keep the original invitation deadline.
+		m.pending = phone
+	} else if !a.registerPhone(w, phone) {
 		return
 	}
 	m.invite = ""
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(object{"token": token})
+	if req.Confirm {
+		w.WriteHeader(http.StatusAccepted)
+	}
+	_ = json.NewEncoder(w).Encode(object{"token": token, "pairingRef": phone.id[:8]})
+}
+
+func (a *app) confirmPairing(srv *http.Server, w http.ResponseWriter, r *http.Request) {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	digest := sha256.Sum256([]byte(token))
+	m := &a.mobile
+	m.Lock()
+	defer m.Unlock()
+	m.expireInvitation()
+	if !ok || m.server != srv || m.pending == nil || subtle.ConstantTimeCompare(digest[:], m.pending.digest[:]) != 1 {
+		http.Error(w, "invalid receipt", http.StatusUnauthorized)
+		return
+	}
+	phone := m.pending
+	m.pending = nil
+	if a.registerPhone(w, phone) {
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 type mobileSnapshot struct {
@@ -459,19 +527,6 @@ func (a *app) mobileState(r *http.Request, access mobileAccess) (*mobileSnapshot
 	return &mobileSnapshot{workspaceSnapshot: state, Mobile: access}, nil
 }
 
-func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAccess {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	digest := sha256.Sum256([]byte(token))
-	var phone mobileAccess
-	const query = "SELECT " + mobileAccessColumns + " FROM mobile_devices WHERE digest=?"
-	if !ok || a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.PairingRef, &phone.Root, &phone.Commands) != nil {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
-		return nil
-	}
-	return &phone
-}
-
-// This listener never accepts a desktop or MCP credential. Keep the route list explicit.
 func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Request) {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || !privateIP(peer.Addr()) || r.Host != srv.Addr || r.Header.Get("Origin") != "" {
@@ -480,26 +535,55 @@ func (a *app) mobileRequest(srv *http.Server, w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	r.Body = http.MaxBytesReader(w, r.Body, requestBodyLimit(r))
-	route := r.Method + " " + r.URL.Path
-	if route == "POST /pair" {
+	if r.Method == "POST" && r.URL.Path == "/pair" {
 		a.pair(srv, w, r)
 		return
 	}
-	phone := a.authorizeMobile(w, r)
-	if phone == nil {
+	if r.Method == "POST" && r.URL.Path == "/pair/confirm" {
+		a.confirmPairing(srv, w, r)
 		return
 	}
-	switch route {
-	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments", "GET /agents/options", "POST /agents/options", "POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause", "POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete", "POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen", "POST /permission",
-		"GET /projects/tree", "GET /projects/files", "GET /projects/file", "HEAD /projects/file", "POST /artifacts/delete", "GET /templates", "GET /projects/folders", "POST /projects/folders/create", "POST /projects/create", "POST /projects/open":
+	if phone := a.authorizeMobile(w, r); phone != nil {
 		a.route(w, r, phone)
-	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
-		if !phone.Commands {
-			http.Error(w, "forbidden", 403)
-			return
-		}
-		a.route(w, r, phone)
-	default:
-		http.Error(w, "forbidden", 403)
 	}
+}
+
+// Use the same device and route checks before reading a request and before
+// applying a phone action. Desktop and MCP credentials never grant phone access.
+func (a *app) authorizeMobile(w http.ResponseWriter, r *http.Request) *mobileAccess {
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || token == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return nil
+	}
+	digest := sha256.Sum256([]byte(token))
+	var phone mobileAccess
+	const query = "SELECT " + mobileAccessColumns + " FROM mobile_devices WHERE digest=?"
+	err := a.db.QueryRowContext(r.Context(), query, digest[:]).Scan(&phone.PairingRef, &phone.Root, &phone.Commands)
+	if err != nil {
+		// Phones treat a 401 as permanent revocation. A failed lookup is retryable.
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		} else {
+			http.Error(w, "device lookup unavailable", http.StatusServiceUnavailable)
+		}
+		return nil
+	}
+	switch r.Method + " " + r.URL.Path {
+	case "GET /state", "GET /usage", "GET /turns/trace", "GET /attachments",
+		"GET /agents/options", "POST /agents/options", "POST /permission",
+		"POST /goals", "POST /goals/edit", "POST /goals/start", "POST /goals/pause",
+		"POST /goals/archive", "POST /goals/unarchive", "POST /goals/delete",
+		"POST /comments", "POST /comments/retry", "POST /comments/resolve", "POST /comments/reopen",
+		"GET /projects/tree", "GET /projects/files", "GET /templates",
+		"GET /projects/file", "HEAD /projects/file", "POST /artifacts/delete",
+		"GET /projects/folders", "POST /projects/folders/create", "POST /projects/create", "POST /projects/open":
+		return &phone
+	case "GET /projects/tasks", "GET /projects/runs", "POST /projects/run", "POST /projects/stop":
+		if phone.Commands {
+			return &phone
+		}
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
+	return nil
 }

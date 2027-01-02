@@ -1,8 +1,9 @@
 import { tr } from "../i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../api";
+import { AppBuild } from "../AppBuild";
 import { Action, Button, Choice, date, Problem, Reveal, Sheet } from "../ui";
 
 type Status = {
@@ -11,6 +12,8 @@ type Status = {
 	running: boolean;
 	retrying: boolean;
 	inviting: boolean;
+	confirming?: boolean;
+	confirmationExpired?: boolean;
 	legacyCertificate: boolean;
 	address: string;
 	problem: string;
@@ -25,9 +28,36 @@ type Status = {
 };
 type Invitation = { png: string; code: string; expires: number };
 type StartConnection = { path: string; pair: boolean; replaceAddress?: string };
+type ConnectionAction = StartConnection | "stop" | "invite" | "cancel";
 
-function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => void }) {
+function requestsInvite(action: ConnectionAction) {
+	return typeof action === "string" ? action === "invite" : action.pair;
+}
+
+function PairingPanel({
+	invite,
+	confirming,
+	cancel,
+}: {
+	invite?: Invitation;
+	confirming: boolean;
+	cancel: () => void;
+}) {
 	const [copy, setCopy] = useState<"copied" | "failed">();
+	const [enlarged, setEnlarged] = useState(false);
+	const [now, setNow] = useState(Date.now);
+	useEffect(() => {
+		// Use the local service's deadline even after the computer wakes from sleep.
+		function tick() {
+			setNow(Date.now());
+		}
+		const timer = window.setInterval(tick, 1000);
+		document.addEventListener("visibilitychange", tick);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", tick);
+		};
+	}, []);
 	useEffect(() => {
 		if (copy !== "copied") return;
 		const timer = window.setTimeout(() => setCopy(undefined), 2500);
@@ -35,6 +65,11 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 	}, [copy]);
 
 	async function copyDetails() {
+		if (!invite || confirming) return;
+		if (Date.now() >= invite.expires * 1000) {
+			setNow(Date.now());
+			return;
+		}
 		try {
 			await navigator.clipboard.writeText(invite.code);
 			setCopy("copied");
@@ -43,18 +78,52 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 		}
 	}
 
+	// Submission consumes the QR without extending the original deadline.
+	const seconds = invite ? invite.expires - Math.floor(now / 1000) : 0;
+	const remaining =
+		seconds > 0
+			? Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0")
+			: undefined;
+	if (invite && !remaining) {
+		return <small>{confirming ? tr("正在读取连接状态") : tr("配对码已过期")}</small>;
+	}
+	if (confirming) {
+		return (
+			<div className="pairing line">
+				<div>
+					<h3 role="status">{tr("正在等手机确认配对")}</h3>
+					{remaining && (
+						<small role="timer">{tr("剩余 %@，切换设置标签不影响配对。", remaining)}</small>
+					)}
+					<small>{tr("退出设置会取消本次配对。若连接中断，请生成新配对码。")}</small>
+				</div>
+				<button onClick={cancel}>{tr("取消配对")}</button>
+			</div>
+		);
+	}
+	if (!invite || !remaining) return null;
+	const timer = <small role="timer">{tr("剩余 %@，仅限一次，请勿分享。", remaining)}</small>;
+	const png = "data:image/png;base64," + invite.png;
 	return (
 		<div className="pairing line">
-			<img
-				srcSet={"data:image/png;base64," + invite.png + " 2x"}
-				alt={tr("One IDE 一次性配对二维码")}
-			/>
+			<img srcSet={png + " 2x"} alt={tr("One IDE 一次性配对二维码")} draggable={false} />
 			<div>
 				<h3 aria-live="polite">
 					{copy === "copied" ? tr("配对信息已复制") : tr("用手机上的 One IDE 扫码")}
 				</h3>
-				<small>{tr("两分钟内有效，仅限一次，请勿分享。")}</small>
+				{timer}
+				<small>
+					{tr("切换标签时倒计时继续。退出设置或生成新码后，当前二维码和已复制的配对信息将失效。")}
+				</small>
 				<div className="actions">
+					<button
+						className="secondary"
+						aria-haspopup="dialog"
+						aria-expanded={enlarged}
+						onClick={() => setEnlarged(true)}
+					>
+						{tr("放大二维码")}
+					</button>
 					<button className="secondary" onClick={copyDetails}>
 						{tr("复制配对信息")}
 					</button>
@@ -62,6 +131,14 @@ function PairingInvite({ invite, cancel }: { invite: Invitation; cancel: () => v
 				</div>
 				{copy === "failed" && <Problem error={tr("无法复制，请直接扫码")} />}
 			</div>
+			{enlarged && (
+				<Sheet title={tr("用手机上的 One IDE 扫码")} close={() => setEnlarged(false)}>
+					<div className="pairingZoom">
+						<img src={png} alt={tr("放大的一次性配对二维码")} draggable={false} />
+						{timer}
+					</div>
+				</Sheet>
+			)}
 		</div>
 	);
 }
@@ -193,6 +270,33 @@ function ConnectionForm({
 	);
 }
 
+type DeviceConfirmation = "enable" | "restore" | "revoke";
+
+function deviceConfirmation(action: DeviceConfirmation) {
+	switch (action) {
+		case "enable":
+			return {
+				title: tr("允许运行命令和查看日志？"),
+				detail: tr("以当前电脑用户身份运行所有已打开项目的命令。"),
+				submit: tr("允许命令访问"),
+			};
+		case "restore":
+			return {
+				title: tr("恢复这台手机的工作区访问？"),
+				detail: tr(
+					"这台手机将能再次访问已打开的项目、执行目标和批准 Agent 请求。命令和日志访问将关闭。",
+				),
+				submit: tr("确认恢复访问"),
+			};
+		case "revoke":
+			return {
+				title: tr("撤销这台手机的访问权限？"),
+				detail: tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。"),
+				submit: tr("确认撤销"),
+			};
+	}
+}
+
 function PairedDevice({
 	device,
 	refresh,
@@ -201,9 +305,17 @@ function PairedDevice({
 	refresh: () => Promise<unknown>;
 }) {
 	const { id, name, pairingRef, root, commands } = device;
+	// The device list can still return a raw value the phone service cannot
+	// read as a grant. Keep revocation and an explicit reset available.
+	const commandsKnown = commands === 0 || commands === 1;
 	const identity = "device-" + id;
 	const label = pairingRef ? name + " (" + tr("配对编号 %@", pairingRef) + ")" : name;
-	const [confirm, setConfirm] = useState<"enable" | "revoke">();
+	const [confirm, setConfirm] = useState<DeviceConfirmation>();
+	const stale =
+		(confirm === "enable" && commands !== 0) || (confirm === "restore" && commandsKnown);
+	useEffect(() => {
+		if (stale) setConfirm(undefined);
+	}, [stale]);
 	const access = useMutation({
 		mutationFn: async (action: "folder" | "clear" | "enable" | "disable" | "revoke") => {
 			if (action === "revoke") return api("/mobile/revoke", { id });
@@ -222,7 +334,7 @@ function PairedDevice({
 		onSuccess: refresh,
 	});
 	const busy = access.isPending;
-	const revoke = confirm === "revoke";
+	const dialog = confirm && !stale ? deviceConfirmation(confirm) : undefined;
 	return (
 		<div className="pairedDevice" role="group" aria-labelledby={identity}>
 			<div className="line">
@@ -242,12 +354,12 @@ function PairedDevice({
 				</button>
 			</div>
 			<div className="line">
-				<span className="clip" title={root}>
+				<bdi className="deviceFolder" dir="ltr">
 					{root || tr("未授权项目目录")}
-				</span>
+				</bdi>
 				<button
 					className="secondary"
-					aria-describedby={identity}
+					aria-label={root ? tr("为 %@ 更换目录", label) : tr("为 %@ 选择项目目录", label)}
 					disabled={busy}
 					onClick={() => access.mutate("folder")}
 				>
@@ -255,7 +367,7 @@ function PairedDevice({
 				</button>
 				{root && (
 					<button
-						aria-describedby={identity}
+						aria-label={tr("为 %@ 移除目录", label)}
 						disabled={busy}
 						onClick={() => access.mutate("clear")}
 					>
@@ -265,48 +377,76 @@ function PairedDevice({
 			</div>
 			{root && <small>{tr("可在此目录打开和新建项目，移除授权不影响已打开的项目。")}</small>}
 			<div className="line">
-				<span className="commandAccess">{tr("运行 One CLI 命令和查看日志")}</span>
-				<button
-					type="button"
-					className="switch"
-					role="switch"
-					aria-label={tr("%@ 的命令权限", label)}
-					aria-checked={!!commands}
-					disabled={busy}
-					onClick={() => (commands ? access.mutate("disable") : setConfirm("enable"))}
-				>
-					<span />
-				</button>
+				<span className="commandAccess" aria-live="polite">
+					{commandsKnown ? tr("运行 One CLI 命令和查看日志") : tr("无法核对命令权限")}
+				</span>
+				{commandsKnown ? (
+					<button
+						type="button"
+						className="switch"
+						role="switch"
+						aria-label={tr("%@ 的命令权限", label)}
+						aria-checked={commands === 1}
+						disabled={busy}
+						onClick={() => (commands === 1 ? access.mutate("disable") : setConfirm("enable"))}
+					>
+						<span />
+					</button>
+				) : (
+					<button
+						type="button"
+						className="secondary"
+						aria-label={tr("恢复 %@ 的工作区访问", label)}
+						disabled={busy}
+						onClick={() => setConfirm("restore")}
+					>
+						{tr("恢复工作区访问")}
+					</button>
+				)}
 			</div>
-			<small>{tr("以当前电脑用户身份运行所有已打开项目的命令。")}</small>
+			<small>
+				{commandsKnown
+					? tr("以当前电脑用户身份运行所有已打开项目的命令。")
+					: root
+						? tr("恢复访问会关闭命令权限并保留共享目录。若要断开配对，请撤销访问。")
+						: tr("恢复访问会关闭命令权限。要让手机添加项目，请另行选择共享目录。")}
+			</small>
 			<Problem error={access.error} />
-			{confirm && (
-				<Sheet
-					title={revoke ? tr("撤销这台手机的访问权限？") : tr("允许运行命令和查看日志？")}
-					close={() => setConfirm(undefined)}
-				>
+			{confirm && dialog && (
+				<Sheet title={dialog.title} close={() => setConfirm(undefined)}>
 					<p>
 						<strong>
 							<bdi>{name}</bdi>
 						</strong>
 					</p>
 					{pairingRef && <p>{tr("请核对手机上的配对编号 %@", pairingRef)}</p>}
-					<p>
-						{revoke
-							? tr("这台手机将失去访问权限，再次连接需要重新配对。其他设备不受影响。")
-							: tr("以当前电脑用户身份运行所有已打开项目的命令。")}
-					</p>
+					<p>{dialog.detail}</p>
+					{confirm === "restore" && (
+						<p>
+							{root ? (
+								<>
+									<small>{tr("可打开和新建项目的目录")}</small>
+									<br />
+									<bdi className="deviceFolder" dir="ltr">
+										{root}
+									</bdi>
+								</>
+							) : (
+								tr("未共享目录，手机仍不能添加项目。")
+							)}
+						</p>
+					)}
 					<footer>
 						<button onClick={() => setConfirm(undefined)}>{tr("取消")}</button>
 						<Button
-							className={revoke ? "danger" : "primary"}
+							className={confirm === "revoke" ? "danger" : "primary"}
 							busy={busy}
 							onClick={() => {
-								access.mutate(confirm);
+								access.mutate(confirm === "restore" ? "disable" : confirm);
 								setConfirm(undefined);
 							}}
 						>
-							{revoke ? tr("确认撤销") : tr("允许命令访问")}
+							{dialog.submit}
 						</Button>
 					</footer>
 				</Sheet>
@@ -315,54 +455,88 @@ function PairedDevice({
 	);
 }
 
-export function MobileSettings({ active }: { active: boolean }) {
+export function MobileSettings({ open, active }: { open: boolean; active: boolean }) {
 	const [invite, setInvite] = useState<Invitation>();
+	const [checkingInvite, setCheckingInvite] = useState(false);
+	const wantsInvite = useRef(false);
 	const status = useQuery({
 		queryKey: ["mobile"],
-		enabled: active || !!invite,
-		queryFn: () => api<Status>("/mobile"),
+		enabled: open && (active || !!invite),
+		queryFn: ({ signal }) => api<Status>("/mobile", undefined, signal),
 		refetchInterval: (query) => {
 			if (invite || query.state.data?.retrying) return 1500;
 			return query.state.data?.running ? 5000 : false;
 		},
 	});
+	const { refetch } = status;
+	useLayoutEffect(() => {
+		// A phone can finish pairing between polls while a different tab is open.
+		if (!open || !active || !wantsInvite.current) {
+			setCheckingInvite(false);
+			return;
+		}
+		let current = true;
+		setCheckingInvite(true);
+		void refetch().then(() => {
+			if (current) setCheckingInvite(false);
+		});
+		return () => {
+			current = false;
+		};
+	}, [open, active, refetch]);
 	const data = status.data;
 	const host = data?.address.split(":")[0] ?? "";
 	const adapters = data?.adapters?.[host]?.join(", ");
 	const manage = useMutation({
+		// A newly opened Settings page must issue its code after the old page's cancellation.
+		scope: { id: "mobile-listener" },
 		gcTime: 0,
-		mutationFn: async (action: StartConnection | "stop" | "invite" | "cancel") => {
+		mutationFn: async (action: ConnectionAction) => {
+			if (action === "invite" && !wantsInvite.current) return null;
 			if (typeof action === "string") return api<Invitation | null>("/mobile/" + action, {});
 			const { pair, ...settings } = action;
 			await api("/mobile/start", settings);
-			return pair ? api<Invitation>("/mobile/invite", {}) : null;
+			return pair && wantsInvite.current ? api<Invitation>("/mobile/invite", {}) : null;
 		},
 		onError: async (_, action) => {
-			const { data } = await status.refetch();
+			const { data } = await refetch();
 			// The live listener status owns the error until the address returns.
-			if ((action === "invite" || (typeof action !== "string" && action.pair)) && data?.retrying)
-				manage.reset();
+			if (requestsInvite(action) && data?.retrying) manage.reset();
 		},
 		onSuccess: async (result) => {
-			await status.refetch();
-			setInvite(result ?? undefined);
+			if (result && !wantsInvite.current) return;
+			if (!result) wantsInvite.current = false;
+			await refetch();
+			setInvite(wantsInvite.current && result ? result : undefined);
 		},
 	});
-	const invitingRef = useRef(false);
-	invitingRef.current = !!invite && !!data?.inviting;
+	const { mutate } = manage;
+	function start(action: StartConnection | "invite") {
+		// Record intent before the first request, including "Turn on and pair".
+		wantsInvite.current = requestsInvite(action);
+		mutate(action);
+	}
 	useEffect(() => {
-		if (invite && !data?.inviting) {
+		if (invite && !data?.inviting && !data?.confirming && !manage.isPending) {
+			wantsInvite.current = false;
 			setInvite(undefined);
 		}
-	}, [invite, data?.inviting]);
-	useEffect(() => {
+	}, [invite, data?.inviting, data?.confirming, manage.isPending]);
+	useLayoutEffect(() => {
+		// Reveal keeps the page mounted through the exit animation.
+		if (!open) return;
 		return () => {
-			if (invitingRef.current) void api("/mobile/cancel", {}).catch(() => {});
+			if (!wantsInvite.current) return;
+			wantsInvite.current = false;
+			mutate("cancel");
 		};
-	}, []);
+	}, [open, mutate]);
+	const pairingBusy = manage.isPending || checkingInvite;
+	const showPairing = open && active && !pairingBusy && status.isSuccess;
 	return (
 		<div>
 			<div className="mobileConfig">
+				<AppBuild />
 				{status.isPending && (
 					<div className="usageSkeleton" aria-label={tr("正在读取连接状态")} aria-busy="true">
 						<span />
@@ -385,15 +559,11 @@ export function MobileSettings({ active }: { active: boolean }) {
 							)}
 						</div>
 						{data.running && (
-							<button
-								className="primary"
-								disabled={manage.isPending || !!invite}
-								onClick={() => manage.mutate("invite")}
-							>
-								{tr("配对手机")}
+							<button className="primary" disabled={pairingBusy} onClick={() => start("invite")}>
+								{(invite && data.inviting) || data.confirming ? tr("生成新配对码") : tr("配对手机")}
 							</button>
 						)}
-						<button disabled={manage.isPending} onClick={() => manage.mutate("stop")}>
+						<button disabled={manage.isPending} onClick={() => mutate("stop")}>
 							{tr("关闭连接")}
 						</button>
 					</div>
@@ -402,8 +572,8 @@ export function MobileSettings({ active }: { active: boolean }) {
 						<ConnectionForm
 							data={data}
 							busy={manage.isPending}
-							start={manage.mutate}
-							refresh={() => void status.refetch()}
+							start={start}
+							refresh={() => void refetch()}
 						/>
 					)
 				)}
@@ -423,14 +593,23 @@ export function MobileSettings({ active }: { active: boolean }) {
 					</small>
 				)}
 				{data?.problem && !data.retrying && (
-					<button onClick={() => manage.mutate("stop")}>{tr("取消启动时自动连接")}</button>
+					<button onClick={() => mutate("stop")}>{tr("取消启动时自动连接")}</button>
 				)}
-				{invite && data?.inviting && (
-					<PairingInvite invite={invite} cancel={() => manage.mutate("cancel")} />
+				{checkingInvite && <small role="status">{tr("正在读取连接状态")}</small>}
+				{showPairing && data?.confirmationExpired && (
+					<small role="status">{tr("手机确认超时，未添加设备。请点「配对手机」重新扫码。")}</small>
+				)}
+				{showPairing && (data?.confirming || (data?.inviting && invite)) && (
+					<PairingPanel
+						key={manage.submittedAt}
+						invite={invite}
+						confirming={!!data.confirming}
+						cancel={() => mutate("cancel")}
+					/>
 				)}
 				{!!data?.devices.length && <h2 className="devicesHeading">{tr("已配对设备")}</h2>}
 				{data?.devices.map((device) => (
-					<PairedDevice key={device.id} device={device} refresh={() => status.refetch()} />
+					<PairedDevice key={device.id} device={device} refresh={() => refetch()} />
 				))}
 				<Problem error={status.error || manage.error || data?.problem} />
 			</div>

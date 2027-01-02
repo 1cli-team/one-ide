@@ -1,13 +1,8 @@
 import { tr } from "../i18n";
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import {
-	submitWithAttachments,
-	type Agent,
-	type Attachment,
-	type Goal,
-	type Project,
-} from "../api";
+import { ApiError } from "../apiError";
+import { submitWithAttachments, type Agent, type Goal, type Project } from "../api";
 import { SessionControls, useSessionOptions } from "./SessionControls";
 import {
 	DraftAttachmentList,
@@ -37,7 +32,12 @@ export function GoalForm({
 }) {
 	const [title, setTitle] = useState(goal?.title ?? "");
 	const [prompt, setPrompt] = useState(goal?.prompt ?? "");
-	const [existingFiles, setExistingFiles] = useState<Attachment[]>(goal?.attachments ?? []);
+	const [removedIds, setRemovedIds] = useState<string[]>([]);
+	const existingFiles = useMemo(
+		() => goal?.attachments?.filter((item) => !removedIds.includes(item.id)) ?? [],
+		[goal?.attachments, removedIds],
+	);
+	const removedFiles = goal?.attachments?.filter((item) => removedIds.includes(item.id)) ?? [];
 	const attachments = useDraftAttachments(existingFiles.length);
 	const picker = useRef<HTMLInputElement>(null);
 	const promptEditor = useRef<MentionInputHandle>(null);
@@ -80,37 +80,30 @@ export function GoalForm({
 		mutationFn: (values: Record<string, unknown> & { send: boolean }) =>
 			submitWithAttachments(
 				goal ? "/goals/edit" : "/goals",
-				{ ...values, keepAttachments: goal ? existingFiles.map((a) => a.id) : undefined },
+				{
+					...values,
+					removeAttachments: removedFiles.length ? removedFiles.map((a) => a.id) : undefined,
+					// Older desktops only understand the keep list. Omit it for edits without removals.
+					keepAttachments: removedFiles.length ? existingFiles.map((a) => a.id) : undefined,
+				},
 				attachments.draftsRef.current,
 			),
 	});
 
-	const canSubmit = !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
+	const storageFull = save.error instanceof ApiError && save.error.status === 507;
+	const saveProblem = storageFull
+		? !config.accessIssue && tr("上次保存时电脑空间不足。已保留所选附件，请确认空间足够后再保存。")
+		: save.error;
+	function removeDraft(id: string) {
+		attachments.remove(id);
+		if (attachments.drafts.length === 1 && storageFull) save.reset();
+	}
 
-	const form = (
-		<form
-			className="fields"
-			onSubmit={(e) => {
-				e.preventDefault();
-				if (!prompt.trim()) {
-					attachments.setError(Error(tr("请输入提示词")));
-					promptEditor.current?.focus();
-					return;
-				}
-				attachments.setError(undefined);
-				save.mutate({
-					title: title.trim(),
-					prompt: prompt.trim(),
-					project: project.id,
-					execution: { cwd, options: goal?.busy ? goal.execution?.options : config.values },
-					id: goal?.id,
-					agent,
-					minutes: enabled ? Number(minutes) : 0,
-					reminder: reminder.trim(),
-					send: (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "start",
-				});
-			}}
-		>
+	const canSubmit =
+		!config.accessIssue && !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
+
+	const fields = (
+		<div className="goalFields">
 			<div className="control">
 				{locked ? (
 					<span className="actions">
@@ -137,7 +130,7 @@ export function GoalForm({
 						))}
 					</div>
 				)}
-				{!installed && (
+				{!installed && !config.accessIssue && (
 					<div className="actions setup">
 						<small>
 							{selected?.loggingIn
@@ -174,11 +167,25 @@ export function GoalForm({
 						existing={existingFiles}
 						drafts={attachments.drafts}
 						disabled={save.isPending}
-						onRemoveExisting={(id) =>
-							setExistingFiles((prev) => prev.filter((item) => item.id !== id))
-						}
-						onRemoveDraft={attachments.remove}
+						onRemoveExisting={(id) => setRemovedIds((ids) => [...ids, id])}
+						onRemoveDraft={removeDraft}
 					/>
+					{removedFiles.map(({ id, name }) => (
+						<div className="actions setup pendingRemoval" key={id}>
+							<small>{tr("保存时移除 %@", name || id)}</small>
+							<button
+								type="button"
+								aria-label={tr("撤销移除 %@", name || id)}
+								disabled={save.isPending || totalFiles >= maxAttachments}
+								onClick={() => setRemovedIds((ids) => ids.filter((item) => item !== id))}
+							>
+								{tr("撤销移除")}
+							</button>
+						</div>
+					))}
+					{removedFiles.length > 0 && totalFiles >= maxAttachments && (
+						<small>{tr("附件已满，请先移除一个待上传的文件。")}</small>
+					)}
 					<MentionInput
 						ref={promptEditor}
 						draftKey={goal?.id ?? "new-goal"}
@@ -292,7 +299,40 @@ export function GoalForm({
 					</div>
 				</Reveal>
 			</div>
-			<Problem error={attachments.error || save.error} />
+		</div>
+	);
+	const form = (
+		<form
+			className="fields goalForm"
+			onSubmit={(e) => {
+				e.preventDefault();
+				if (config.accessIssue || save.isPending) return;
+				if (!prompt.trim()) {
+					attachments.setError(Error(tr("请输入提示词")));
+					promptEditor.current?.focus();
+					return;
+				}
+				attachments.setError(undefined);
+				save.mutate({
+					title: title.trim(),
+					prompt: prompt.trim(),
+					project: project.id,
+					execution: { cwd, options: goal?.busy ? goal.execution?.options : config.values },
+					id: goal?.id,
+					agent,
+					minutes: enabled ? Number(minutes) : 0,
+					reminder: reminder.trim(),
+					send: (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "start",
+				});
+			}}
+		>
+			{fields}
+			{config.accessIssue && (
+				<small role="status">
+					{config.accessIssue} {tr("可继续编辑，草稿不会自动提交。")}
+				</small>
+			)}
+			<Problem error={attachments.error || saveProblem} />
 			<footer>
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}

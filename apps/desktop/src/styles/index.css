@@ -396,6 +396,9 @@ h3 {
 	height: var(--space-12);
 }
 .welcome .actions {
+	max-width: 100%;
+	flex-wrap: wrap;
+	justify-content: center;
 	margin-block: var(--space-3);
 }
 .welcome .actions button,
@@ -567,6 +570,22 @@ header small {
 }
 .nav small {
 	font-variant-numeric: tabular-nums;
+}
+.projectLabel {
+	display: grid;
+	min-width: 0;
+	gap: var(--gap-tight);
+}
+.projectWithPath {
+	height: auto;
+	align-items: flex-start;
+	padding-block: var(--space-2);
+}
+.projectLocation {
+	color: var(--ink-secondary);
+	font: var(--type-caption);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 .tabs {
 	display: flex;
@@ -2628,6 +2647,9 @@ button.attachmentChip {
 	margin-block: 14px 0;
 	gap: 14px;
 }
+.goalFields {
+	display: contents;
+}
 input,
 textarea,
 .field {
@@ -2725,6 +2747,9 @@ footer {
 }
 .promptComposer .draftAttachments {
 	margin-bottom: 0;
+}
+.pendingRemoval small {
+	overflow-wrap: anywhere;
 }
 .promptComposerBar {
 	display: flex;
@@ -3189,10 +3214,16 @@ footer {
 	flex: 1 1 var(--menu-min-width);
 	min-width: 0;
 }
-.pairedDevice .commandAccess,
-.pairedDevice .clip {
+.pairedDevice .commandAccess {
 	flex: 1;
 	min-width: 0;
+}
+.deviceFolder {
+	flex: 1 1 var(--menu-min-width);
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	user-select: text;
 }
 .deviceIdentity {
 	display: grid;
@@ -3206,9 +3237,26 @@ footer {
 	padding-block: var(--space-3);
 	border-block: var(--edge);
 }
-.pairing img {
+.pairing img,
+.pairingZoom img {
 	max-width: 100%;
 	height: auto;
+}
+.pairingZoom {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-3);
+	margin-top: var(--space-3);
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.pairingZoom img {
+	max-height: calc(100dvh - 11rem);
+}
+.pairing small {
+	margin-top: var(--gap-tight);
+	font-variant-numeric: tabular-nums;
 }
 .pairing .actions {
 	margin-top: var(--space-3);
@@ -3425,7 +3473,7 @@ footer {
 	.mobileConfig form button[type="submit"] {
 		width: 100%;
 	}
-	.pairedDevice .clip[title]:not([title=""]) {
+	.deviceFolder {
 		flex-basis: 100%;
 	}
 	.pairedDevice .line {
@@ -3453,6 +3501,36 @@ footer {
 	.sheet:is([data-starting-style], [data-ending-style]) {
 		transform: translateY(100%);
 		opacity: 1;
+	}
+	/* Keep errors and actions visible when the keyboard changes the viewport. */
+	.sheet:has(.goalForm),
+	.sheet > div:has(> .goalForm) {
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
+	}
+	.goalForm {
+		min-height: 0;
+	}
+	.goalFields {
+		display: flex;
+		flex-direction: column;
+		gap: inherit;
+		overflow: auto;
+	}
+	.goalFields .mentionEditor[data-multiline="true"] {
+		min-height: calc(3 * var(--type-callout-line));
+	}
+	.goalForm > :is(.problem, [role="status"]) {
+		flex: none;
+		max-height: 20dvh;
+		overflow: auto;
+		overflow-wrap: anywhere;
+	}
+	.goalForm > footer {
+		flex: none;
+		padding-top: var(--space-3);
+		border-top: var(--edge);
 	}
 	:is(.sheet, .shade),
 	:is(.sheet, .shade)[data-ending-style] {
@@ -4412,6 +4490,10 @@ footer {
 	}
 	.previewSubbar {
 		padding: 8px var(--space-3);
+		flex-wrap: wrap;
+	}
+	.previewSubbarMeta {
+		max-width: 100%;
 		flex-wrap: wrap;
 	}
 	.audioCard {

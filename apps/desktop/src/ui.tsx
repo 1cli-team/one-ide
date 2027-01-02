@@ -470,15 +470,38 @@ function isSameDay(a: Date, b: Date) {
 	);
 }
 
-export function isoTime(t: number) {
-	if (!Number.isFinite(t) || t <= 0) return undefined;
-	const d = new Date(t >= 1e12 ? t : t * 1000);
+export function isoTime(seconds: number) {
+	if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+	const d = new Date(seconds * 1000);
 	return Number.isFinite(d.getTime()) ? d.toISOString() : undefined;
 }
 
-export function dayHeading(at: Date) {
+// A quiet goal can stay open overnight without receiving a new snapshot.
+export function useLocalDay() {
+	const [today, setToday] = useState(() => new Date().setHours(0, 0, 0, 0));
+	useEffect(() => {
+		let timer: number;
+		function sync() {
+			window.clearTimeout(timer);
+			const now = new Date();
+			setToday(now.setHours(0, 0, 0, 0));
+			const midnight = now.setHours(24, 0, 0, 0);
+			timer = window.setTimeout(sync, Math.max(0, midnight - Date.now()));
+		}
+		sync();
+		window.addEventListener("focus", sync);
+		document.addEventListener("visibilitychange", sync);
+		return () => {
+			window.clearTimeout(timer);
+			window.removeEventListener("focus", sync);
+			document.removeEventListener("visibilitychange", sync);
+		};
+	}, []);
+	return today;
+}
+
+export function dayHeading(at: Date, now: Date) {
 	if (!Number.isFinite(at.getTime())) return "";
-	const now = new Date();
 	if (isSameDay(at, now)) return tr("今天");
 	const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
 	if (isSameDay(at, yesterday)) return tr("昨天");
@@ -490,9 +513,13 @@ export function dayHeading(at: Date) {
 	);
 }
 
-export function date(t: number, future = false) {
-	if (!Number.isFinite(t) || t <= 0) return "";
-	const d = new Date(t >= 1e12 ? t : t * 1000);
+export function date(seconds: number, future = false) {
+	return dateFromMillis(seconds * 1000, future);
+}
+
+export function dateFromMillis(milliseconds: number, future = false) {
+	if (!Number.isFinite(milliseconds) || milliseconds <= 0) return "";
+	const d = new Date(milliseconds);
 	if (!Number.isFinite(d.getTime())) return "";
 	const now = new Date();
 	const hhmm = d.toLocaleTimeString(language, {

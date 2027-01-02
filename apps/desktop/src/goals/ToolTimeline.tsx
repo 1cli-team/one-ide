@@ -3,7 +3,7 @@ import type { LoaderName } from "@deernova/material/loaders";
 import { useQuery } from "@tanstack/react-query";
 import { api, type ExecutionTurn } from "../api";
 import { tr, useLanguage } from "../i18n";
-import { date, formatDuration, Icon, Loader, Problem, Text } from "../ui";
+import { dateFromMillis, formatDuration, Icon, Loader, Problem, Text } from "../ui";
 import {
 	buildToolPreview,
 	classifyTool,
@@ -373,7 +373,7 @@ function ToolDetail({
 	return (
 		<div className="dn-tool">
 			<div className="dn-tool-head">
-				<span className="dn-tool-name" title={`${rawName}  ${date(step.started)}`}>
+				<span className="dn-tool-name" title={`${rawName}  ${dateFromMillis(step.started)}`}>
 					{rawName || tr("工具")}
 				</span>
 				<div className="dn-tool-view" role="group" aria-label={tr("显示方式")}>

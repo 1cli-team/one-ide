@@ -7,7 +7,18 @@ import { api, subscribe, workspaceState } from "./api";
 import { phone } from "./phone/bridge";
 import { ForgetComputer, PairedComputer } from "./phone/Session";
 import { FolderPicker } from "./phone/FolderPicker";
-import { Action, Button, Icon, isIMEEvent, Loader, Problem, Reveal, Sheet, Tip } from "./ui";
+import {
+	Action,
+	Button,
+	Icon,
+	isIMEEvent,
+	Loader,
+	Problem,
+	Reveal,
+	Sheet,
+	Tip,
+	useLocalDay,
+} from "./ui";
 import { GoalForm } from "./goals/GoalForm";
 import { ProjectForm } from "./projects/ProjectForm";
 import { Structure } from "./projects/Structure";
@@ -36,6 +47,7 @@ function subscribeLayout(update: () => void) {
 
 export default function App() {
 	useLanguage();
+	const today = useLocalDay();
 	const [project, setProject] = useState(localStorage.getItem("project") || "");
 	const [pane, setPanel] = useState<"files" | "comments" | "closed" | "auto">("closed");
 	const [selected, setSelected] = useState("");
@@ -490,6 +502,7 @@ export default function App() {
 									comments={anchors}
 									comment={comment}
 									dayOpen={dayOpen}
+									today={today}
 									onDayChange={changeDay}
 									showComments={!!showCommentTurns[goal.id]}
 									onShowCommentsChange={(next) =>

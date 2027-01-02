@@ -1,5 +1,13 @@
 import { tr, useLanguage } from "../i18n";
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import {
+	Component,
+	createRef,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
 import { Menu } from "@base-ui/react/menu";
 import { turnPreview, turnStatus, type CommentTarget } from "./Turn";
 import { OkrBoard } from "./OkrBoard";
@@ -28,7 +36,12 @@ export function turnDayKey(turn: ExecutionTurn, at = new Date(turn.started)) {
 	return turn.goal + "/" + day;
 }
 
-function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, locale: string) {
+function groupByDay(
+	turns: ExecutionTurn[],
+	dayOpen: Record<string, boolean>,
+	locale: string,
+	today: Date,
+) {
 	const clock = new Intl.DateTimeFormat(locale, { timeStyle: "medium", hourCycle: "h23" });
 	const records = turns.map((turn) => ({ turn, at: new Date(turn.started) }));
 	records.sort((a, b) => {
@@ -41,7 +54,7 @@ function groupByDay(turns: ExecutionTurn[], dayOpen: Record<string, boolean>, lo
 		const key = turnDayKey(record.turn, record.at);
 		const group = days.get(key);
 		if (group) group.rows.push(record);
-		else days.set(key, { key, label: dayHeading(record.at), rows: [record] });
+		else days.set(key, { key, label: dayHeading(record.at, today), rows: [record] });
 	}
 	return Array.from(days.values(), ({ key, label, rows }, index) => {
 		const expanded = dayOpen[key] ?? index === 0;
@@ -81,6 +94,75 @@ function reminderSummary(goal: Goal) {
 	return { scheduled, reminder };
 }
 
+function revealOkrRow(focus: Element) {
+	const row = focus.closest(
+		".okrResult, .okrNext, .okrDecision, .okrLead, .okrBriefHead, .okrAlert",
+	);
+	// The summary source sits in the heading, just above the progress it explains.
+	if (row?.matches(".okrBriefHead") && row.nextElementSibling?.matches(".okrLead, .okrLeadText")) {
+		row.nextElementSibling.scrollIntoView({ block: "nearest" });
+	}
+	row?.scrollIntoView({ block: "nearest" });
+}
+
+type ScrollProps = { goal: Goal; turns: ExecutionTurn[]; children: ReactNode };
+type ReadingPosition = { row: Element; offset: number | null };
+
+// Measure before React changes the board, while the reader's position is still known.
+class DetailScroll extends Component<ScrollProps, unknown, ReadingPosition | null> {
+	private article = createRef<HTMLElement>();
+
+	getSnapshotBeforeUpdate(prev: ScrollProps) {
+		const article = this.article.current;
+		if (!article || (prev.goal === this.props.goal && prev.turns === this.props.turns)) return null;
+		const viewport = article.getBoundingClientRect();
+		const focus = document.activeElement;
+		if (focus?.closest(".okrBoard") && article.contains(focus)) {
+			const box = focus.getBoundingClientRect();
+			if (box.bottom > viewport.top && box.top < viewport.bottom) {
+				return prev.goal.okr !== this.props.goal.okr ? { row: focus, offset: null } : null;
+			}
+		}
+		const history = article.querySelector(".records");
+		if (!history || history.getBoundingClientRect().top > viewport.top) return null;
+		// The comment overlay makes the article inert. Find the top row by layout,
+		// without hit testing through the overlay or measuring every open turn.
+		const rows = history.querySelectorAll(
+			".recordsBar, .turnDay > summary, .turnDay[open] > .turnRow",
+		);
+		let low = 0;
+		let high = rows.length;
+		while (low < high) {
+			const mid = Math.floor((low + high) / 2);
+			if (rows[mid].getBoundingClientRect().bottom <= viewport.top) low = mid + 1;
+			else high = mid;
+		}
+		const row = rows[low];
+		if (!row) return null;
+		return { row, offset: row.getBoundingClientRect().top - viewport.top };
+	}
+
+	componentDidUpdate(_prev: ScrollProps, _state: unknown, position?: ReadingPosition | null) {
+		const article = this.article.current;
+		if (!article || !position || !article.contains(position.row)) return;
+		const { row, offset } = position;
+		if (offset === null) {
+			if (row === document.activeElement) revealOkrRow(row);
+		} else if (row.getClientRects().length) {
+			article.scrollTop +=
+				row.getBoundingClientRect().top - article.getBoundingClientRect().top - offset;
+		}
+	}
+
+	render() {
+		return (
+			<article className="scroll" aria-label={tr("目标详情")} ref={this.article}>
+				{this.props.children}
+			</article>
+		);
+	}
+}
+
 export function Details({
 	focusId,
 	back,
@@ -91,8 +173,9 @@ export function Details({
 	edit,
 	comments,
 	comment,
+	today,
 	turns,
-	dayOpen,
+	dayOpen: manualDays,
 	onDayChange,
 	showComments,
 	onShowCommentsChange,
@@ -108,6 +191,7 @@ export function Details({
 	edit: () => void;
 	comments: Entry[];
 	comment: (target: CommentTarget) => void;
+	today: number;
 	turns: ExecutionTurn[];
 	dayOpen: Record<string, boolean>;
 	onDayChange: (key: string, open: boolean) => void;
@@ -121,7 +205,15 @@ export function Details({
 	const showInfo = infoOverride ?? (!turns.length && !g.okr?.summary && !g.okr?.keyResults.length);
 	const [confirmDelete, setConfirmDelete] = useState(false);
 	useLayoutEffect(() => {
-		if (focusId) document.getElementById(focusId)?.focus();
+		if (!focusId) return;
+		// The first structured results replace a legacy summary and its source button.
+		const source =
+			document.getElementById(focusId) ??
+			(focusId.startsWith("okr-source-")
+				? document.querySelector<HTMLElement>(".okrBoard h2")
+				: null);
+		source?.focus();
+		if (source) revealOkrRow(source);
 	}, [focusId]);
 	const counts = useMemo(() => {
 		const map = new Map<string, number>();
@@ -135,10 +227,40 @@ export function Details({
 		() => (showComments ? turns : turns.filter((t) => t.source !== "comment")),
 		[turns, showComments],
 	);
+	const history = useRef<HTMLElement>(null);
+	const [readingDays, setReadingDays] = useState<Record<string, boolean>>({});
+	const dayOpen = useMemo(() => ({ ...readingDays, ...manualDays }), [readingDays, manualDays]);
 	const groupedDays = useMemo(
-		() => groupByDay(visibleTurns, dayOpen, lang),
-		[visibleTurns, dayOpen, lang],
+		() => groupByDay(visibleTurns, dayOpen, lang, new Date(today)),
+		[visibleTurns, dayOpen, lang, today],
 	);
+	const latestDay = groupedDays[0]?.key;
+	useLayoutEffect(() => {
+		const section = history.current;
+		const latest = section?.querySelector(".turnDay");
+		if (!section || !latest || !latestDay) return;
+		// The first turn of a new day must not unmount the rows being read.
+		// Once the reader leaves history, only manual choices survive.
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (entry.target === section && !entry.isIntersecting) {
+						setReadingDays((days) => (Object.keys(days).length ? {} : days));
+					} else if (
+						entry.target === latest &&
+						entry.isIntersecting &&
+						latest.hasAttribute("open")
+					) {
+						setReadingDays((days) => (days[latestDay] ? days : { ...days, [latestDay]: true }));
+					}
+				}
+			},
+			{ root: section.closest(".scroll") },
+		);
+		observer.observe(section);
+		observer.observe(latest);
+		return () => observer.disconnect();
+	}, [latestDay]);
 	const change = useMutation({
 		mutationFn: (action: string) => api("/goals/" + action, { id: g.id }),
 		onSuccess: (_, action) => {
@@ -281,7 +403,7 @@ export function Details({
 				</div>
 				{tools}
 			</header>
-			<article className="scroll" aria-label={tr("目标详情")}>
+			<DetailScroll goal={g} turns={turns}>
 				<div className="paper">
 					{errorMessage && (
 						<section className="errorNotice" role="alert">
@@ -375,7 +497,7 @@ export function Details({
 						)}
 					</section>
 					<OkrBoard goal={g} turns={turns} comments={comments} comment={comment} view={view} />
-					<section className="records" aria-label={tr("执行历史")}>
+					<section className="records" ref={history} aria-label={tr("执行历史")}>
 						<div className="recordsBar">
 							<h2 className="recordsTitle">{tr("执行历史")}</h2>
 							{commentTurns.length > 0 && (
@@ -479,7 +601,7 @@ export function Details({
 						))}
 					</section>
 				</div>
-			</article>
+			</DetailScroll>
 			{confirmDelete && (
 				<Sheet title={tr("删除目标")} close={() => setConfirmDelete(false)}>
 					<div className="fields">

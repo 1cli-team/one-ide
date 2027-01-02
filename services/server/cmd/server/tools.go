@@ -135,7 +135,7 @@ var mcpTools = []object{
 	},
 	{
 		"name":        "get_goal",
-		"description": "Read goal[0].okr (keyResults, summary, versions and optional recentFailures with consecutive failure count and latest failed turn) and the latest 20 turns. If summaryNeedsReview is true, a result changed after the summary. An empty board may include goal[0].lastTurnSummary as historical context to verify.",
+		"description": "Read goal[0].okr (keyResults, summary, versions and optional recentFailures with consecutive failure count and latest failed turn) and the latest 20 turns. Verify okr.unfinishedTurn events from a failed or interrupted run before repeating work. If summaryNeedsReview is true, a result changed after the summary. An empty board may include goal[0].lastTurnSummary as historical context to verify.",
 		"annotations": toolAnnotations(true),
 		"inputSchema": object{"type": "object", "properties": object{}, "required": []string{}},
 	},

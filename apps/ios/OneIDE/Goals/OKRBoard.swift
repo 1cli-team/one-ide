@@ -23,7 +23,7 @@ struct OKRBoard: View {
   }
 
   private var hasContent: Bool {
-    goal.okr?.recentFailures != nil
+    goal.okr?.recentFailures != nil || goal.okr?.unfinishedTurn != nil
       || goal.okr?.summary != nil
       || !results.isEmpty
       || previous != nil
@@ -32,9 +32,7 @@ struct OKRBoard: View {
   var body: some View {
     if hasContent {
       VStack(alignment: .leading, spacing: Deernova.space5) {
-        if let failures = goal.okr?.recentFailures {
-          failureBanner(failures)
-        }
+        notices
         if let summary = goal.okr?.summary {
           briefingCard(summary, needsReview: goal.okr?.summaryNeedsReview == true)
         } else if results.isEmpty, let (number, text) = previous {
@@ -49,19 +47,56 @@ struct OKRBoard: View {
     }
   }
 
-  private func failureBanner(_ failures: GoalOKR.RecentFailures) -> some View {
-    HStack(spacing: Deernova.space2) {
-      Image(systemName: "exclamationmark.circle").font(.footnote)
-      Text(failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count))
-        .font(.footnote.weight(.medium)).monospacedDigit()
-        .fixedSize(horizontal: false, vertical: true)
-      Spacer(minLength: 0)
-      source(failures.turn, tint: .danger, compact: true)
+  @Environment(\.dynamicTypeSize) private var noticeTypeSize
+
+  @ViewBuilder private var notices: some View {
+    let lastSummary = goal.okr?.summary == nil && results.isEmpty ? previous : nil
+    let unfinished = goal.okr?.unfinishedTurn
+    let pending = unfinished?.turn != lastSummary?.0 ? unfinished : nil
+    if let failures = goal.okr?.recentFailures {
+      notice(
+        failures.count == 1 ? tr("最近一次推进失败") : tr("连续 %@ 轮推进失败", failures.count),
+        shortTitle: failures.count == 1 ? tr("失败") : tr("%@ 次失败", failures.count),
+        turn: failures.turn, failure: true,
+        preview: pending?.turn == failures.turn ? pending?.events.last?.text : nil)
     }
-    .foregroundStyle(.danger)
-    .padding(.horizontal, Deernova.space3)
-    .padding(.vertical, Deernova.space2)
-    .background(.dangerSoft, in: RoundedRectangle(cornerRadius: Deernova.bannerRadius))
+    if let pending, pending.turn != goal.okr?.recentFailures?.turn {
+      notice(
+        pending.status == "interrupted" ? tr("中断前的记录") : tr("失败前的记录"),
+        shortTitle: pending.status == "interrupted" ? tr("已中断") : tr("失败前的记录"),
+        turn: pending.turn, preview: pending.events.last?.text)
+    }
+  }
+
+  @ViewBuilder private func notice(
+    _ title: String, shortTitle: String, turn: Int, failure: Bool = false, preview: String?
+  ) -> some View {
+    // Only omit the preview if its source can still be opened.
+    let linked = turns.contains { $0.turn == turn }
+    let compact = goal.approval != nil && noticeTypeSize.isAccessibilitySize && linked
+    let heading = HStack(spacing: Deernova.space2) {
+      Text(compact ? shortTitle : title).font(.footnote.weight(failure ? .medium : .regular))
+        .monospacedDigit().foregroundStyle(failure ? Color.ink : Color.inkSecondary)
+        .accessibilityHidden(linked)
+      source(turn).fixedSize()
+        .accessibilityLabel(tr("%@，来源第 %@ 轮", title, turn))
+        .accessibilityValue(compact ? preview ?? "" : "")
+    }
+    if let preview, !compact {
+      let detail = Text(preview).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: Deernova.space2) {
+          heading
+          detail
+        }
+        VStack(alignment: .leading, spacing: 0) {
+          heading
+          detail
+        }
+      }
+    } else {
+      heading
+    }
   }
 
   private func previousSummaryCard(turn: Int, text: String) -> some View {

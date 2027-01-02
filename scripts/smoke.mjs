@@ -1046,7 +1046,12 @@ try {
     INSERT INTO goal_usage(goal,turns) VALUES ('old',35);
     UPDATE turns SET status='failed' WHERE turn BETWEEN 15 AND 34;
     UPDATE turns SET source='comment' WHERE turn=35;
-    INSERT INTO turn_events VALUES ('last','old',14,'summary','Before upgrade',14000);
+    UPDATE turns SET status='interrupted' WHERE turn=14;
+    INSERT INTO turn_events VALUES ('last','old',13,'summary','Before upgrade',13000);
+    INSERT INTO turn_events VALUES ('first','old',14,'action','Started review',14000);
+    INSERT INTO turn_events VALUES ('plan','old',14,'decision','Keep offline',14001);
+    INSERT INTO turn_events VALUES ('saved','old',14,'action','Saved 40 routes',14002);
+    INSERT INTO turn_events VALUES ('left','old',14,'judgment','8 left to verify',14002);
     INSERT INTO turn_events VALUES ('reply','old',35,'summary','Comment only',35000);`);
   legacy.close();
   await boot();
@@ -1055,10 +1060,19 @@ try {
     keyResults: [],
     summary: null,
     recentFailures: { count: 20, turn: 34 },
+    unfinishedTurn: {
+      turn: 14,
+      status: "interrupted",
+      events: [
+        { kind: "decision", text: "Keep offline" },
+        { kind: "action", text: "Saved 40 routes" },
+        { kind: "judgment", text: "8 left to verify" },
+      ],
+    },
   });
   assert.equal(upgraded.turns.length, 35);
   assert.equal((await phoneAPI("/usage"))[0].turns, 35);
-  assert.equal(upgraded.turns.find((t) => t.turn === 14).events[0].text, "Before upgrade");
+  assert.equal(upgraded.turns.find((t) => t.turn === 13).events[0].text, "Before upgrade");
   assert.ok(upgraded.goals[0].next > Date.now() / 1000);
   const backup = new DatabaseSync(
     join(
@@ -1206,14 +1220,15 @@ createInterface({input:process.stdin}).on('line',line=>{
    if(oldSession){
      const {goal,turns}=call('get_goal')
      const last=goal[0].lastTurnSummary
-     if(turns.length!==20||last?.turn!==14||last.text!=='Before upgrade')process.exit(1)
+     if(turns.length!==20||last?.turn!==13||last.text!=='Before upgrade')process.exit(1)
+     if(goal[0].okr.unfinishedTurn?.turn!==14||!body.includes('Saved 40 routes'))process.exit(1)
      const failures=goal[0].okr.recentFailures
      if(failures?.count!==20||failures.turn!==34||!body.includes(JSON.stringify(goal[0].okr)))process.exit(1)
      if(!body.includes(last.text)||body.includes('Comment only')||!body.endsWith('Review offline routes'))process.exit(1)
      call('upsert_key_result',kr)
      call('set_goal_summary',{progress:'40 verified',decision:'',nextFocus:'Review remaining routes',expectedVersion:0})
      const current=call('get_goal').goal[0]
-     if(current.lastTurnSummary||current.okr.summary.turn!==36)process.exit(1)
+     if(current.lastTurnSummary||current.okr.unfinishedTurn||current.okr.summary.turn!==36)process.exit(1)
      return respond({stopReason:'end_turn'})
    }
    if(adapter){
@@ -1231,6 +1246,7 @@ createInterface({input:process.stdin}).on('line',line=>{
      if(fs.existsSync('fail-once')){
        fs.unlinkSync('fail-once')
        call('upsert_key_result',{...kr,progress:'47',expectedVersion:board.keyResults[0].version})
+       call('record_event',{kind:'action',text:'Rechecked 47 routes'})
        // A delayed retry of the prior summary write must not confirm the new measurement.
        call('set_goal_summary',{...summary,expectedVersion:board.summary.version-1})
        return console.log(JSON.stringify({jsonrpc:'2.0',id,error:{code:-32603,message:'Internal error',data:{details:'transient upstream timeout'}}}))
@@ -1242,7 +1258,7 @@ createInterface({input:process.stdin}).on('line',line=>{
      }
      if(fs.existsSync('recovered-session')){
        fs.unlinkSync('recovered-session')
-       if(params.sessionId!=='recovered'||!body.includes('原 Agent 会话记录已不可恢复'))process.exit(1)
+       if(params.sessionId!=='recovered'||!body.includes('原 Agent 会话记录已不可恢复')||!body.includes('Rechecked 47 routes'))process.exit(1)
      }
      if(board.recentFailures&&(!board.summaryNeedsReview||!body.includes(JSON.stringify(board))))process.exit(1)
      call('upsert_key_result',{...kr,progress:'48',status:'achieved',expectedVersion:board.keyResults[0].version})
@@ -1379,6 +1395,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(synced.goals[0].okr.keyResults[0].turn, 36);
   assert.equal(synced.goals[0].okr.summary.progress, "40 verified");
   assert.equal(synced.goals[0].okr.recentFailures, undefined);
+  assert.equal(synced.goals[0].okr.unfinishedTurn, undefined);
   assert.deepEqual(synced.goals[0].okr, resumed.goals[0].okr);
   await request("/goals/delete", { id: "old" });
   const memory = (await request("/memory")).config;
@@ -1528,6 +1545,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.ok(transient.goals[0].next > Date.now() / 1000);
   assert.equal(transient.turns[0].status, "failed");
   assert.deepEqual(transient.goals[0].okr.recentFailures, { count: 1, turn: 3 });
+  assert.equal(transient.goals[0].okr.unfinishedTurn.status, "failed");
   assert.equal(transient.goals[0].okr.keyResults[0].progress, "47");
   assert.deepEqual(transient.goals[0].okr.summary, idle.goals[0].okr.summary);
   assert.equal(transient.goals[0].okr.summaryNeedsReview, true);
@@ -1549,6 +1567,7 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(recovered.goals[0].error, "");
   assert.equal(recovered.turns[0].status, "completed");
   assert.equal(recovered.goals[0].okr.recentFailures, undefined);
+  assert.equal(recovered.goals[0].okr.unfinishedTurn, undefined);
   assert.equal(recovered.goals[0].okr.summaryNeedsReview, undefined);
   assert.equal(recovered.goals[0].okr.keyResults[0].progress, "48");
   assert.equal(recovered.goals[0].okr.summary.turn, 4);

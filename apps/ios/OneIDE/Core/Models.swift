@@ -101,8 +101,14 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
   func needsKey(in board: GoalOKR?) -> Bool {
     guard kind == "keyResult", let board else { return false }
     guard let row = board.keyResults.first(where: { $0.key == key }) else { return true }
-    return !text.hasPrefix(row.description + " — ")
-      || board.keyResults.contains { $0.key != key && $0.description == row.description }
+    // A name can contain the quote separator, so "A" and "A — B" can match the same quote.
+    let prefix = row.description + " — "
+    guard text.hasPrefix(prefix) else { return true }
+    return board.keyResults.contains { result in
+      guard result.key != key else { return false }
+      let other = result.description + " — "
+      return prefix.hasPrefix(other) || other.hasPrefix(prefix)
+    }
   }
 
   @MainActor func citation(in board: GoalOKR?) -> String {

@@ -78,6 +78,7 @@
     "引用新值": "Use current",
     "未引用 · %@": "Not quoted · %@",
     "引用当前值": "Quote current",
+    "草稿": "Draft",
     "继续草稿": "Resume draft",
     "此项已清空，请取消引用": "This item was cleared. Remove the quote to continue.",
     "现状已更新，请重新选择评论对象": "This item changed. Select it again to comment.",

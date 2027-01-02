@@ -133,6 +133,20 @@ struct OKRBoard: View {
     )
   }
 
+  @ViewBuilder private func commentAction(
+    _ target: OKRTarget, title: String, icon: String = "text.bubble"
+  ) -> some View {
+    let draft = hasDraft(target)
+    if !goal.isArchived && (!target.text.isEmpty || draft) {
+      Button {
+        comment(target)
+      } label: {
+        let resume = target.kind == "summary" ? tr("继续草稿") + " · " + target.label : tr("继续草稿")
+        Label(draft ? resume : title, systemImage: draft ? "square.and.pencil" : icon)
+      }
+    }
+  }
+
   private func briefingCard(_ summary: GoalOKR.Summary, needsReview: Bool) -> some View {
     let progressTarget = OKRTarget(
       kind: "summary", key: "progress", version: summary.version, text: summary.progress)
@@ -146,9 +160,10 @@ struct OKRBoard: View {
     let progressComments = commentCounts[progressTarget.id] ?? 0
     let nextComments = commentCounts[nextFocusTarget.id] ?? 0
     let decisionComments = commentCounts[decisionTarget.id] ?? 0
+    let hasSummaryDraft = [progressTarget, nextFocusTarget, decisionTarget].contains(where: hasDraft)
     let canCommentAny =
       !goal.isArchived
-      && (!summary.progress.isEmpty || !summary.nextFocus.isEmpty || !summary.decision.isEmpty)
+      && (hasSummaryDraft || !summary.progress.isEmpty || !summary.nextFocus.isEmpty || !summary.decision.isEmpty)
 
     let title = needsReview ? tr("上次摘要") : tr("当前现状")
     let wide = typeSize.isAccessibilitySize
@@ -158,29 +173,11 @@ struct OKRBoard: View {
       && !needsReview && !summary.progress.isEmpty
     let menu =
       Menu {
-        if !summary.progress.isEmpty {
-          Button {
-            comment(progressTarget)
-          } label: {
-            Label(tr("评论进展"), systemImage: "text.bubble")
-          }
-        }
-        if !summary.nextFocus.isEmpty {
-          Button {
-            comment(nextFocusTarget)
-          } label: {
-            Label(tr("评论下一步"), systemImage: "arrow.right")
-          }
-        }
-        if !summary.decision.isEmpty {
-          Button {
-            comment(decisionTarget)
-          } label: {
-            Label(tr("评论取舍"), systemImage: "text.bubble")
-          }
-        }
+        commentAction(progressTarget, title: tr("评论进展"))
+        commentAction(nextFocusTarget, title: tr("评论下一步"), icon: "arrow.right")
+        commentAction(decisionTarget, title: tr("评论取舍"))
       } label: {
-        Image(systemName: "text.bubble")
+        Image(systemName: hasSummaryDraft ? "square.and.pencil" : "text.bubble")
           .font(.caption)
           .foregroundStyle(.inkTertiary)
           .frame(width: Deernova.hitMin, height: Deernova.hitMin, alignment: .trailing)
@@ -188,6 +185,7 @@ struct OKRBoard: View {
       }
       .padding(.vertical, -10)
       .accessibilityLabel(tr("评论"))
+      .accessibilityValue(hasSummaryDraft ? tr("草稿") : "")
     return VStack(alignment: .leading, spacing: Deernova.space2) {
       VStack(alignment: .leading, spacing: Deernova.space1) {
         if inlineProgress {
@@ -229,13 +227,7 @@ struct OKRBoard: View {
           }
         }
         .contextMenu {
-          if !goal.isArchived && !summary.progress.isEmpty {
-            Button {
-              comment(progressTarget)
-            } label: {
-              Label(tr("评论进展"), systemImage: "text.bubble")
-            }
-          }
+          commentAction(progressTarget, title: tr("评论进展"))
         }
       }
       if wide {
@@ -271,13 +263,7 @@ struct OKRBoard: View {
           }
         }
         .contextMenu {
-          if !goal.isArchived && !summary.nextFocus.isEmpty {
-            Button {
-              comment(nextFocusTarget)
-            } label: {
-              Label(tr("评论下一步"), systemImage: "text.bubble")
-            }
-          }
+          commentAction(nextFocusTarget, title: tr("评论下一步"))
         }
         .background { rowAnchor(nextFocusTarget.id) }
       }
@@ -523,10 +509,13 @@ struct OKRBoard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(systemName: expanded ? "chevron.down" : "chevron.right")
-              .font(.caption2)
-              .foregroundStyle(.inkTertiary)
-              .padding(.top, 5)
+            VStack(spacing: Deernova.space2) {
+              Image(systemName: expanded ? "chevron.down" : "chevron.right")
+              if !expanded && !goal.isArchived && hasDraft(target) { draftMark }
+            }
+            .font(.caption2)
+            .foregroundStyle(.inkTertiary)
+            .padding(.top, 5)
           }
           .padding(.vertical, 10)
           .frame(minHeight: Deernova.hitMin, alignment: .leading)
@@ -572,24 +561,7 @@ struct OKRBoard: View {
                   .accessibilityLabel(tr("%@，来源第 %@ 轮", subject, result.turn))
                 }
                 if !goal.isArchived {
-                  Button {
-                    comment(target)
-                  } label: {
-                    HStack(spacing: 4) {
-                      Image(systemName: "text.bubble").font(.caption2)
-                      Text(tr("评论"))
-                      if count > 0 {
-                        Text("\(count)").monospacedDigit()
-                      }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.inkSecondary)
-                    .frame(minHeight: Deernova.hitMin, alignment: .leading)
-                    .contentShape(.rect)
-                  }
-                  .buttonStyle(.plain)
-                  .accessibilityLabel(tr("评论 %@", repeated ? result.key + " · " + target.text : target.text))
-                  .accessibilityValue(openThreadCount(count))
+                  inlineCommentBadge(count: count, target: target, showLabel: true)
                 }
                 if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
               }
@@ -602,13 +574,7 @@ struct OKRBoard: View {
       }
       .padding(.horizontal, 14)
       .contextMenu {
-        if !goal.isArchived {
-          Button {
-            comment(target)
-          } label: {
-            Label(tr("评论"), systemImage: "text.bubble")
-          }
-        }
+        commentAction(target, title: tr("评论"))
       }
     }
     .coordinateSpace(name: target.id)
@@ -673,6 +639,7 @@ struct OKRBoard: View {
               .font(.caption2)
             Text(tr("取舍")).font(.caption)
               .accessibilityLabel(compact ? tr("取舍") + " " + target.text : tr("取舍"))
+            if draft && !isDecisionOpen { draftMark }
           }
           Group {
             if compact {
@@ -725,13 +692,7 @@ struct OKRBoard: View {
         }
       }
       .contextMenu {
-        if !goal.isArchived {
-          Button {
-            comment(target)
-          } label: {
-            Label(tr("评论取舍"), systemImage: "text.bubble")
-          }
-        }
+        commentAction(target, title: tr("评论取舍"))
       }
     }
   }
@@ -762,24 +723,37 @@ struct OKRBoard: View {
     .accessibilityLabel(openThreadCount(count))
   }
 
+  private var draftMark: some View {
+    Image(systemName: "square.and.pencil").font(.caption2).accessibilityLabel(tr("草稿"))
+  }
+
   private func inlineCommentBadge(
     count: Int, target: OKRTarget, showLabel: Bool = false
   ) -> some View {
-    Button {
+    let draft = hasDraft(target)
+    let subject = target.needsKey(in: goal.okr) ? target.key + " · " + target.text : target.text
+    let resume = tr("继续草稿") + " · " + (target.kind == "summary" ? target.label : subject)
+    return Button {
       comment(target)
     } label: {
       HStack(spacing: 4) {
-        Image(systemName: "text.bubble").font(.caption2)
-        if showLabel { Text(tr("评论")) }
-        if count > 0 { Text("\(count)").monospacedDigit() }
+        if draft {
+          if showLabel { Text(tr("继续草稿")) } else { draftMark }
+        }
+        if !draft || count > 0 {
+          Image(systemName: "text.bubble").font(.caption2)
+          if !draft && showLabel { Text(tr("评论")) }
+          if count > 0 { Text("\(count)").monospacedDigit() }
+        }
       }
       .font(.caption)
       .foregroundStyle(.inkSecondary)
       .padding(.vertical, 4)
+      .frame(minHeight: target.kind == "keyResult" ? Deernova.hitMin : nil, alignment: .leading)
       .contentShape(.rect)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(tr("评论 %@", target.text))
+    .accessibilityLabel(draft ? resume : tr("评论 %@", subject))
     .accessibilityValue(openThreadCount(count))
   }
 
@@ -791,6 +765,7 @@ struct OKRBoard: View {
         .frame(minHeight: Deernova.hitMin, alignment: .leading).contentShape(.rect)
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(tr("继续草稿") + " · " + target.label)
   }
 
   private func statusTextColor(_ status: String) -> Color {

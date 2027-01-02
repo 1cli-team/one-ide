@@ -160,31 +160,37 @@ export function OkrBoard({
 			)
 		);
 	};
-	const discuss = (target: OkrTarget) => {
+	const discuss = (target: OkrTarget, showCount = true) => {
 		if (goal.status === "archived") return null;
 		const id = anchorId(target);
-		const count = commentCounts.get(id) ?? 0;
+		const count = showCount ? (commentCounts.get(id) ?? 0) : 0;
+		const draft = hasDraft(id);
 		const open = () =>
 			comment(
 				drafts[id]?.detachedFrom
 					? { turnId: "", detachedDraft: id }
 					: { turnId: "", okrTarget: target },
 			);
-		const label = tr(
-			"评论 %@",
-			needsResultKey(board, target) ? target.key + " · " + target.text : target.text,
-		);
-		if (count > 0) {
+		const subject = needsResultKey(board, target) ? target.key + " · " + target.text : target.text;
+		const label = draft
+			? tr("继续草稿") + " · " + (target.kind === "summary" ? tr(conclusions[target.key]) : subject)
+			: tr("评论 %@", subject);
+		if (draft || count > 0) {
 			return (
 				<Button
 					type="button"
 					className="okrDiscuss linked"
 					tip={label}
-					aria-label={label + " · " + openThreadCount(count)}
+					aria-label={count ? label + " · " + openThreadCount(count) : label}
 					onClick={open}
 				>
-					<Icon name="comment" />
-					<span>{count}</span>
+					{draft && <span>{tr("草稿")}</span>}
+					{count > 0 && (
+						<>
+							<Icon name="comment" />
+							<span>{count}</span>
+						</>
+					)}
 				</Button>
 			);
 		}
@@ -343,6 +349,10 @@ export function OkrBoard({
 									)}
 								</div>
 							)}
+							{decisionTarget?.text &&
+								!isDecisionExpanded &&
+								hasDraft(decisionId) &&
+								discuss(decisionTarget, false)}
 						</div>
 					)}
 				</section>

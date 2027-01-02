@@ -17,8 +17,14 @@ function measurement(result: KeyResult) {
 function openThreadCount(count: number) {
 	return count === 1 ? tr("1 条未解决讨论") : tr("%@ 条未解决讨论", count);
 }
-function hasDuplicateName(results: KeyResult[], row: KeyResult) {
-	return results.some((r) => r.key !== row.key && r.description === row.description);
+function hasAmbiguousName(results: KeyResult[], row: KeyResult) {
+	// A name can contain the quote separator, so "A" and "A — B" can match the same quote.
+	const prefix = row.description + " — ";
+	return results.some((r) => {
+		if (r.key === row.key) return false;
+		const other = r.description + " — ";
+		return prefix.startsWith(other) || other.startsWith(prefix);
+	});
 }
 function resultTarget(result: KeyResult): OkrTarget {
 	return {
@@ -367,7 +373,7 @@ export function OkrBoard({
 					<div className="okrList" role="list">
 						{results.map((r) => {
 							const target = resultTarget(r);
-							const repeated = hasDuplicateName(results, r);
+							const repeated = hasAmbiguousName(results, r);
 							const subject = repeated
 								? tr("关键结果 %@，%@", r.key, r.description)
 								: r.description;

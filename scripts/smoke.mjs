@@ -2072,31 +2072,43 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android manually retried once and verified the original attachment name and bytes");
     console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
 
-    // Replace the saved file from the editor, then recover the original in the
-    // same draft without losing the title edit or uploading the original again.
-    tap(await control("目标操作", true));
-    tap(await waitForControl("edit saved goal", appLabel(english.messages["编辑目标"]), { stable: true }));
+    async function editSavedGoal() {
+      tap(await control("目标操作", true));
+      tap(await waitForControl("edit saved goal", appLabel(english.messages["编辑目标"]), { stable: true }));
+    }
+    const undoFile = english.messages["撤销移除 %@"].replace("%@", previewName);
+    const attachmentDir = join(home, "attachments");
+    const originalPath = join(attachmentDir, attachment.id);
+    const originalBytes = readFileSync(originalPath);
+    async function failReplacement(saved, onFailure) {
+      tap(await appText(removeFile, true));
+      await appText(undoFile, true);
+      const replace = await attachDownload(replacementName, saveEdit);
+      await withLimitedAttachmentStorage(async (dir) => {
+        // The temporary mount covers the original directory during this edit.
+        writeFileSync(originalPath, originalBytes);
+        await failUpload(dir, replace, saved.usage);
+        const current = (await request("/state?project=" + createdID)).goals[0];
+        assert.equal(current.id, saved.goal.id);
+        assert.equal(current.title, saved.goal.title);
+        assert.deepEqual(current.attachments, saved.goal.attachments);
+        assert.deepEqual(readFileSync(originalPath), originalBytes);
+        console.log("Android replacement returned 507 without changing the saved title or the original attachment");
+        await onFailure?.();
+        assert.deepEqual(readFileSync(originalPath), originalBytes);
+        assert.deepEqual(readdirSync(dir).sort(), [attachment.id, "reserve"].sort());
+      });
+    }
+
+    // Undo the removal without losing the title edit or uploading the original again.
+    await editSavedGoal();
     await saveWithFile(previewName, saveEdit);
     tap(await waitForControl("saved goal title", (node) => textInput(node) && node.includes(revised.title)));
     shell("input", "keyevent", "KEYCODE_MOVE_END");
     shell("input", "text", "kept");
     shell("input", "keyevent", "KEYCODE_TAB");
     const changedTitle = revised.title + "kept";
-    const undoFile = english.messages["撤销移除 %@"].replace("%@", previewName);
-    tap(await appText(removeFile, true));
-    await appText(undoFile, true);
-    const replace = await attachDownload(replacementName, saveEdit);
-    const originalPath = join(home, "attachments", attachment.id);
-    const originalBytes = readFileSync(originalPath);
-    await withLimitedAttachmentStorage(async (dir) => {
-      // The temporary mount covers the original directory during this edit.
-      writeFileSync(originalPath, originalBytes);
-      await failUpload(dir, replace, beforeEdit);
-      const beforeUndo = (await request("/state?project=" + createdID)).goals[0];
-      assert.equal(beforeUndo.title, revised.title);
-      assert.deepEqual(beforeUndo.attachments, goal.attachments);
-      assert.deepEqual(readFileSync(originalPath), originalBytes);
-      console.log("Android replacement returned 507 without changing the saved title or the original attachment");
+    await failReplacement({ usage: beforeEdit, goal }, async () => {
       tap(await appText(removeLabel(replacementName), true));
       tap(await appText(undoFile, true));
       const keep = await waitForControl(
@@ -2109,16 +2121,54 @@ async function pairFromCamera(exchange, lanAddress) {
       );
       assert.deepEqual(await request("/usage"), beforeEdit, "Undo submitted the edit");
       tap(keep);
-      tap(await control("返回列表", true));
-      assert.deepEqual(readFileSync(originalPath), originalBytes);
-      assert.deepEqual(readdirSync(dir).sort(), [attachment.id, "reserve"].sort());
+      await control("返回列表", true);
     });
-    const { usage, goal: edited } = await savedDraft([], { ...revised, title: changedTitle }, selected);
-    assert.equal(edited.id, goal.id);
-    assert.deepEqual(edited.attachments, goal.attachments);
+    const renamed = { ...revised, title: changedTitle };
+    const edited = await savedDraft([], renamed, selected);
+    assert.equal(edited.goal.id, goal.id);
+    assert.deepEqual(edited.goal.attachments, goal.attachments);
     assert.deepEqual(readFileSync(originalPath), originalBytes);
     assert.deepEqual(copies(), savedFiles);
     console.log("Android undid removal after 507 and saved the edited title with the same goal and attachment IDs");
+
+    // Retry an attachment-only edit from the still-open form, without repicking the file.
+    await editSavedGoal();
+    await saveWithFile(previewName, saveEdit);
+    await failReplacement(edited);
+    await sleep(4500); // Leave time for a foreground sync with space available.
+    const retryEdit = await waitForControl(
+      "pending replacement ready for manual retry",
+      (node, tree) =>
+        saveEdit(node) && controlEnabled(tree, undoFile, true) &&
+        controlEnabled(tree, removeLabel(replacementName), true) && tree.includes(changedTitle),
+      { stable: true },
+    );
+    assert.deepEqual(await savedDraft([], renamed, selected), edited, "Freeing space submitted the replacement");
+    assert.deepEqual(readFileSync(originalPath), originalBytes);
+    const otherFiles = readdirSync(attachmentDir).filter((name) => name !== attachment.id);
+    tap(retryEdit);
+    await control("返回列表", true);
+    const { usage, goal: replaced } = await savedDraft([], renamed, selected);
+    assert.equal(replaced.id, goal.id);
+    assert.equal(replaced.attachments.length, 1);
+    const [newFile] = replaced.attachments;
+    assert.notEqual(newFile.id, attachment.id);
+    assert.equal(newFile.name, replacementName);
+    const newPath = join(attachmentDir, newFile.id);
+    assert.equal(readFileSync(newPath, "utf8"), editedText);
+    assert.deepEqual(readdirSync(attachmentDir).sort(), [...otherFiles, newFile.id].sort());
+    assert.deepEqual(copies(), savedFiles);
+    await editSavedGoal();
+    const closeEdit = appLabel(english.messages["关闭"], true);
+    tap(await waitForControl(
+      "reopened editor with only the replacement",
+      (node, tree) =>
+        closeEdit(node) && controlEnabled(tree, removeLabel(replacementName), true) &&
+        !tree.includes(removeFile) && !tree.includes(undoFile) && !tree.includes(english.messages[storageFull]),
+      { stable: true },
+    ));
+    tap(await control("返回列表", true));
+    console.log("Android retried the replacement once after 507 and reopened the same goal with only the new file");
     tap(await control("产物与目录", true));
     await appText(notes, true);
     back();
@@ -2151,7 +2201,7 @@ async function pairFromCamera(exchange, lanAddress) {
     });
     const { usage: both, goal: textGoal } = await savedDraft(usage, plain, selected);
     assert.deepEqual(textGoal.attachments, []);
-    assert.equal(readFileSync(join(home, "attachments", attachment.id), "utf8"), phoneText);
+    assert.equal(readFileSync(newPath, "utf8"), editedText);
     assert.deepEqual(copies(), savedFiles);
     console.log("Android removed the last upload after 507, cleared the warning and saved text once while storage was full");
 
@@ -2178,6 +2228,8 @@ async function pairFromCamera(exchange, lanAddress) {
     );
     await checkSavedComputer(preview, address);
     assert.deepEqual(await request("/usage"), both, "Revocation changed the saved goal list");
+    assert.equal(readFileSync(newPath, "utf8"), editedText);
+    assert.ok(!existsSync(originalPath));
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
     // Leave the same-name debug pairing intact while the preview re-pairs.
@@ -4654,6 +4706,8 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(savedWithAtt.attachments.length, 1);
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
+  const briefHash = sha256(Buffer.from("brief"));
+  assert.equal((await attachment(savedWithAtt.attachments[0], true)).sha256, briefHash);
   const editDraft = { ...draft, id: first, execution: { cwd: remoteCwd } };
   const replaceBrief = {
     ...editDraft,
@@ -4690,6 +4744,7 @@ createInterface({input:process.stdin}).on('line',line=>{
       console.log("Android received 507 on the second attachment, kept the original brief and left no staged files");
     });
     assert.deepEqual(readFileSync(briefPath), brief);
+    assert.equal((await attachment(savedWithAtt.attachments[0], true)).sha256, briefHash);
     if (showDesktop) console.log("Windows restored the original attachment directory after the 64 MiB NTFS volume filled");
   }
   // The phone replaces the brief while the desktop adds a file with the same name.
@@ -4709,8 +4764,15 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(merged.length, 2, "Replacing the brief discarded the other device's attachment");
   assert.equal(merged[0].id, desktopBrief.id);
   assert.ok(!existsSync(briefPath));
-  assert.deepEqual(merged.map((file) => readFileSync(join(home, "attachments", file.id), "utf8")), ["desktop", "phone"]);
+  assert.equal(await attachment(savedWithAtt.attachments[0], true), null);
+  for (const [index, contents] of ["desktop", "phone"].entries()) {
+    const file = merged[index];
+    assert.equal(file.name, "brief.txt");
+    assert.equal(readFileSync(join(home, "attachments", file.id), "utf8"), contents);
+    assert.equal((await attachment(file, true)).sha256, sha256(Buffer.from(contents)));
+  }
   console.log("Android replaced only the selected attachment and kept the same-name desktop upload");
+  console.log("Android downloaded both same-name files by ID and could no longer download the original");
 
   // Replace both attachments with a full set on the phone. The
   // original base64 request exceeded the service limit at six 20 MiB files.

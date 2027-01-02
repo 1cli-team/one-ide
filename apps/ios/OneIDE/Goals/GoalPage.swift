@@ -1196,9 +1196,11 @@ struct GoalDetailReader<Content: View>: View {
   let title: String
   @ViewBuilder let content: () -> Content
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var scenePhase
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var jump: UnitPoint?
   @State private var readingEnd = false
+  @State private var suspendedPosition: Position?
 
   private struct Position: Equatable {
     let height: CGFloat
@@ -1207,17 +1209,30 @@ struct GoalDetailReader<Content: View>: View {
 
     var overflow: CGFloat { height - viewport.height }
     var atEnd: Bool { viewport.maxY >= height - 1 }
+
+    func reflowed(from old: Position) -> Bool {
+      // Rotation can report the same bounds with rounding noise mid-scroll.
+      abs(quote.minY - old.quote.minY) > 1 || abs(quote.height - old.quote.height) > 1
+        || abs(viewport.height - old.viewport.height) > 1
+    }
   }
 
   private func followQuote(_ bounds: Anchor<CGRect>, reader: ScrollViewProxy) -> some View {
     GeometryReader { geometry in
       if let viewport = geometry.bounds(of: .scrollView) {
         let position = Position(height: geometry.size.height, viewport: viewport, quote: geometry[bounds])
-        Color.clear.onChange(of: position) { old, new in
+        Color.clear.onChange(of: scenePhase == .active ? position : nil) { old, new in
+          // Rotation and a new measurement can both reflow the text before the scene resumes.
+          guard let new else {
+            suspendedPosition = old
+            return
+          }
+          guard let old = old ?? suspendedPosition else { return }
+          suspendedPosition = nil
           // Remember the end across a refresh that briefly fits on one screen.
           guard new.overflow > 1 else { return }
           defer { readingEnd = new.atEnd }
-          guard old.quote != new.quote || old.viewport.size != new.viewport.size else { return }
+          guard new.reflowed(from: old) else { return }
           if readingEnd {
             if !new.atEnd { reader.scrollTo("detail", anchor: .bottom) }
             return

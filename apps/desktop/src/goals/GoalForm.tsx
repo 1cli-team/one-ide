@@ -90,10 +90,10 @@ export function GoalForm({
 			),
 	});
 
+	const storageFull = save.error instanceof ApiError && save.error.status === 507;
 	function removeDraft(id: string) {
 		attachments.remove(id);
-		if (attachments.drafts.length !== 1) return;
-		if (save.error instanceof ApiError && save.error.status === 507) save.reset();
+		if (attachments.drafts.length === 1 && storageFull) save.reset();
 	}
 
 	const canSubmit =
@@ -324,7 +324,14 @@ export function GoalForm({
 			}}
 		>
 			{fields}
-			<Problem error={attachments.error || save.error} />
+			{config.accessIssue && (
+				<small role="status">
+					{config.accessIssue} {tr("可继续编辑，草稿不会自动提交。")}
+				</small>
+			)}
+			<Problem
+				error={attachments.error || (config.accessIssue && storageFull ? null : save.error)}
+			/>
 			<footer>
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}

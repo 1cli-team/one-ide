@@ -1654,15 +1654,15 @@ async function pairFromCamera(exchange, lanAddress) {
         { stable: true },
       );
     }
-    const projectRow = (path) =>
-      waitForControl(
+    function projectRow(path, resting = 0) {
+      const totals = resting ? english.messages["%@ 个活跃，共 %@ 个目标"].replace("%@", "0").replace("%@", resting) : "";
+      const label = [draft, path, totals].filter(Boolean).join(", ");
+      return waitForControl(
         "project with matching name and path",
-        (node) =>
-          node.includes('package="' + pkg + '"') &&
-          node.includes('="' + draft + ", " + path + '"') &&
-          node.includes('clickable="true"'),
+        appLabel(label, true),
         { stable: true },
       );
+    }
     async function checkExistingProjectFiles(path, file) {
       tap(await control("产物与目录", true));
       // The project heading need not be a standalone accessibility node.
@@ -2076,27 +2076,31 @@ async function pairFromCamera(exchange, lanAddress) {
       tap(await control("目标操作", true));
       tap(await waitForControl("edit saved goal", appLabel(english.messages["编辑目标"]), { stable: true }));
     }
-    const undoFile = english.messages["撤销移除 %@"].replace("%@", previewName);
+    const undoLabel = (name) => english.messages["撤销移除 %@"].replace("%@", name);
+    const undoFile = undoLabel(previewName);
     const attachmentDir = join(home, "attachments");
     const originalPath = join(attachmentDir, attachment.id);
     const originalBytes = readFileSync(originalPath);
-    async function failReplacement(saved, onFailure) {
-      tap(await appText(removeFile, true));
-      await appText(undoFile, true);
-      const replace = await attachDownload(replacementName, saveEdit);
+    async function failReplacement(saved, nextName, onFailure) {
+      const [file] = saved.goal.attachments;
+      const path = join(attachmentDir, file.id);
+      const bytes = readFileSync(path);
+      tap(await appText(removeLabel(file.name), true));
+      await appText(undoLabel(file.name), true);
+      const replace = await attachDownload(nextName, saveEdit);
       await withLimitedAttachmentStorage(async (dir) => {
         // The temporary mount covers the original directory during this edit.
-        writeFileSync(originalPath, originalBytes);
+        writeFileSync(path, bytes);
         await failUpload(dir, replace, saved.usage);
         const current = (await request("/state?project=" + createdID)).goals[0];
         assert.equal(current.id, saved.goal.id);
         assert.equal(current.title, saved.goal.title);
         assert.deepEqual(current.attachments, saved.goal.attachments);
-        assert.deepEqual(readFileSync(originalPath), originalBytes);
+        assert.deepEqual(readFileSync(path), bytes);
         console.log("Android replacement returned 507 without changing the saved title or the original attachment");
         await onFailure?.();
-        assert.deepEqual(readFileSync(originalPath), originalBytes);
-        assert.deepEqual(readdirSync(dir).sort(), [attachment.id, "reserve"].sort());
+        assert.deepEqual(readFileSync(path), bytes);
+        assert.deepEqual(readdirSync(dir).sort(), [file.id, "reserve"].sort());
       });
     }
 
@@ -2108,7 +2112,7 @@ async function pairFromCamera(exchange, lanAddress) {
     shell("input", "text", "kept");
     shell("input", "keyevent", "KEYCODE_TAB");
     const changedTitle = revised.title + "kept";
-    await failReplacement({ usage: beforeEdit, goal }, async () => {
+    await failReplacement({ usage: beforeEdit, goal }, replacementName, async () => {
       tap(await appText(removeLabel(replacementName), true));
       tap(await appText(undoFile, true));
       const keep = await waitForControl(
@@ -2134,7 +2138,7 @@ async function pairFromCamera(exchange, lanAddress) {
     // Retry an attachment-only edit from the still-open form, without repicking the file.
     await editSavedGoal();
     await saveWithFile(previewName, saveEdit);
-    await failReplacement(edited);
+    await failReplacement(edited, replacementName);
     await sleep(4500); // Leave time for a foreground sync with space available.
     const retryEdit = await waitForControl(
       "pending replacement ready for manual retry",
@@ -2158,17 +2162,71 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.equal(readFileSync(newPath, "utf8"), editedText);
     assert.deepEqual(readdirSync(attachmentDir).sort(), [...otherFiles, newFile.id].sort());
     assert.deepEqual(copies(), savedFiles);
-    await editSavedGoal();
-    const closeEdit = appLabel(english.messages["关闭"], true);
-    tap(await waitForControl(
-      "reopened editor with only the replacement",
+    async function openSavedReplacement() {
+      await editSavedGoal();
+      const closeEdit = appLabel(english.messages["关闭"], true);
+      return waitForControl(
+        "reopened editor with only the replacement",
+        (node, tree) =>
+          closeEdit(node) && controlEnabled(tree, removeLabel(replacementName), true) &&
+          !tree.includes(removeFile) && !tree.includes(undoLabel(replacementName)) &&
+          !tree.includes(undoFile) && !tree.includes(english.messages[storageFull]),
+        { stable: true },
+      );
+    }
+    await openSavedReplacement();
+    console.log("Android retried the replacement once after 507 and reopened the same goal with only the new file");
+
+    // Revoke before a retry. Keep the last saved file and the newly selected
+    // download distinct so a replay would change both the ID and the contents.
+    const revokedRefs = new Set();
+    async function revokeDraft(device, checkOffline) {
+      await backgroundApp();
+      await whileDisconnected(async () => {
+        await request("/mobile/revoke", { id: device.id });
+        resumeApp();
+        await checkOffline();
+      });
+      await checkRevokedPreview(device);
+      revokedRefs.add(device.pairingRef);
+      await removeRevokedComputer();
+    }
+    await failReplacement({ usage, goal: replaced }, previewName);
+    await revokeDraft(preview, () => waitForControl(
+      "offline editor with pending replacement, disabled save and no stale storage prompt",
       (node, tree) =>
-        closeEdit(node) && controlEnabled(tree, removeLabel(replacementName), true) &&
-        !tree.includes(removeFile) && !tree.includes(undoFile) && !tree.includes(english.messages[storageFull]),
+        node.includes('package="' + pkg + '"') && node.includes(offlineAccess) &&
+        tree.includes(english.messages["可继续编辑，草稿不会自动提交。"]) &&
+        controlEnabled(tree, english.messages["保存更改"], false) &&
+        controlEnabled(tree, undoLabel(replacementName), true) && controlEnabled(tree, removeFile, true) &&
+        !tree.includes(english.messages[storageFull]),
       { stable: true },
     ));
+    async function checkRetainedFile() {
+      assert.deepEqual(await savedDraft([], renamed, selected), { usage, goal: replaced });
+      assert.deepEqual(readdirSync(attachmentDir).sort(), [...otherFiles, newFile.id].sort());
+      assert.equal(readFileSync(newPath, "utf8"), editedText);
+      assert.deepEqual(copies(), savedFiles);
+    }
+    await checkRetainedFile();
+    console.log("Android retired the pending replacement on revocation after 507 and kept the saved attachment");
+
+    await scanInvitation(await showInvitation());
+    const { device: writer } = await waitForNewDevice(replacement);
+    assert.ok(!revokedRefs.has(writer.pairingRef));
+    tap(await control("展开项目列表", true));
+    await checkUnsharedProjects(writer);
+    tap(await projectRow(created, 1));
+    tap(await waitForControl(
+      "saved goal in the original project",
+      (node) => node.includes('package="' + pkg + '"') && node.includes('="' + changedTitle + ", ") &&
+        node.includes('clickable="true"'),
+      { stable: true },
+    ));
+    tap(await openSavedReplacement());
     tap(await control("返回列表", true));
-    console.log("Android retried the replacement once after 507 and reopened the same goal with only the new file");
+    await checkRetainedFile();
+    console.log("Android re-paired without grants and reopened the saved file with no pending replacement or extra upload");
     tap(await control("产物与目录", true));
     await appText(notes, true);
     back();
@@ -2207,39 +2265,20 @@ async function pairFromCamera(exchange, lanAddress) {
 
     await enterGoalDraft();
     await draftWorkspace(created);
-    await backgroundApp();
-    const remaining = await whileDisconnected(async () => {
-      await request("/mobile/revoke", { id: preview.id });
-      resumeApp();
-      await draftWorkspace(created, { notice: offlineAccess });
-    });
-    assert.deepEqual(remaining.devices.map((d) => d.id), [replacement.id]);
-    await waitForControl(
-      "revoked preview with no cached project or goal draft",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') &&
-        node.includes('="' + english.messages["访问已撤销，请移除此电脑并重新配对。"] + '"') &&
-        !tree.includes("draftgoal") &&
-        !tree.includes("draftprompt") &&
-        !tree.includes(english.messages["保存目标"]) &&
-        !tree.includes(created) &&
-        !tree.includes("one.manifest.toml") &&
-        !tree.includes(notes),
-    );
-    await checkSavedComputer(preview, address);
+    await revokeDraft(writer, () => draftWorkspace(created, { notice: offlineAccess }));
     assert.deepEqual(await request("/usage"), both, "Revocation changed the saved goal list");
     assert.equal(readFileSync(newPath, "utf8"), editedText);
     assert.ok(!existsSync(originalPath));
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
     // Leave the same-name debug pairing intact while the preview re-pairs.
-    await removeRevokedComputer();
-    const revokedRefs = new Set([preview.pairingRef]);
-    const outsideWorkspace = (tree) =>
-      !tree.includes(pairingPending) &&
-      !tree.includes(english.messages["展开项目列表"]) &&
-      !tree.includes(english.messages["产物与目录"]) &&
-      !tree.includes(draft);
+    function outsideWorkspace(tree) {
+      return ![
+        pairingPending, english.messages["展开项目列表"], english.messages["产物与目录"],
+        english.messages["保存目标"], english.messages["保存更改"], english.messages[storageFull],
+        draft, created, notes, "one.manifest.toml", initialDraft.title, initialDraft.prompt, previewName, replacementName,
+      ].some((value) => tree.includes(value));
+    }
     async function checkRevokedPreview(device) {
       await waitForControl(
         "revoked phone outside the workspace with no project controls",
@@ -4791,40 +4830,51 @@ createInterface({input:process.stdin}).on('line',line=>{
   );
   assert.ok(uploaded.every((a) => a.size === sample.size));
   console.log("Android replaced the brief with six 20 MiB attachments");
-  await request("/goals/edit", {
+  const review = {
     ...draft,
     id: first,
     title: "Review",
     execution: { cwd },
     minutes: 30,
     reminder: "check",
+  };
+  await request("/goals/edit", {
+    ...review,
     keepAttachments: [],
+    attachments: [{ name: "notes.md", mime: "text/markdown", data: noteMd.toString("base64") }],
   });
   assert.ok(uploaded.every((a) => !existsSync(join(home, "attachments", a.id))));
   const saved = (await request("/state?project=" + local)).goals[0];
-  assert.equal(saved.attachments.length, 0);
+  assert.equal(saved.attachments.length, 1);
+  const [reviewFile] = saved.attachments;
+  const reviewPath = join(home, "attachments", reviewFile.id);
+  assert.equal((await attachment(reviewFile, true)).sha256, sha256(noteMd));
   assert.equal(saved.title, "Review");
   assert.equal(saved.execution.cwd, cwd);
   assert.equal(saved.minutes, 30);
   assert.equal(saved.status, "resting");
   assert.equal(saved.session, "");
   assert.equal(saved.next, 0);
-  assert.equal(
-    (await phoneAPI(mobileState + "&since=" + changed.mobile.revision)).goals[0].attachments.length,
-    0,
+  assert.deepEqual(
+    (await phoneAPI(mobileState + "&since=" + changed.mobile.revision)).goals[0].attachments,
+    saved.attachments,
   );
   // The desktop has accepted the headers. Revoke while the paired Android
   // client is still sending the form and preserve the desktop's saved edit.
   const attachmentFiles = () => readdirSync(join(home, "attachments")).sort();
   const beforeRevoke = attachmentFiles();
-  const replacement = attachmentForm({ ...draft, id: first }, [
-    upload("new.txt", "text/plain", spec),
-  ]);
+  const replacement = attachmentForm(
+    { ...editDraft, removeAttachments: [reviewFile.id], keepAttachments: [] },
+    [upload(reviewFile.name, "text/markdown", spec)],
+  );
   const revokedUpload = await editDuringUpload(replacement, () => request("/mobile/revoke", { id: deviceID }));
   assert.equal(revokedUpload.status, 401);
   assert.deepEqual((await request(mobileState)).goals[0], saved);
   assert.deepEqual(attachmentFiles(), beforeRevoke);
+  assert.deepEqual(readFileSync(reviewPath), noteMd);
+  assert.equal(await attachment(reviewFile, true), null);
   assert.equal((await androidRequest("/state")).status, 401);
+  console.log("Android same-name replacement returned 401 during revocation, preserving the original and blocking download");
   await restartWithBusyPort(() => request("/mobile/stop", {}));
   assert.equal((await request("/mobile")).retrying, false);
   // The next startup must respect the user's decision even with the port free.
@@ -4832,6 +4882,12 @@ createInterface({input:process.stdin}).on('line',line=>{
   await boot();
   assert.equal((await request("/mobile")).running, false);
   await assert.rejects(androidRequest("/state"));
+  assert.deepEqual((await request(mobileState)).goals[0].attachments, saved.attachments);
+  assert.deepEqual(readFileSync(reviewPath), noteMd);
+  await request("/goals/edit", { ...review, removeAttachments: [reviewFile.id] });
+  assert.ok(!existsSync(reviewPath));
+  assert.deepEqual((await request(mobileState)).goals[0].attachments, []);
+  console.log("Desktop retained the attachment across restart until explicit removal");
   passed(
     "Save a phone draft in a subfolder and edit it on desktop without starting the agent or timer",
   );

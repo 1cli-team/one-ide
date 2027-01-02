@@ -307,11 +307,6 @@ export function SessionControls({
 						<small>{tr("使用 Agent 默认配置")}</small>
 					))}
 			</div>
-			{config.accessIssue && (
-				<small role="status">
-					{config.accessIssue} {tr("可继续编辑，草稿不会自动提交。")}
-				</small>
-			)}
 			{config.enabled && config.preview && (
 				<small>{tr("需建立空会话读取配置，不会发送提示词。")}</small>
 			)}

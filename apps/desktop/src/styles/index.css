@@ -3521,7 +3521,7 @@ footer {
 	.goalFields .mentionEditor[data-multiline="true"] {
 		min-height: calc(3 * var(--type-callout-line));
 	}
-	.goalForm > .problem {
+	.goalForm > :is(.problem, [role="status"]) {
 		flex: none;
 		max-height: 20dvh;
 		overflow: auto;

@@ -719,6 +719,24 @@ async function pairFromCamera(exchange, lanAddress) {
     await request("/mobile/stop", {});
     const [cert, key] = smokeIdentity();
     const calls = [];
+    const scan = appLabel(english.messages["扫码连接电脑"], true);
+    function unpairedScreen(expired) {
+      return waitForControl(
+        expired ? "rejected receipt with Scan enabled" : "fresh pairing screen without a saved connection",
+        (node, tree) =>
+          scan(node) &&
+          controlEnabled(tree, english.messages["粘贴配对信息"], true) &&
+          tree.includes(english.messages[invalidInvitation]) === expired &&
+          !tree.includes(provisionalID) &&
+          !tree.includes(lanAddress) &&
+          !tree.includes(pairingPending) &&
+          !tree.includes(english.messages["重试连接"]) &&
+          !tree.includes(english.messages["已配对的电脑"]) &&
+          !tree.includes(english.messages["访问已撤销，请移除此电脑并重新配对。"]) &&
+          !tree.includes(english.messages["无法访问保存的连接，请重新配对。"]),
+        { stable: true },
+      );
+    }
     let outcome = "drop-reply";
     const peer = httpsServer({
       cert: new X509Certificate(Buffer.from(cert, "base64")).toString(),
@@ -727,7 +745,8 @@ async function pairFromCamera(exchange, lanAddress) {
       minVersion: "TLSv1.3",
     }, (req, res) => {
       req.once("end", () => {
-        calls.push(req.method + " " + req.url);
+        const pairing = req.url === "/pair" || req.url === "/pair/confirm";
+        calls.push(pairing ? req.method + " " + req.url : "unexpected request");
         if (outcome !== "drop-reply" && req.url === "/pair") {
           res.writeHead(202, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ token: randomBytes(32).toString("hex"), pairingRef: provisionalID }));
@@ -756,19 +775,25 @@ async function pairFromCamera(exchange, lanAddress) {
 
       outcome = "reject-confirmation";
       await scanInvitation(await showInvitation(expiredImage));
-      const scan = appLabel(english.messages["扫码连接电脑"], true);
-      await waitForControl(
-        "expired receipt with Scan enabled and no provisional ID",
-        (node, tree) =>
-          scan(node) &&
-          tree.includes(english.messages[invalidInvitation]) &&
-          !tree.includes(provisionalID) &&
-          !tree.includes(pairingPending) &&
-          !tree.includes(english.messages["访问已撤销，请移除此电脑并重新配对。"]),
-        { stable: true },
-      );
+      await unpairedScreen(true);
       assert.deepEqual(calls, ["POST /pair", ...handshake, ...handshake]);
       console.log("Android handled confirmation 401 with a fresh-code prompt, no provisional ID and no automatic retry");
+
+      // Keep the peer listening through the restart so a replay or workspace request is observable.
+      const before = shell("pidof", pkg);
+      await withPhoneOffline(async () => {
+        shell("am", "force-stop", pkg);
+        start();
+        await unpairedScreen(false);
+        assert.notEqual(shell("pidof", pkg), before, "Expected a new preview process");
+        assert.equal(shell("settings", "get", "global", "airplane_mode_on"), "1");
+        console.log("Android cold-started offline after confirmation 401 with Scan and Paste enabled and no saved computer");
+      });
+      assert.equal(shell("settings", "get", "global", "airplane_mode_on"), "0");
+      await sleep(4500); // Allow a full foreground sync interval after connectivity returns.
+      await unpairedScreen(false);
+      assert.deepEqual(calls, ["POST /pair", ...handshake, ...handshake]);
+      console.log("Android stayed unpaired after reconnect without replaying the receipt or requesting a workspace");
     } finally {
       const closed = once(peer, "close");
       peer.close();
@@ -902,20 +927,25 @@ async function pairFromCamera(exchange, lanAddress) {
     );
   }
   // Isolate only the disposable emulator and the runner's temporary adapter.
-  async function whileDisconnected(check) {
+  async function withPhoneOffline(check) {
     shell("cmd", "connectivity", "airplane-mode", "enable");
     updatePhoneAddress("del");
     try {
+      await check();
+    } finally {
+      updatePhoneAddress("add");
+      shell("cmd", "connectivity", "airplane-mode", "disable");
+    }
+  }
+  async function whileDisconnected(check) {
+    await withPhoneOffline(async () => {
       await assert.rejects(request("/mobile/invite", {}));
       const offline = await request("/mobile");
       assert.equal(offline.address, lanAddress);
       assert.ok(!offline.hosts.includes(phoneHost) && !offline.adapters[phoneHost]);
       assert.ok(offline.retrying && !offline.running && !offline.inviting);
       await check();
-    } finally {
-      updatePhoneAddress("add");
-      shell("cmd", "connectivity", "airplane-mode", "disable");
-    }
+    });
     const online = await waitFor((s) => s.running, "/mobile");
     assert.equal(online.address, lanAddress);
     assert.deepEqual(online.adapters[phoneHost], ["one-phone"]);
@@ -3204,7 +3234,8 @@ try {
       // Report storage pressure without printing request data, paths or credentials.
       const { bavail, bsize } = statfsSync(home);
       const free = Math.floor(bavail * bsize / 1024 / 1024);
-      const failure = result.data.includes("无法保存附件") ? "storage error" : "upload failure";
+      const failure = result.status === 507 ? "desktop storage full"
+        : result.data.includes("无法保存附件") ? "storage error" : "upload failure";
       throw Error(`Android ${failure} (HTTP ${result.status}, ${free} MiB available on desktop)`);
     }
     assert.equal(result.status, 200);
@@ -4386,6 +4417,32 @@ createInterface({input:process.stdin}).on('line',line=>{
   assert.equal(savedWithAtt.attachments.length, 1);
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
+  const replaceBrief = { ...draft, id: first, execution: { cwd: remoteCwd }, keepAttachments: [] };
+  if (camera) {
+    // Limit only this disposable Linux runner's upload directory. Keep the
+    // saved brief available while the second of two replacements runs out of space.
+    const dir = join(home, "attachments");
+    const brief = readFileSync(briefPath);
+    const options = "size=64k,mode=0700,nodev,nosuid,noexec,uid=" + process.getuid();
+    execFileSync("sudo", ["-n", "mount", "-t", "tmpfs", "-o", options, "tmpfs", dir]);
+    try {
+      writeFileSync(briefPath, brief);
+      const smallFiles = ["first.txt", "second.txt"].map((name) =>
+        upload(name, "text/plain", Buffer.alloc(32 * 1024, "x")),
+      );
+      const failed = await androidRequest("/goals/edit", attachmentForm(replaceBrief, smallFiles));
+      assert.equal(failed.status, 507);
+      assert.equal(JSON.parse(failed.data).error, "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。");
+      assert.deepEqual(readdirSync(dir), [savedWithAtt.attachments[0].id]);
+      assert.deepEqual(readFileSync(briefPath), brief);
+      const unchanged = (await request(mobileState)).goals[0];
+      assert.equal(unchanged.title, savedWithAtt.title);
+      assert.deepEqual(unchanged.attachments, savedWithAtt.attachments);
+      console.log("Android received 507 on the second attachment, kept the original brief and left no staged files");
+    } finally {
+      execFileSync("sudo", ["-n", "umount", dir]);
+    }
+  }
   // Replace the legacy JSON attachment with a full set on the phone. The
   // original base64 request exceeded the service limit at six 20 MiB files.
   const sample = new File([Buffer.alloc(20 * 1024 * 1024, "design")], "sample.bin");
@@ -4394,13 +4451,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     mime: "application/octet-stream",
     file: sample,
   }));
-  await phoneAPI(
-    "/goals/edit",
-    attachmentForm(
-      { ...draft, id: first, execution: { cwd: remoteCwd }, keepAttachments: [] },
-      files,
-    ),
-  );
+  await phoneAPI("/goals/edit", attachmentForm(replaceBrief, files));
   assert.ok(!existsSync(briefPath));
   const uploaded = (await request("/state?project=" + local)).goals[0].attachments;
   assert.deepEqual(
@@ -4408,6 +4459,7 @@ createInterface({input:process.stdin}).on('line',line=>{
     files.map((f) => f.name),
   );
   assert.ok(uploaded.every((a) => a.size === sample.size));
+  console.log("Android replaced the brief with six 20 MiB attachments");
   await request("/goals/edit", {
     ...draft,
     id: first,

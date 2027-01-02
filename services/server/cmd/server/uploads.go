@@ -47,7 +47,18 @@ func (req *requestInput) cleanup() {
 	}
 }
 
-var errAttachmentStorage = errors.New("无法保存附件，请检查电脑的可用空间和目录权限")
+var (
+	errAttachmentFull    = errors.New("电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。")
+	errAttachmentStorage = errors.New("无法保存附件，请检查电脑的可用空间和目录权限")
+)
+
+// Return an actionable error without exposing a local path to the phone.
+func attachmentStorageError(err error) error {
+	if storageFull(err) {
+		return errAttachmentFull
+	}
+	return errAttachmentStorage
+}
 
 func acceptsUploads(r *http.Request) bool {
 	return r.Method == "POST" && (r.URL.Path == "/comments" || r.URL.Path == "/goals" || r.URL.Path == "/goals/edit")
@@ -143,11 +154,11 @@ func stageFile(dir string, src io.Reader) (stagedFile, error) {
 	}
 	detected := http.DetectContentType(head)
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return stagedFile{}, errAttachmentStorage
+		return stagedFile{}, attachmentStorageError(err)
 	}
 	dst, err := os.CreateTemp(dir, ".upload-*")
 	if err != nil {
-		return stagedFile{}, errAttachmentStorage
+		return stagedFile{}, attachmentStorageError(err)
 	}
 	size, err := io.Copy(dst, reader)
 	closeErr := dst.Close()
@@ -159,7 +170,7 @@ func stageFile(dir string, src io.Reader) (stagedFile, error) {
 		}
 		var pathErr *os.PathError
 		if closeErr != nil || errors.As(err, &pathErr) {
-			return stagedFile{}, errAttachmentStorage
+			return stagedFile{}, attachmentStorageError(errors.Join(err, closeErr))
 		}
 		return stagedFile{}, errors.New("文件数据无效，请重新选择")
 	}
@@ -190,7 +201,7 @@ func (item fileUpload) save(dir string) (attachment, error) {
 	id := rand.Text() + ext
 	if err := os.Rename(file.path, filepath.Join(dir, id)); err != nil {
 		_ = os.Remove(file.path)
-		return attachment{}, errAttachmentStorage
+		return attachment{}, attachmentStorageError(err)
 	}
 	file.path = ""
 	if name == "" {

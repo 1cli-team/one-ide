@@ -625,7 +625,11 @@ func (a *app) route(w http.ResponseWriter, r *http.Request, phone *mobileAccess)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
-		w.WriteHeader(400)
+		status := http.StatusBadRequest
+		if errors.Is(err, errAttachmentFull) {
+			status = http.StatusInsufficientStorage
+		}
+		w.WriteHeader(status)
 		data = object{"error": err.Error()}
 	}
 	_ = json.NewEncoder(w).Encode(data)

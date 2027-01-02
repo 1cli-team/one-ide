@@ -1435,6 +1435,7 @@ private struct CommentComposer: View {
   private func context(current: OKRTarget?, changed: Bool) -> some View {
     let compact = verticalSize == .compact
     let compareInSheet = changed && (typeSize.isAccessibilitySize || compact)
+    let largeSummary = typeSize.isAccessibilitySize && okrTarget?.kind == "summary"
     let previous = (current ?? detachedDraft)?.pointsToPreviousSummary(in: goal.okr) == true
     let comparison = current.map {
       previous ? $0.commentCitation(in: goal.okr) : tr("现值 %@", $0.citation(in: goal.okr))
@@ -1449,20 +1450,30 @@ private struct CommentComposer: View {
       if let source = replySource {
         let cancelSize = okrTarget == nil ? 32 : Deernova.hitMin
         HStack(spacing: Deernova.space2) {
-          if compareInSheet {
+          if compareInSheet || largeSummary {
+            let action = current == nil ? tr("此项已清空，请取消引用") : viewValue
             Button {
               readingCitation = true
             } label: {
               HStack(spacing: Deernova.space2) {
-                Text(current == nil ? tr("此项已清空，请取消引用") : viewValue)
-                  .lineLimit(2).multilineTextAlignment(.leading)
+                // A one-line middle truncation can leave just “上次…已达标”.
+                if compareInSheet {
+                  Text(action)
+                } else if previous, let target = okrTarget {
+                  Text(tr("上次摘要") + " · " + target.label)
+                } else {
+                  Text(source).lineLimit(2)
+                }
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                   .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
               }
+              .multilineTextAlignment(.leading)
+              .fixedSize(horizontal: false, vertical: true)
               .frame(maxWidth: .infinity, minHeight: Deernova.hitMin, alignment: .leading)
               .contentShape(.rect)
             }
             .font(.caption).foregroundStyle(.ink).buttonStyle(.plain)
+            .accessibilityLabel(compareInSheet ? action : source)
             .accessibilityHint(tr("展开全文"))
           } else if okrTarget != nil {
             citationPreview(source)

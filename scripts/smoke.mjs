@@ -69,7 +69,8 @@ const desktopEnv = {
 };
 let service, server, url, token, db, android;
 
-const storageFull = "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。";
+const storageFullResponse = "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。";
+const storageFull = "上次保存时电脑空间不足。已保留所选附件，请确认空间足够后再保存。";
 // Only the disposable installation job mounts an image. Operate exclusively
 // on the new file-backed virtual disk (BusType 15) and its new partition.
 async function withWindowsUploadLimit(dir, check) {
@@ -2135,20 +2136,39 @@ async function pairFromCamera(exchange, lanAddress) {
     assert.deepEqual(copies(), savedFiles);
     console.log("Android undid removal after 507 and saved the edited title with the same goal and attachment IDs");
 
-    // Retry an attachment-only edit from the still-open form, without repicking the file.
+    function offlineReplacement(savedName, pendingName) {
+      return waitForControl(
+        "offline editor with pending replacement, disabled save and no stale storage prompt",
+        (node, tree) =>
+          node.includes('package="' + pkg + '"') && node.includes(offlineAccess) &&
+          tree.includes(english.messages["可继续编辑，草稿不会自动提交。"]) &&
+          controlEnabled(tree, english.messages["保存更改"], false) &&
+          controlEnabled(tree, undoLabel(savedName), true) && controlEnabled(tree, removeLabel(pendingName), true) &&
+          !tree.includes(english.messages[storageFull]),
+        { stable: true },
+      );
+    }
+    // Retry the open edit after reconnecting, without repicking the file.
     await editSavedGoal();
     await saveWithFile(previewName, saveEdit);
     await failReplacement(edited, replacementName);
-    await sleep(4500); // Leave time for a foreground sync with space available.
+    const pairedBefore = (await request("/mobile")).devices;
+    const restored = await whileDisconnected(() => offlineReplacement(previewName, replacementName));
+    assert.deepEqual(restored.devices, pairedBefore);
+    assert.ok(restored.devices.some((d) => d.id === preview.id && d.pairingRef === preview.pairingRef));
+    await control(storageFull);
+    await sleep(4500); // Allow another foreground sync before tapping Save.
     const retryEdit = await waitForControl(
       "pending replacement ready for manual retry",
       (node, tree) =>
-        saveEdit(node) && controlEnabled(tree, undoFile, true) &&
+        saveEdit(node) && tree.includes(english.messages[storageFull]) &&
+        !tree.includes(offlineAccess) && !tree.includes(checkingAccess) && controlEnabled(tree, undoFile, true) &&
         controlEnabled(tree, removeLabel(replacementName), true) && tree.includes(changedTitle),
       { stable: true },
     );
-    assert.deepEqual(await savedDraft([], renamed, selected), edited, "Freeing space submitted the replacement");
+    assert.deepEqual(await savedDraft([], renamed, selected), edited, "Reconnecting submitted the replacement");
     assert.deepEqual(readFileSync(originalPath), originalBytes);
+    console.log("Android reconnected with the same pairing and both attachment selections after 507 without submitting the edit");
     const otherFiles = readdirSync(attachmentDir).filter((name) => name !== attachment.id);
     tap(retryEdit);
     await control("返回列表", true);
@@ -2192,16 +2212,7 @@ async function pairFromCamera(exchange, lanAddress) {
       await removeRevokedComputer();
     }
     await failReplacement({ usage, goal: replaced }, previewName);
-    await revokeDraft(preview, () => waitForControl(
-      "offline editor with pending replacement, disabled save and no stale storage prompt",
-      (node, tree) =>
-        node.includes('package="' + pkg + '"') && node.includes(offlineAccess) &&
-        tree.includes(english.messages["可继续编辑，草稿不会自动提交。"]) &&
-        controlEnabled(tree, english.messages["保存更改"], false) &&
-        controlEnabled(tree, undoLabel(replacementName), true) && controlEnabled(tree, removeFile, true) &&
-        !tree.includes(english.messages[storageFull]),
-      { stable: true },
-    ));
+    await revokeDraft(preview, () => offlineReplacement(replacementName, previewName));
     async function checkRetainedFile() {
       assert.deepEqual(await savedDraft([], renamed, selected), { usage, goal: replaced });
       assert.deepEqual(readdirSync(attachmentDir).sort(), [...otherFiles, newFile.id].sort());
@@ -4774,7 +4785,7 @@ createInterface({input:process.stdin}).on('line',line=>{
       );
       const failed = await androidRequest("/goals/edit", attachmentForm(replaceBrief, smallFiles));
       assert.equal(failed.status, 507);
-      assert.equal(JSON.parse(failed.data).error, storageFull);
+      assert.equal(JSON.parse(failed.data).error, storageFullResponse);
       assert.deepEqual(readdirSync(dir), [savedWithAtt.attachments[0].id]);
       assert.deepEqual(readFileSync(briefPath), brief);
       const unchanged = (await request(mobileState)).goals[0];
@@ -4783,9 +4794,16 @@ createInterface({input:process.stdin}).on('line',line=>{
       console.log("Android received 507 on the second attachment, kept the original brief and left no staged files");
     });
     assert.deepEqual(readFileSync(briefPath), brief);
-    assert.equal((await attachment(savedWithAtt.attachments[0], true)).sha256, briefHash);
     if (showDesktop) console.log("Windows restored the original attachment directory after the 64 MiB NTFS volume filled");
   }
+  await request("/mobile/stop", {});
+  await assert.rejects(androidRequest(mobileState), /Desktop offline/);
+  await request("/mobile/start", { path: address });
+  const resumedBrief = await phoneAPI(mobileState);
+  assert.equal(resumedBrief.mobile.pairingRef, savedRef);
+  assert.deepEqual(resumedBrief.goals[0].attachments, savedWithAtt.attachments);
+  assert.equal((await attachment(savedWithAtt.attachments[0], true)).sha256, briefHash);
+  console.log("Android restored the same pairing and downloaded the unchanged brief after the listener restarted");
   // The phone replaces the brief while the desktop adds a file with the same name.
   const phoneBrief = attachmentForm(replaceBrief, [upload("brief.txt", "text/plain", "phone")]);
   let desktopBrief;

@@ -21,6 +21,7 @@
     "无法读取附件文件": "Couldn’t read the attached file.",
     "无法保存附件，请检查电脑的可用空间和目录权限": "Couldn’t save the attachment. Check free space and folder permissions on the computer.",
     "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。": "Couldn’t save the attachment. Free up space on your computer and try again.",
+    "上次保存时电脑空间不足。已保留所选附件，请确认空间足够后再保存。": "The computer ran out of space on the last save. Your files are still selected. Check available space and save again.",
     "附件": "Attachments",
     "添加文件": "Attach files",
     "选择照片": "Choose photos",

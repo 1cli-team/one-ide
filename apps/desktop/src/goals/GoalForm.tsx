@@ -91,6 +91,9 @@ export function GoalForm({
 	});
 
 	const storageFull = save.error instanceof ApiError && save.error.status === 507;
+	const saveProblem = storageFull
+		? !config.accessIssue && tr("上次保存时电脑空间不足。已保留所选附件，请确认空间足够后再保存。")
+		: save.error;
 	function removeDraft(id: string) {
 		attachments.remove(id);
 		if (attachments.drafts.length === 1 && storageFull) save.reset();
@@ -329,9 +332,7 @@ export function GoalForm({
 					{config.accessIssue} {tr("可继续编辑，草稿不会自动提交。")}
 				</small>
 			)}
-			<Problem
-				error={attachments.error || (config.accessIssue && storageFull ? null : save.error)}
-			/>
+			<Problem error={attachments.error || saveProblem} />
 			<footer>
 				<Button
 					className={goal || !installed ? "primary" : "secondary"}

@@ -387,8 +387,8 @@ export function OkrBoard({
 									<div className="okrResultBody">
 										<p className="okrDescription">
 											<span>{r.description}</span>
-											{repeated && <span className="okrResultKey">{r.key}</span>}
 											<span className="okrStatus">{tr(statuses[r.status])}</span>
+											{repeated && <span className="okrResultKey">{r.key}</span>}
 										</p>
 										{r.progress && <p className="okrProgress">{r.progress}</p>}
 										{r.target && (

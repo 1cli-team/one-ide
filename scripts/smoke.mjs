@@ -16,6 +16,8 @@ import {
   readdirSync,
   renameSync,
   statfsSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
   existsSync,
   rmSync,
@@ -68,14 +70,66 @@ const desktopEnv = {
 let service, server, url, token, db, android;
 
 const storageFull = "电脑存储空间不足，无法保存附件。请在电脑上释放空间后重试。";
+// Only the disposable installation job mounts an image. Operate exclusively
+// on the new file-backed virtual disk (BusType 15) and its new partition.
+async function withWindowsUploadLimit(dir, check) {
+  assert.ok(showDesktop && process.env.GITHUB_ACTIONS === "true");
+  const image = join(work, "uploads.vhdx");
+  const script = join(work, "create-vhd.txt");
+  assert.ok(!existsSync(image) && !/["\r\n]/.test(image));
+  writeFileSync(script, `create vdisk file="${image}" maximum=64 type=expandable\r\n`, { flag: "wx" });
+  execFileSync("diskpart.exe", ["/s", script]);
+  const volume = (command) => execFileSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-Command",
+    "$ErrorActionPreference = 'Stop'; $image = Join-Path $PWD 'uploads.vhdx'; " + command,
+  ], { cwd: work, encoding: "utf8" }).trim();
+  try {
+    const letter = volume(`
+      $mounted = Mount-DiskImage -ImagePath $image -NoDriveLetter -PassThru
+      if (!$mounted.Attached -or $mounted.ImagePath -ne $image -or !$mounted.Number) { throw 'Missing smoke VHD' }
+      $disk = Get-Disk -Number $mounted.Number
+      if ($disk.IsBoot -or $disk.IsSystem -or $disk.Size -ne 64MB -or
+          $disk.CimInstanceProperties['BusType'].Value -ne 15 -or $disk.PartitionStyle -ne 'RAW') {
+        throw 'Expected the new empty file-backed smoke disk'
+      }
+      $part = $disk | Initialize-Disk -PartitionStyle MBR -PassThru | New-Partition -UseMaximumSize -AssignDriveLetter
+      $part | Format-Volume -FileSystem NTFS -Confirm:$false | Out-Null
+      $part.DriveLetter
+    `);
+    assert.match(letter, /^[A-Z]$/);
+    const root = letter + ":\\";
+    const { blocks, bavail, bsize } = statfsSync(root);
+    assert.ok(blocks * bsize <= 64 * 1024 * 1024 && bavail <= blocks && bavail * bsize > 1024 * 1024);
+    const limited = join(root, "attachments");
+    mkdirSync(limited);
+    // Leave room for one complete replacement and part of the second.
+    writeFileSync(join(root, "reserve"), Buffer.alloc(bavail * bsize - 384 * 1024, 1), { flag: "wx" });
+    const backup = join(work, "original-attachments");
+    renameSync(dir, backup);
+    try {
+      symlinkSync(limited, dir, "junction");
+      try {
+        await check(dir, 256 * 1024);
+      } finally {
+        unlinkSync(dir);
+      }
+    } finally {
+      renameSync(backup, dir);
+    }
+  } finally {
+    volume("if ((Get-DiskImage -ImagePath $image).Attached) { Dismount-DiskImage -ImagePath $image }");
+  }
+}
+
 async function withLimitedAttachmentStorage(check) {
-  assert.ok(camera, "Attachment limit requires the hosted Android runner");
   const dir = join(home, "attachments");
+  if (showDesktop) return withWindowsUploadLimit(dir, check);
+  assert.ok(camera, "Attachment limit requires the hosted Android runner");
   mkdirSync(dir, { recursive: true });
   const options = "size=64k,mode=0700,nodev,nosuid,noexec,uid=" + process.getuid();
   execFileSync("sudo", ["-n", "mount", "-t", "tmpfs", "-o", options, "tmpfs", dir]);
   try {
-    await check(dir);
+    await check(dir, 32 * 1024);
   } finally {
     execFileSync("sudo", ["-n", "umount", dir]);
   }
@@ -4547,14 +4601,15 @@ createInterface({input:process.stdin}).on('line',line=>{
   const briefPath = join(home, "attachments", savedWithAtt.attachments[0].id);
   assert.ok(existsSync(briefPath));
   const replaceBrief = { ...draft, id: first, execution: { cwd: remoteCwd }, keepAttachments: [] };
-  if (camera) {
-    // Limit only this disposable Linux runner's upload directory. Keep the
-    // saved brief available while the second of two replacements runs out of space.
+  if (camera || showDesktop) {
+    // Keep the saved brief available while replacing it on a small volume.
     const brief = readFileSync(briefPath);
-    await withLimitedAttachmentStorage(async (dir) => {
+    await withLimitedAttachmentStorage(async (dir, bytes) => {
       writeFileSync(briefPath, brief);
+      const { bavail, bsize } = statfsSync(realpathSync(dir));
+      assert.ok(bavail * bsize >= bytes && bavail * bsize < 2 * bytes);
       const smallFiles = ["first.txt", "second.txt"].map((name) =>
-        upload(name, "text/plain", Buffer.alloc(32 * 1024, "x")),
+        upload(name, "text/plain", Buffer.alloc(bytes, "x")),
       );
       const failed = await androidRequest("/goals/edit", attachmentForm(replaceBrief, smallFiles));
       assert.equal(failed.status, 507);
@@ -4566,6 +4621,8 @@ createInterface({input:process.stdin}).on('line',line=>{
       assert.deepEqual(unchanged.attachments, savedWithAtt.attachments);
       console.log("Android received 507 on the second attachment, kept the original brief and left no staged files");
     });
+    assert.deepEqual(readFileSync(briefPath), brief);
+    if (showDesktop) console.log("Windows restored the original attachment directory after the 64 MiB NTFS volume filled");
   }
   // Replace the legacy JSON attachment with a full set on the phone. The
   // original base64 request exceeded the service limit at six 20 MiB files.

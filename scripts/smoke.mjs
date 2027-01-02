@@ -578,6 +578,9 @@ async function pairFromCamera(exchange, lanAddress) {
       await sleep(500);
     }
     // Report only known UI labels, never the hierarchy or a pairing frame.
+    const pickerControls = tree.matchAll(/resource-id="com\.(?:google\.)?android\.documentsui:id\/(\w+)"/g);
+    const pickerIDs = new Set(Array.from(pickerControls, (match) => match[1]));
+    if (pickerIDs.size) console.log("Android file picker controls:", ...pickerIDs);
     const visible = Object.values(english.messages).filter((text) =>
       tree.includes('="' + text + '"'),
     );
@@ -1938,16 +1941,26 @@ async function pairFromCamera(exchange, lanAddress) {
       ));
       file = await waitForControl("original file in Downloads", downloaded, { stable: true });
     }
-    tap(file);
-    console.log("Android tapped the original download in the system file picker");
+    // Explicitly enter multi-select mode instead of relying on the tap
+    // behavior of the current DocumentsUI layout.
+    shell("input", "swipe", ...file, ...file, "800");
     const removeFile = english.messages["移除 %@"].replace("%@", previewName);
     const confirmFile = await waitForControl(
       "file picker selection",
-      (node) => documents.test(node) && /(?:text|content-desc)="(?:select|open|done)"/i.test(node) &&
-        node.includes('enabled="true"') && node.includes('clickable="true"'),
-      { stable: true, stopWhen: (tree) => tree.includes('package="' + pkg + '"') && !documents.test(tree) },
+      (node) =>
+        documents.test(node) &&
+        node.includes('enabled="true"') &&
+        (node.includes(':id/action_menu_select"') ||
+          /(?:text|content-desc)="(?:select|open|done)"/i.test(node)),
+      {
+        stable: true,
+        stopWhen: (tree) => tree.includes('package="' + pkg + '"') && !documents.test(tree),
+      },
     );
-    if (confirmFile) tap(confirmFile);
+    if (confirmFile) {
+      tap(confirmFile);
+      console.log("Android confirmed the document selection in the system picker");
+    }
     const saveGoal = appLabel(english.messages["保存目标"], true);
     const saveWithFile = () => waitForControl(
       "enabled Save with the original attachment",

@@ -1841,17 +1841,18 @@ async function pairFromCamera(exchange, lanAddress) {
 
     // An open project has its own workspace picker. Creating a folder in it
     // must not also submit the filled-in goal behind the picker.
-    async function enterGoalDraft() {
+    const initialDraft = { title: "draftgoal", prompt: "draftprompt" };
+    async function enterGoalDraft({ title, prompt } = initialDraft) {
       tap(await control("新建目标", true));
       tap(await waitForControl("goal name", textInput, { stable: true }));
-      shell("input", "text", "draftgoal");
+      shell("input", "text", title);
       shell("input", "keyevent", "KEYCODE_TAB");
-      shell("input", "text", "draftprompt");
+      shell("input", "text", prompt);
       // Leave the editor before tapping the workspace on a resized WebView.
       shell("input", "keyevent", "KEYCODE_TAB");
     }
     const workspaceLabel = (path) => english.messages["工作区 %@"].replace("%@", path);
-    const draftWorkspace = (path, { notice, title = "draftgoal", prompt = "draftprompt" } = {}) =>
+    const draftWorkspace = (path, { notice, title = initialDraft.title, prompt = initialDraft.prompt } = {}) =>
       waitForControl(
         notice || "workspace with unsaved goal and prompt",
         (node, tree) =>
@@ -1916,94 +1917,136 @@ async function pairFromCamera(exchange, lanAddress) {
     await draftWorkspace(selected, revised);
     assert.deepEqual(await request("/usage"), [], "Resume submitted the draft");
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
-    // Pick the original download once. A retry must reuse the selected document.
-    tap(await control("添加文件", true));
-    // DocumentsUI can group the filename and metadata in one accessible row.
-    // This name is unique in the disposable Downloads folder. Check the exact
-    // name again on the app's attachment chip before attempting to save.
-    const downloaded = (node) => documents.test(node) && node.includes(previewName);
-    const pickerOpened = Date.now();
-    let file = await waitForControl("original download", downloaded, {
-      stable: true,
-      stopWhen: (tree) =>
-        Date.now() - pickerOpened > 5000 && documents.test(tree) && !tree.includes(previewName),
-    });
-    if (!file) {
-      // Recents may omit text documents. Use the Downloads root in that case.
-      tap(await waitForControl(
-        "file picker navigation",
-        (node) => documents.test(node) && /content-desc="(?:show roots|(?:show|open) navigation drawer)"/i.test(node),
-      ));
-      tap(await waitForControl(
-        "Downloads root",
-        (node) => documents.test(node) && node.includes('text="Downloads"'),
-        { stable: true },
-      ));
-      file = await waitForControl("original file in Downloads", downloaded, { stable: true });
-    }
-    // Explicitly enter multi-select mode instead of relying on the tap
-    // behavior of the current DocumentsUI layout.
-    shell("input", "swipe", ...file, ...file, "800");
     const removeFile = english.messages["移除 %@"].replace("%@", previewName);
-    const confirmFile = await waitForControl(
-      "file picker selection",
-      (node) =>
-        documents.test(node) &&
-        node.includes('enabled="true"') &&
-        (node.includes(':id/action_menu_select"') ||
-          /(?:text|content-desc)="(?:select|open|done)"/i.test(node)),
-      {
-        stable: true,
-        stopWhen: (tree) => tree.includes('package="' + pkg + '"') && !documents.test(tree),
-      },
-    );
-    if (confirmFile) {
-      tap(confirmFile);
-      console.log("Android confirmed the document selection in the system picker");
-    }
     const saveGoal = appLabel(english.messages["保存目标"], true);
     const saveWithFile = () => waitForControl(
       "enabled Save with the original attachment",
       (node, tree) => saveGoal(node) && controlEnabled(tree, removeFile, true),
       { stable: true },
     );
-    const firstSave = await saveWithFile();
-    console.log("Android confirmed the original filename in the goal draft");
-    await withLimitedAttachmentStorage(async (dir) => {
+    async function attachDownload() {
+      tap(await control("添加文件", true));
+      // DocumentsUI can group the filename and metadata in one accessible row.
+      // This name is unique in the disposable Downloads folder. Check the exact
+      // name again on the app's attachment chip before attempting to save.
+      const downloaded = (node) => documents.test(node) && node.includes(previewName);
+      const pickerOpened = Date.now();
+      let file = await waitForControl("original download", downloaded, {
+        stable: true,
+        stopWhen: (tree) =>
+          Date.now() - pickerOpened > 5000 && documents.test(tree) && !tree.includes(previewName),
+      });
+      if (!file) {
+        // Recents may omit text documents. Use the Downloads root in that case.
+        tap(await waitForControl(
+          "file picker navigation",
+          (node) => documents.test(node) && /content-desc="(?:show roots|(?:show|open) navigation drawer)"/i.test(node),
+        ));
+        tap(await waitForControl(
+          "Downloads root",
+          (node) => documents.test(node) && node.includes('text="Downloads"'),
+          { stable: true },
+        ));
+        file = await waitForControl("original file in Downloads", downloaded, { stable: true });
+      }
+      // Explicitly enter multi-select mode instead of relying on the tap
+      // behavior of the current DocumentsUI layout.
+      shell("input", "swipe", ...file, ...file, "800");
+      const confirmFile = await waitForControl(
+        "file picker selection",
+        (node) =>
+          documents.test(node) &&
+          node.includes('enabled="true"') &&
+          (node.includes(':id/action_menu_select"') ||
+            /(?:text|content-desc)="(?:select|open|done)"/i.test(node)),
+        {
+          stable: true,
+          stopWhen: (tree) => tree.includes('package="' + pkg + '"') && !documents.test(tree),
+        },
+      );
+      if (confirmFile) {
+        tap(confirmFile);
+        console.log("Android confirmed the document selection in the system picker");
+      }
+      return saveWithFile();
+    }
+    async function failUpload(dir, button, before) {
       writeFileSync(join(dir, "reserve"), Buffer.alloc(64 * 1024, 1));
-      tap(firstSave);
+      tap(button);
       await control(storageFull);
       assert.deepEqual(readdirSync(dir), ["reserve"]);
-      assert.deepEqual(await request("/usage"), [], "Failed upload created a goal");
-    });
+      assert.deepEqual(await request("/usage"), before, "Failed upload changed the goal list");
+    }
+    async function savedDraft(before, draft, workspace) {
+      const usage = await request("/usage");
+      const added = usage.filter((item) => !before.some((prior) => prior.id === item.id));
+      assert.equal(added.length, 1);
+      assert.deepEqual(usage.filter((item) => item.id !== added[0].id), before);
+      assert.equal(added[0].project, createdID);
+      const saved = await request("/state?project=" + createdID);
+      assert.equal(saved.project, createdID);
+      const goal = saved.goals.find((item) => item.id === added[0].id);
+      assert.equal(goal.title, draft.title);
+      assert.equal(goal.prompt, draft.prompt);
+      assert.equal(goal.execution.cwd, workspace);
+      assert.equal(goal.status, "resting");
+      assert.equal(goal.next, 0);
+      assert.deepEqual(saved.turns, []);
+      return { usage, goal };
+    }
+    const firstSave = await attachDownload();
+    console.log("Android confirmed the original filename in the goal draft");
+    await withLimitedAttachmentStorage((dir) => failUpload(dir, firstSave, []));
     await sleep(4500); // Let a foreground sync complete after space becomes available.
     const retrySave = await saveWithFile();
     assert.deepEqual(await request("/usage"), [], "Freeing space submitted the draft");
     console.log("Android showed the storage warning, kept the attachment and did not auto-save after 507");
     tap(retrySave);
     tap(await control("返回列表", true));
-    const usage = await request("/usage");
-    assert.deepEqual(usage.map((g) => g.project), [createdID]);
-    const saved = await request("/state?project=" + createdID);
-    assert.equal(saved.project, createdID);
-    const [goal] = saved.goals;
-    assert.equal(goal.id, usage[0].id);
-    assert.equal(goal.title, revised.title);
-    assert.equal(goal.prompt, revised.prompt);
-    assert.equal(goal.execution.cwd, selected);
+    const { usage, goal } = await savedDraft([], revised, selected);
     assert.equal(goal.attachments.length, 1);
     const [attachment] = goal.attachments;
     assert.equal(attachment.name, previewName);
     assert.equal(readFileSync(join(home, "attachments", attachment.id), "utf8"), phoneText);
     assert.deepEqual(copies(), savedFiles);
     console.log("Android manually retried once and verified the original attachment name and bytes");
-    assert.equal(goal.status, "resting");
-    assert.equal(goal.next, 0);
-    assert.deepEqual(saved.turns, []);
     console.log("Android manually saved the offline edits once in the selected workspace without starting a turn");
     tap(await control("产物与目录", true));
     await appText(notes, true);
     back();
+
+    // Leave the upload directory full while saving another draft without its file.
+    const plain = { title: "textonlygoal", prompt: "textonlyprompt" };
+    await enterGoalDraft(plain);
+    tap(await draftWorkspace(created, plain));
+    tap(await appText(notes, true));
+    await control("没有子目录");
+    tap(await control("选择此目录", true));
+    await draftWorkspace(selected, plain);
+    const saveAgain = await attachDownload();
+    await withLimitedAttachmentStorage(async (dir) => {
+      await failUpload(dir, saveAgain, usage);
+      tap(await appText(removeFile, true));
+      await draftWorkspace(selected, plain);
+      const saveText = await waitForControl(
+        "plain text draft without the removed attachment or storage warning",
+        (node, tree) =>
+          saveGoal(node) &&
+          !tree.includes(removeFile) &&
+          !tree.includes(english.messages[storageFull]),
+        { stable: true },
+      );
+      assert.deepEqual(await request("/usage"), usage, "Removing the file submitted the draft");
+      tap(saveText);
+      tap(await control("返回列表", true));
+      assert.deepEqual(readdirSync(dir), ["reserve"]);
+    });
+    const { usage: both, goal: textGoal } = await savedDraft(usage, plain, selected);
+    assert.deepEqual(textGoal.attachments, []);
+    assert.equal(readFileSync(join(home, "attachments", attachment.id), "utf8"), phoneText);
+    assert.deepEqual(copies(), savedFiles);
+    console.log("Android removed the last upload after 507, cleared the warning and saved text once while storage was full");
+
     await enterGoalDraft();
     await draftWorkspace(created);
     await backgroundApp();
@@ -2026,7 +2069,7 @@ async function pairFromCamera(exchange, lanAddress) {
         !tree.includes(notes),
     );
     await checkSavedComputer(preview, address);
-    assert.deepEqual(await request("/usage"), usage, "Revocation changed the saved goal list");
+    assert.deepEqual(await request("/usage"), both, "Revocation changed the saved goal list");
     console.log("Android preview cleared the unsent goal and workspace on reconnect after background revocation");
 
     // Leave the same-name debug pairing intact while the preview re-pairs.

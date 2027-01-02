@@ -1,6 +1,7 @@
 import { tr } from "../i18n";
 import { useMemo, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
+import { ApiError } from "../apiError";
 import {
 	submitWithAttachments,
 	type Agent,
@@ -85,6 +86,12 @@ export function GoalForm({
 			),
 	});
 
+	function removeDraft(id: string) {
+		attachments.remove(id);
+		if (attachments.drafts.length !== 1) return;
+		if (save.error instanceof ApiError && save.error.status === 507) save.reset();
+	}
+
 	const canSubmit =
 		!config.accessIssue && !!title.trim() && !!prompt.trim() && (!enabled || !!reminder.trim());
 
@@ -156,7 +163,7 @@ export function GoalForm({
 						onRemoveExisting={(id) =>
 							setExistingFiles((prev) => prev.filter((item) => item.id !== id))
 						}
-						onRemoveDraft={attachments.remove}
+						onRemoveDraft={removeDraft}
 					/>
 					<MentionInput
 						ref={promptEditor}

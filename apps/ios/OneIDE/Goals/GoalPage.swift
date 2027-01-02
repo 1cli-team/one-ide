@@ -1234,7 +1234,8 @@ struct GoalDetailReader<Content: View>: View {
           defer { readingEnd = new.atEnd }
           guard new.reflowed(from: old) else { return }
           if readingEnd {
-            if !new.atEnd { reader.scrollTo("detail", anchor: .bottom) }
+            // During rotation the old offset can lie past the new end before SwiftUI adjusts it.
+            reader.scrollTo("detail", anchor: .bottom)
             return
           }
           // Preserve the point in the original quote under the middle of the viewport.

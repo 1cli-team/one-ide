@@ -172,7 +172,9 @@ struct GoalPage: View {
     {
       return last.replyHint
     }
-    if okrDraft != nil { return tr("评论现状…") }
+    if let target = okrDraft?.okrTarget {
+      return target.matchesPreviousSummary(in: goal.okr) ? tr("评论上次摘要…") : tr("评论现状…")
+    }
     return thread == nil ? tr("添加评论…") : tr("评论本轮…")
   }
   private var recipient: String {
@@ -524,7 +526,7 @@ struct GoalPage: View {
             }),
           detachedDraft: $detachedDraft,
           replying: Binding(get: { activeReply }, set: { replying = $0 }),
-          replySource: okrDraft?.okrTarget?.citation(in: goal.okr)
+          replySource: okrDraft?.okrTarget?.commentCitation(in: goal.okr)
             ?? index.open.first(where: { $0.id == activeReply }).map {
               $0.quote ?? $0.body
             },
@@ -1433,6 +1435,12 @@ private struct CommentComposer: View {
   private func context(current: OKRTarget?, changed: Bool) -> some View {
     let compact = verticalSize == .compact
     let compareInSheet = changed && (typeSize.isAccessibilitySize || compact)
+    let previous = (current ?? detachedDraft)?.pointsToPreviousSummary(in: goal.okr) == true
+    let comparison = current.map {
+      previous ? $0.commentCitation(in: goal.okr) : tr("现值 %@", $0.citation(in: goal.okr))
+    }
+    let useValue = previous ? tr("引用上次摘要") : tr("引用新值")
+    let viewValue = previous ? tr("查看上次摘要") : tr("查看当前值")
     let details =
       compact
       ? AnyLayout(HStackLayout(spacing: Deernova.space2))
@@ -1446,7 +1454,7 @@ private struct CommentComposer: View {
               readingCitation = true
             } label: {
               HStack(spacing: Deernova.space2) {
-                Text(current == nil ? tr("此项已清空，请取消引用") : tr("查看当前值"))
+                Text(current == nil ? tr("此项已清空，请取消引用") : viewValue)
                   .lineLimit(2).multilineTextAlignment(.leading)
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                   .dynamicTypeSize(...DynamicTypeSize.xxxLarge).accessibilityHidden(true)
@@ -1482,9 +1490,9 @@ private struct CommentComposer: View {
               Text(source)
               if changed {
                 Divider()
-                Text(current.map { tr("现值 %@", $0.citation(in: goal.okr)) } ?? tr("此项已清空，请取消引用"))
+                Text(comparison ?? tr("此项已清空，请取消引用"))
                 if compareInSheet, let current {
-                  Button(tr("引用新值")) {
+                  Button(useValue) {
                     okrTarget = current
                     readingCitation = false
                   }
@@ -1499,9 +1507,9 @@ private struct CommentComposer: View {
       }
       if let detachedDraft, let available = goal.okr?.currentTarget(for: detachedDraft) {
         VStack(alignment: .leading, spacing: 0) {
-          Text(tr("未引用 · %@", available.citation(in: goal.okr)))
+          Text(tr("未引用 · %@", available.commentCitation(in: goal.okr)))
             .foregroundStyle(.inkSecondary).fixedSize(horizontal: false, vertical: true)
-          Button(tr("引用当前值")) { okrTarget = available }
+          Button(previous ? tr("引用上次摘要") : tr("引用当前值")) { okrTarget = available }
             .foregroundStyle(.ink).frame(minHeight: Deernova.hitMin).disabled(board.working)
         }
         .font(.caption).frame(maxWidth: .infinity, alignment: .leading)
@@ -1509,9 +1517,9 @@ private struct CommentComposer: View {
       }
       if changed && !compareInSheet {
         HStack(spacing: Deernova.space2) {
-          if let current {
-            citationPreview(tr("现值 %@", current.citation(in: goal.okr)))
-            Button(tr("引用新值")) {
+          if let current, let comparison {
+            citationPreview(comparison)
+            Button(useValue) {
               okrTarget = current
             }
             .foregroundStyle(.ink).frame(minHeight: Deernova.hitMin).fixedSize()

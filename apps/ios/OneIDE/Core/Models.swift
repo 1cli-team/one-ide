@@ -109,6 +109,20 @@ struct OKRTarget: Codable, Equatable, Identifiable, Sendable {
     let prefix = needsKey(in: board) ? key + " · " : ""
     return prefix + label + (Preferences.shared.language == .english ? " · " : "　") + text
   }
+
+  func pointsToPreviousSummary(in board: GoalOKR?) -> Bool {
+    kind == "summary" && board?.summaryNeedsReview == true
+  }
+
+  // An older saved quote can differ from the summary currently awaiting review.
+  func matchesPreviousSummary(in board: GoalOKR?) -> Bool {
+    pointsToPreviousSummary(in: board) && board?.currentTarget(for: self)?.text == text
+  }
+
+  @MainActor func commentCitation(in board: GoalOKR?) -> String {
+    let prefix = matchesPreviousSummary(in: board) ? tr("上次摘要") + " · " : ""
+    return prefix + citation(in: board)
+  }
 }
 
 struct GoalArtifact: Decodable, Identifiable, Equatable, Hashable {

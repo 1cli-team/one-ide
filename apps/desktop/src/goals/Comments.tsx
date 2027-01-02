@@ -9,7 +9,14 @@ import {
 	type RefObject,
 } from "react";
 import { useMutation, useMutationState } from "@tanstack/react-query";
-import { api, submitWithAttachments, type Entry, type Goal, type ExecutionTurn } from "../api";
+import {
+	api,
+	submitWithAttachments,
+	type Entry,
+	type Goal,
+	type ExecutionTurn,
+	type OkrTarget,
+} from "../api";
 import { turnLabel, turnStatus, revealComment, type CommentTarget } from "./Turn";
 import { formatCallCount } from "./traceFormat";
 import { okrLabel, anchorId, currentOkrTarget } from "./OkrBoard";
@@ -49,6 +56,18 @@ type SubmitPayload = {
 	quoteStart?: number;
 	draft: CommentDraft;
 };
+
+function previousSummary(target: OkrTarget | undefined, board: Goal["okr"]) {
+	return target?.kind === "summary" && board?.summaryNeedsReview;
+}
+
+// A saved quote can predate even the last summary. Only tag matching text.
+function commentLabel(target: OkrTarget, board: Goal["okr"]) {
+	const label = okrLabel(target, board);
+	return previousSummary(target, board) && currentOkrTarget(board, target)?.text === target.text
+		? tr("上次摘要") + " · " + label
+		: label;
+}
 
 function CommentComposer({
 	goal,
@@ -93,10 +112,11 @@ function CommentComposer({
 	const [dragging, setDragging] = useState(false);
 	const { body = "", files = [] } = draft ?? {};
 	const quoted = target?.okrTarget && (draft ? draft.okrTarget : target.okrTarget);
-	const quoteLabel = quoted ? okrLabel(quoted, goal.okr) : turnQuote;
+	const quoteLabel = quoted ? commentLabel(quoted, goal.okr) : turnQuote;
 	const current = quoted && currentOkrTarget(goal.okr, quoted);
 	const available = draft?.detachedFrom && currentOkrTarget(goal.okr, draft.detachedFrom);
-	const currentLabel = current && okrLabel(current, goal.okr);
+	const previous = previousSummary(current || available, goal.okr);
+	const currentLabel = current && commentLabel(current, goal.okr);
 	// A sibling summary field can change the shared version without changing the quote.
 	const changed =
 		quoted &&
@@ -250,13 +270,13 @@ function CommentComposer({
 				)}
 				{available && (
 					<div className="actions quoted updatedQuote">
-						<span>{tr("未引用 · %@", okrLabel(available, goal.okr))}</span>
+						<span>{tr("未引用 · %@", commentLabel(available, goal.okr))}</span>
 						<button
 							type="button"
 							disabled={save.isPending}
 							onClick={() => choose({ turnId: "", okrTarget: available })}
 						>
-							{tr("引用当前值")}
+							{previous ? tr("引用上次摘要") : tr("引用当前值")}
 						</button>
 					</div>
 				)}
@@ -264,7 +284,9 @@ function CommentComposer({
 					<div className="actions quoted updatedQuote" role="status">
 						{current && currentLabel ? (
 							<>
-								<span title={currentLabel}>{tr("现值 %@", currentLabel)}</span>
+								<span title={currentLabel}>
+									{previous ? currentLabel : tr("现值 %@", currentLabel)}
+								</span>
 								<button
 									type="button"
 									disabled={save.isPending}
@@ -272,7 +294,7 @@ function CommentComposer({
 										choose({ turnId: "", okrTarget: current });
 									}}
 								>
-									{tr("引用新值")}
+									{previous ? tr("引用上次摘要") : tr("引用新值")}
 								</button>
 							</>
 						) : (
@@ -295,7 +317,7 @@ function CommentComposer({
 				cwd={goal.execution?.cwd}
 				attachments={mentionAttachments}
 				ariaLabel={tr("评论内容")}
-				placeholder={placeholder}
+				placeholder={quoted && previous && !changed ? tr("评论上次摘要…") : placeholder}
 				disabled={save.isPending}
 				submitOnEnter
 				onSubmit={() => {
@@ -633,7 +655,9 @@ export function Comments({
 				{root.okrTarget && (
 					<button
 						className="citation"
-						title={tr("查看当前值")}
+						title={
+							previousSummary(root.okrTarget, goal.okr) ? tr("查看上次摘要") : tr("查看当前值")
+						}
 						onClick={() => {
 							const id = anchorId(root.okrTarget!);
 							if (window.matchMedia("(max-width: 1199px)").matches) close();
@@ -644,7 +668,7 @@ export function Comments({
 							});
 						}}
 					>
-						{okrLabel(root.okrTarget, goal.okr)}
+						{commentLabel(root.okrTarget, goal.okr)}
 					</button>
 				)}
 				{root.turnId && (

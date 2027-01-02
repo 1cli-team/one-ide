@@ -169,7 +169,7 @@ private struct TurnCitation: View {
       GoalDetailReader(title: tr("核对评论引用")) {
         let current = board?.currentTarget(for: quoted)
         let summary = quoted.kind == "summary"
-        let title = summary && board?.summaryNeedsReview == true ? tr("上次摘要") : tr("当前值")
+        let title = quoted.pointsToPreviousSummary(in: board) ? tr("上次摘要") : tr("当前值")
         let turn =
           summary ? board?.summary?.turn : board?.keyResults.first { $0.key == quoted.key }?.turn
         VStack(alignment: .leading, spacing: Deernova.space2) {
@@ -530,7 +530,7 @@ struct CommentThread: View {
           reveal(target)
         } label: {
           HStack(alignment: .top) {
-            Text(target.citation(in: goal.okr)).multilineTextAlignment(.leading).fixedSize(
+            Text(target.commentCitation(in: goal.okr)).multilineTextAlignment(.leading).fixedSize(
               horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Image(systemName: "arrow.up")
@@ -539,7 +539,8 @@ struct CommentThread: View {
               Rectangle().fill(.lineControl).frame(width: 1)
             }
             .frame(minHeight: Deernova.hitMin)
-        }.buttonStyle(.plain).accessibilityHint(tr("查看当前值"))
+        }.buttonStyle(.plain).accessibilityHint(
+          target.pointsToPreviousSummary(in: goal.okr) ? tr("查看上次摘要") : tr("查看当前值"))
       } else if let quote = root.quote ?? context {
         Text(quote).font(.footnote).foregroundStyle(.inkSecondary).lineLimit(2)
           .padding(.leading, Deernova.space2).overlay(alignment: .leading) {

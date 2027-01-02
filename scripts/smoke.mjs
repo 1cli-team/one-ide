@@ -1915,7 +1915,10 @@ async function pairFromCamera(exchange, lanAddress) {
     console.log("Android rechecked access on resume before enabling the original goal draft and workspace");
     // Pick the original download once. A retry must reuse the selected document.
     tap(await control("添加文件", true));
-    const downloaded = (node) => documents.test(node) && node.includes('="' + previewName + '"');
+    // DocumentsUI can group the filename and metadata in one accessible row.
+    // This name is unique in the disposable Downloads folder. Check the exact
+    // name again on the app's attachment chip before attempting to save.
+    const downloaded = (node) => documents.test(node) && node.includes(previewName);
     const pickerOpened = Date.now();
     let file = await waitForControl("original download", downloaded, {
       stable: true,
@@ -1924,19 +1927,25 @@ async function pairFromCamera(exchange, lanAddress) {
     });
     if (!file) {
       // Recents may omit text documents. Use the Downloads root in that case.
-      tap(await waitForControl("file picker navigation", (node) =>
-        documents.test(node) && /content-desc="(?:show roots|(?:show|open) navigation drawer)"/i.test(node)));
-      tap(await waitForControl("Downloads root", (node) =>
-        documents.test(node) && node.includes('text="Downloads"'), { stable: true }));
+      tap(await waitForControl(
+        "file picker navigation",
+        (node) => documents.test(node) && /content-desc="(?:show roots|(?:show|open) navigation drawer)"/i.test(node),
+      ));
+      tap(await waitForControl(
+        "Downloads root",
+        (node) => documents.test(node) && node.includes('text="Downloads"'),
+        { stable: true },
+      ));
       file = await waitForControl("original file in Downloads", downloaded, { stable: true });
     }
     tap(file);
+    console.log("Android tapped the original download in the system file picker");
     const removeFile = english.messages["移除 %@"].replace("%@", previewName);
     const confirmFile = await waitForControl(
       "file picker selection",
       (node) => documents.test(node) && /(?:text|content-desc)="(?:select|open|done)"/i.test(node) &&
         node.includes('enabled="true"') && node.includes('clickable="true"'),
-      { stable: true, stopWhen: (tree) => tree.includes(removeFile) },
+      { stable: true, stopWhen: (tree) => tree.includes('package="' + pkg + '"') && !documents.test(tree) },
     );
     if (confirmFile) tap(confirmFile);
     const saveGoal = appLabel(english.messages["保存目标"], true);
@@ -1945,9 +1954,11 @@ async function pairFromCamera(exchange, lanAddress) {
       (node, tree) => saveGoal(node) && controlEnabled(tree, removeFile, true),
       { stable: true },
     );
+    const firstSave = await saveWithFile();
+    console.log("Android confirmed the original filename in the goal draft");
     await withLimitedAttachmentStorage(async (dir) => {
       writeFileSync(join(dir, "reserve"), Buffer.alloc(64 * 1024, 1));
-      tap(await saveWithFile());
+      tap(firstSave);
       await control(storageFull);
       assert.deepEqual(readdirSync(dir), ["reserve"]);
       assert.deepEqual(await request("/usage"), [], "Failed upload created a goal");
